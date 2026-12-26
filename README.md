@@ -7,6 +7,17 @@ planned for later.
 
 Status: work in progress. There is nothing to install yet.
 
+## Linking
+
+1. Run `lagrange-bridge link`.
+2. Open the URL it prints.
+3. Confirm the code there only if it is the one you see in your own terminal.
+
+The tokens are kept in the system keyring (service `lagrange-bridge`). Without a
+working keyring they are kept in `token.json`, readable only by you, in the
+`lagrange-bridge` folder of your user configuration directory
+(`LAGRANGE_BRIDGE_HOME` overrides the folder).
+
 ## Commands the bridge may execute
 
 The list is compiled into the program

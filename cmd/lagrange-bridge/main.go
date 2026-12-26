@@ -1,0 +1,141 @@
+// Command lagrange-bridge sends the state of a pilot's production to
+// lagrange.social.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf16"
+
+	"github.com/dda777/lagrange-bridge/internal/auth"
+	"github.com/dda777/lagrange-bridge/internal/site"
+	"github.com/dda777/lagrange-bridge/internal/version"
+)
+
+const usage = `usage:
+  lagrange-bridge link [--name <name>] [--produce] [--force]
+  lagrange-bridge version
+`
+
+// maxName is the site's limit, counted in UTF-16 units.
+const maxName = 40
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 1
+	}
+	var err error
+	switch command, rest := args[0], args[1:]; command {
+	case "link":
+		err = link(ctx, rest, stdout, stderr)
+	case "version":
+		fmt.Fprintln(stdout, version.Version)
+	default:
+		fmt.Fprintf(stderr, "unknown command %q\n%s", command, usage)
+		return 1
+	}
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		return 0
+	case err != nil:
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	return 0
+}
+
+func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	hostname, _ := os.Hostname()
+	flags := flag.NewFlagSet("link", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	name := flags.String("name", hostname, "name of this computer shown on the site")
+	produce := flags.Bool("produce", false, "also ask to start production jobs")
+	force := flags.Bool("force", false, "link again, replacing the stored tokens")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+
+	client, err := site.New(os.Getenv("LAGRANGE_API"))
+	if err != nil {
+		return err
+	}
+	dir, err := auth.ConfigDir()
+	if err != nil {
+		return err
+	}
+	store := auth.OpenStore(dir)
+	if !*force {
+		switch _, err := store.Load(); {
+		case err == nil:
+			return errors.New("this bridge is already linked, use --force to link it again")
+		case !errors.Is(err, auth.ErrNoTokens):
+			return fmt.Errorf("%w (use --force to link again)", err)
+		}
+	}
+
+	scope := []string{"bridge:read"}
+	if *produce {
+		scope = append(scope, "bridge:produce")
+	}
+	tokens, err := auth.Link(ctx, client, deviceName(*name), scope, func(userCode, uri string) {
+		fmt.Fprintf(stdout, "Your code: %s\nOpen %s and confirm that the site shows the same code.\nWaiting...\n", userCode, uri)
+	})
+	var api *site.APIError
+	if *produce && errors.As(err, &api) && api.Code == "invalid_scope" {
+		return errors.New("this server does not offer production yet, run link without --produce")
+	}
+	if err != nil {
+		return err
+	}
+	if err := store.Save(tokens); err != nil {
+		return fmt.Errorf("saving the tokens: %w", err)
+	}
+	if slices.Contains(tokens.Scope, "bridge:produce") {
+		fmt.Fprintln(stdout, "The bridge is linked and may start production jobs.")
+	} else {
+		fmt.Fprintln(stdout, "The bridge is linked.")
+	}
+	return nil
+}
+
+// deviceName makes a name the site accepts: no control or format characters,
+// at most 40 units.
+func deviceName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cc, unicode.Cf) {
+			return -1
+		}
+		return r
+	}, name)
+	var short strings.Builder
+	units := 0
+	for _, r := range strings.TrimSpace(name) {
+		if units += utf16.RuneLen(r); units > maxName {
+			break
+		}
+		short.WriteRune(r)
+	}
+	if name = strings.TrimSpace(short.String()); name != "" {
+		return name
+	}
+	return "bridge"
+}
