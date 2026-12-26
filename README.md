@@ -40,15 +40,21 @@ A snapshot of your production holds:
 
 - four fields about the ship: name, type name, whether it is in space, whether
   it is berthed;
-- the replies to `list_industry` and `list_cargo`, unfiltered. They include
-  module, container and item names and ids, your jobs with their recipes and
-  materials, and quantities. A container name may be text you wrote;
+- the reply to `list_industry`, unfiltered. It includes module names and ids,
+  your jobs with their recipes and materials, and quantities;
+- your cargo as totals per item type: type id, type name, quantity and unit.
+  The bridge adds up the stacks of one type across containers;
 - events: a job started, ready, collected, paused or resumed, a module went
   offline, the game opened or closed, a server shutdown. They carry at most a
   module name, a recipe name and a number of runs, or the time of the shutdown
   and the seconds left;
 - the bridge version, your platform (for example `linux/amd64`), whether the
   game is running, and the times of the readings.
+
+The cargo totals are sent when they change. In between, a snapshot only says
+that the cargo is the same, with the time it was last read. The totals also go
+out in the first snapshot, when the site asks for them, after a failed attempt
+to send them, and at least every 10 minutes.
 
 A snapshot goes out about every 15 seconds. While the game does not answer or
 cannot be read, the last reading is sent again with the time it was made. While
@@ -60,8 +66,11 @@ site asks for a fresh snapshot or says that the link was removed.
 `--name`), the platform and the permissions it asks for.
 
 Not sent: the ship's position, its solar system, its ids, the replies of other
-game commands, the local journal. The two raw replies are not filtered, so if a
-game update adds a field to them, that field is sent too.
+game commands, the local journal. From `list_cargo` nothing but the totals is
+sent: no item ids, no container ids or names, no volumes. The code that makes
+them is [internal/bridge/cargo.go](internal/bridge/cargo.go). The
+`list_industry` reply is not filtered, so if a game update adds a field to it,
+that field is sent too.
 
 Everything goes to `https://lagrange.social` and nowhere else. The variable
 `LAGRANGE_API` points the program at another server for development. Tokens are
@@ -192,6 +201,25 @@ If the client does not answer, the bridge leaves it alone for 30, then 60, then
 that do not match), it waits 5 minutes. A failed call is never retried within
 the same cycle.
 
+## Traffic
+
+Snapshots over 1 KB are sent gzipped. I measured these sizes on the made-up
+replies in [internal/gp/testdata](internal/gp/testdata), so read them as
+approximate:
+
+| Snapshot | JSON | Sent |
+| -------- | ---- | ---- |
+| cargo unchanged | 2.4 KB | 0.7 KB |
+| with cargo totals | 4.6 KB | 1.2 KB |
+
+At 4 snapshots a minute, with the cargo unchanged and sent whole every 10
+minutes, that is about 4 MB of request bodies a day. HTTP headers, TLS and the
+site's replies come on top. Your numbers will differ. The `list_industry` reply
+is in every snapshot and grows with the number of modules and jobs.
+
+If the site refuses a gzipped snapshot (status 415), the bridge sends it once
+more uncompressed and stops compressing until you restart it.
+
 ## Unlinking and removal
 
 1. In the site's Settings, under Linked programs, click Disconnect. A running
@@ -214,7 +242,9 @@ the same cycle.
 - I have not yet checked the format of the `ghostprotocol events` stream against
   the live game. Lines the bridge does not understand are skipped and counted in
   the journal.
-- A reply too large for a snapshot (about 1 MB) is left out of it.
+- A snapshot may be at most 1 MB as JSON and 250 KB as sent. Cargo totals that
+  do not fit are left out, then an industry reply that does not fit. The totals
+  hold at most 2000 item types, the ones with the largest quantity.
 
 ## Building and tests
 
