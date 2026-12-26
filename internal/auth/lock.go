@@ -3,9 +3,10 @@ package auth
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/dda777/lagrange-bridge/internal/lockfile"
 )
 
 const (
@@ -20,25 +21,19 @@ func lockFile(ctx context.Context, dir string) (func(), error) {
 	if err := ownerOnlyDir(dir); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "refresh.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
+	path := filepath.Join(dir, "refresh.lock")
 	ctx, cancel := context.WithTimeout(ctx, lockWait)
 	defer cancel()
 	for {
-		locked, err := tryLock(f)
+		unlock, ok, err := lockfile.TryLock(path)
 		if err != nil {
-			_ = f.Close()
-			return nil, fmt.Errorf("locking %s: %w", f.Name(), err)
+			return nil, err
 		}
-		if locked {
-			// Closing the file releases the lock.
-			return func() { _ = f.Close() }, nil
+		if ok {
+			return unlock, nil
 		}
 		select {
 		case <-ctx.Done():
-			_ = f.Close()
 			return nil, fmt.Errorf("waiting for another lagrange-bridge: %w", ctx.Err())
 		case <-time.After(lockPoll):
 		}
