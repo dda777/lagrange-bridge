@@ -108,7 +108,8 @@ In the same folder as `token.json`:
 ## Exit codes
 
 - `0`: stopped by an interrupt or SIGTERM.
-- `1`: another error.
+- `1`: another error, including a system keyring that does not answer while there
+  is no `token.json` (right after boot it may not be up yet).
 - `2`: there is no usable link; run `lagrange-bridge link` again.
 - `3`: another bridge connected to the account. Only one may run.
 

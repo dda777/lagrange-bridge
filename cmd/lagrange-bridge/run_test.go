@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zalando/go-keyring"
 
 	"github.com/dda777/lagrange-bridge/internal/auth"
 	"github.com/dda777/lagrange-bridge/internal/journal"
@@ -200,5 +203,15 @@ func TestPair(t *testing.T) {
 	}
 	if code, _, _ := cli(t, "pair", "observe,control"); code != 1 {
 		t.Error("an argument was accepted")
+	}
+}
+
+func TestRunIsRetriedWithoutTheKeyring(t *testing.T) {
+	environment(t, approving)
+	keyring.MockInitWithError(errors.New("no session bus yet"))
+	t.Cleanup(keyring.MockInit)
+	code, _, errOut := cli(t, "run")
+	if code != 1 || !strings.Contains(errOut, "the system keyring is not available yet; retrying") {
+		t.Errorf("%d %s", code, errOut)
 	}
 }

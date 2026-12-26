@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/dda777/lagrange-bridge/internal/auth"
 	"github.com/dda777/lagrange-bridge/internal/journal"
 )
 
@@ -99,7 +100,7 @@ func (l *Loop) stopped(err error) {
 	l.status.Stopped = true
 	if err != nil {
 		l.status.LastError = err.Error()
-		if errors.Is(err, ErrRevoked) || fatalAuth(err) {
+		if errors.Is(err, ErrRevoked) || fatalAuth(err) && !errors.Is(err, auth.ErrKeyringUnavailable) {
 			l.status.Site = "unlinked"
 		}
 	}

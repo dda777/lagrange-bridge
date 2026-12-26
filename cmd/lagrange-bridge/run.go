@@ -32,6 +32,9 @@ const staleAfter = time.Minute
 
 func exitCode(err error) int {
 	switch {
+	// Before ErrNoTokens, which it is too: a service manager is to try again.
+	case errors.Is(err, auth.ErrKeyringUnavailable):
+		return 1
 	case errors.Is(err, bridge.ErrReplaced):
 		return exitReplaced
 	case errors.Is(err, bridge.ErrRevoked), errors.Is(err, auth.ErrUnlinked), errors.Is(err, auth.ErrNoTokens), errors.Is(err, auth.ErrWrongSite):

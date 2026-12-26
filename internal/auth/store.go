@@ -24,6 +24,18 @@ const (
 // ErrNoTokens means the bridge was never linked, or was unlinked.
 var ErrNoTokens = errors.New("this bridge is not linked, run `lagrange-bridge link`")
 
+// ErrKeyringUnavailable means there is no token file and the system keyring,
+// which may hold the tokens, does not answer. Such an error is ErrNoTokens too.
+var ErrKeyringUnavailable = errors.New("the system keyring is not available yet; retrying")
+
+type noKeyring struct{}
+
+func (noKeyring) Error() string { return ErrKeyringUnavailable.Error() }
+
+func (noKeyring) Is(target error) bool {
+	return target == ErrNoTokens || target == ErrKeyringUnavailable
+}
+
 // Tokens is what the site issued to this bridge.
 type Tokens struct {
 	Access  string `json:"access"`
@@ -91,8 +103,11 @@ func (s *store) Lock(ctx context.Context) (func(), error) {
 
 func (s *store) Load() (Tokens, error) {
 	tokens, err := s.file.Load()
-	if !errors.Is(err, ErrNoTokens) || !s.keyring {
+	if !errors.Is(err, ErrNoTokens) {
 		return tokens, err
+	}
+	if !s.keyring {
+		return Tokens{}, noKeyring{}
 	}
 	value, err := keyring.Get(service, user)
 	if errors.Is(err, keyring.ErrNotFound) {

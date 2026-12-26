@@ -215,3 +215,16 @@ func TestLockIsExclusiveAndHonoursContext(t *testing.T) {
 	}
 	again()
 }
+
+func TestNoFileAndNoKeyringIsNotTheSameAsUnlinked(t *testing.T) {
+	keyring.MockInitWithError(errors.New("no session bus yet"))
+	t.Cleanup(keyring.MockInit)
+	_, err := OpenStore(t.TempDir()).Load()
+	if !errors.Is(err, ErrKeyringUnavailable) || !errors.Is(err, ErrNoTokens) {
+		t.Errorf("%v", err)
+	}
+	keyring.MockInit()
+	if _, err := OpenStore(t.TempDir()).Load(); errors.Is(err, ErrKeyringUnavailable) || !errors.Is(err, ErrNoTokens) {
+		t.Errorf("working keyring: %v", err)
+	}
+}
