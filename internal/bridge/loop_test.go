@@ -1,0 +1,401 @@
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dda777/lagrange-bridge/internal/auth"
+	"github.com/dda777/lagrange-bridge/internal/gp"
+	"github.com/dda777/lagrange-bridge/internal/site"
+)
+
+const second = time.Second
+
+func TestThreeTicksReadCargoOnce(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	if h.wait() != 15*second || h.wait() != 15*second {
+		t.Error("interval")
+	}
+	if h.site.count() != 3 || h.game.count("list_industry") != 3 || h.game.count("list_cargo") != 1 || h.game.count("get_ship_state") != 1 {
+		t.Errorf("%d posts, calls %v", h.site.count(), h.game.calls)
+	}
+	s := h.site.last(t)
+	if s.V != 1 || s.Game != "running" || s.Bridge.Engine != "none" || s.Bridge.Version != "1.0" || s.Industry == nil || s.Cargo == nil || s.At != h.clock.Now().UnixMilli() {
+		t.Errorf("%+v", s)
+	}
+	if *s.CargoAt != s.At-30_000 || *s.IndustryAt != s.At || len(s.Events) != 0 {
+		t.Errorf("cargoAt %d industryAt %d", *s.CargoAt, *s.IndustryAt)
+	}
+	h.wait()
+	h.wait()
+	if h.game.count("list_cargo") != 2 {
+		t.Error("cargo is not read again after 60 s")
+	}
+}
+
+func TestCargoFailureKeepsThePreviousCargo(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	first := h.site.last(t)
+	h.game.set("list_cargo", pipeError)
+	for range 3 {
+		h.wait()
+	}
+	h.wait()
+	s := h.site.last(t)
+	if h.site.count() != 5 || s.Game != "running" || !bytes.Equal(s.Cargo, first.Cargo) || *s.CargoAt != *first.CargoAt || *s.IndustryAt != s.At {
+		t.Errorf("%d posts, %+v", h.site.count(), s)
+	}
+	if h.loop.nextTick.Sub(h.clock.Now()) != 30*second {
+		t.Errorf("no backoff: %v", h.loop.nextTick.Sub(h.clock.Now()))
+	}
+}
+
+func TestIndustryFailureSendsNothingAndBacksOff(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_industry", pipeError)
+	h.tick()
+	var waits []time.Duration
+	for range 4 {
+		waits = append(waits, h.wait())
+	}
+	if h.site.count() != 0 || !slices.Equal(waits, []time.Duration{30 * second, 60 * second, 120 * second, 120 * second}) {
+		t.Errorf("%d posts, waits %v", h.site.count(), waits)
+	}
+	if h.game.count("list_industry") != 5 || h.game.count("list_cargo") != 0 {
+		t.Errorf("calls %v", h.game.calls)
+	}
+	h.game.set("list_industry", industry("", ""))
+	h.wait()
+	h.game.set("list_industry", pipeError)
+	if h.wait() != 15*second || h.wait() != 30*second {
+		t.Error("the backoff is not reset by success")
+	}
+}
+
+func TestJobEventsReadCargoAtOnce(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_industry", industry("running", "10"))
+	h.tick()
+	h.game.set("list_industry", industry("ready", "10"))
+	h.wait()
+	s := h.site.last(t)
+	if h.game.count("list_cargo") != 2 || h.game.count("get_ship_state") != 2 || !slices.Equal(eventKinds(s), []string{"job_ready"}) {
+		t.Fatalf("calls %v, events %v", h.game.calls, eventKinds(s))
+	}
+	want := map[string]any{"module": "Printer", "recipe": "Lens", "runs": 5}
+	if !maps.Equal(s.Events[0].Data, want) || s.Events[0].At != s.At {
+		t.Errorf("%+v", s.Events[0])
+	}
+	h.wait()
+	if len(h.site.last(t).Events) != 0 {
+		t.Error("sent twice")
+	}
+}
+
+func TestOnlyFourShipFieldsLeave(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	body, err := json.Marshal(h.site.last(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Ship map[string]any `json:"ship"`
+	}
+	json.Unmarshal(body, &s)
+	want := map[string]any{"name": "Test Forge", "typeName": "Creation", "inSpace": true, "berthed": false}
+	if !maps.Equal(s.Ship, want) {
+		t.Errorf("%v", s.Ship)
+	}
+	for _, secret := range []string{"solar_system_id", "position", "ball_id", "ship_item_id", "30000001", "9223372036854775002", "750000000001"} {
+		if bytes.Contains(body, []byte(secret)) {
+			t.Errorf("%s is sent", secret)
+		}
+	}
+}
+
+func TestShipStrings(t *testing.T) {
+	ship, ok := shipFrom(json.RawMessage(`{"ship_name":null,"type_name":"` + strings.Repeat("я", 80) + `","in_space":false,"berthed":true}`))
+	if !ok || ship.Name != nil || *ship.TypeName != strings.Repeat("я", 64) || ship.InSpace || !ship.Berthed {
+		t.Errorf("%+v", ship)
+	}
+	if _, ok := shipFrom(json.RawMessage(`[]`)); ok {
+		t.Error("accepted")
+	}
+}
+
+func TestClosedGameIsNotCalled(t *testing.T) {
+	h := newHarness(t)
+	h.game.setClients(0)
+	h.tick()
+	if h.wait() != 15*second {
+		t.Error("interval")
+	}
+	s := h.site.last(t)
+	if h.site.count() != 2 || len(h.game.calls) != 0 || s.Game != "closed" || s.Industry != nil || s.Cargo != nil || s.Ship != nil || s.IndustryAt != nil || s.CargoAt != nil || len(s.Events) != 0 {
+		t.Errorf("calls %v, %+v", h.game.calls, s)
+	}
+	if starts, _, _ := h.events.state(); starts != 0 {
+		t.Error("events subscribed")
+	}
+	h.game.setClients(1)
+	h.wait()
+	if got := eventKinds(h.site.last(t)); !slices.Equal(got, []string{"game_opened"}) {
+		t.Errorf("%v", got)
+	}
+	// no_client from a read means closed as well.
+	h.game.set("list_industry", noClient)
+	h.wait()
+	s = h.site.last(t)
+	if s.Game != "closed" || s.Industry != nil || !slices.Equal(eventKinds(s), []string{"game_closed"}) {
+		t.Errorf("%+v", s)
+	}
+	if _, live, _ := h.events.state(); live != 0 {
+		t.Error("the event stream lives on")
+	}
+}
+
+func TestNotPairedIsAskedOncePerFiveMinutes(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_industry", notPaired)
+	h.tick()
+	for h.clock.Now().Before(newClock().now.Add(5*time.Minute - 15*second)) {
+		h.wait()
+	}
+	if h.game.count("list_industry") != 1 || len(h.game.calls) != 1 {
+		t.Fatalf("calls %v", h.game.calls)
+	}
+	s := h.site.last(t)
+	if s.Game != "closed" || len(s.Events) != 0 || h.site.count() != 20 {
+		t.Errorf("%d posts, %+v", h.site.count(), s)
+	}
+	st := h.loop.status
+	if !strings.Contains(st.Game, "not_paired") || !strings.Contains(st.Game, "lagrange-bridge pair") || !strings.Contains(h.log.String(), "click Allow") {
+		t.Errorf("status %q log %q", st.Game, h.log.String())
+	}
+	h.wait()
+	if h.game.count("list_industry") != 2 {
+		t.Error("not tried again after 5 minutes")
+	}
+}
+
+func TestTooLargeSnapshotDropsCargo(t *testing.T) {
+	h := newHarness(t)
+	h.site.fail = []error{site.ErrTooLarge}
+	h.tick()
+	h.wait()
+	s := h.site.last(t)
+	if h.site.count() != 1 || s.Cargo != nil || !s.CargoDropped || s.CargoAt != nil || s.Industry == nil {
+		t.Errorf("%d posts, %+v", h.site.count(), s)
+	}
+	h.game.set("list_cargo", `{"items":[]}`)
+	for range 4 {
+		h.wait()
+	}
+	s = h.site.last(t)
+	if s.CargoDropped || string(s.Cargo) != `{"items":[]}` {
+		t.Errorf("smaller cargo is not sent: %+v", s)
+	}
+}
+
+func TestHugeCargoIsDroppedBeforeSending(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_cargo", `{"items":"`+strings.Repeat("x", 1_000_000)+`"}`)
+	h.tick()
+	s := h.site.last(t)
+	if len(h.site.attempts) != 1 || s.Cargo != nil || !s.CargoDropped {
+		t.Errorf("%d attempts", len(h.site.attempts))
+	}
+}
+
+func TestEventsWaitForTheSite(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_industry", industry("running", "0"))
+	h.tick()
+	h.site.setDown(true)
+	// Each new job id gives two events: 260 in all.
+	for i := 1; i <= 130; i++ {
+		h.game.set("list_industry", industry("running", fmt.Sprint(i)))
+		h.wait()
+	}
+	if h.site.count() != 1 || h.loop.status.Site != "offline" || h.loop.status.LastError == "" || len(h.loop.queue) != 200 {
+		t.Fatalf("%d posts, %+v, %d queued", h.site.count(), h.loop.status, len(h.loop.queue))
+	}
+	first := h.loop.queue[0].At
+	h.site.setDown(false)
+	var sent []site.Event
+	for range 4 {
+		h.wait()
+		s := h.site.last(t)
+		if len(s.Events) != 50 {
+			t.Fatalf("%d events in a snapshot", len(s.Events))
+		}
+		sent = append(sent, s.Events...)
+	}
+	if sent[0].At != first || !slices.IsSortedFunc(sent, func(a, b site.Event) int { return int(a.At - b.At) }) || len(h.loop.queue) != 0 {
+		t.Error("out of order")
+	}
+	if sent[0].Kind != "job_collected" || sent[1].Kind != "job_started" || h.loop.status.Site != "ok" || h.loop.status.LastError != "" {
+		t.Errorf("%v %+v", sent[:2], h.loop.status)
+	}
+}
+
+func TestPollIntervalOfTheSite(t *testing.T) {
+	h := newHarness(t)
+	for _, c := range []struct {
+		pollMs int
+		want   time.Duration
+	}{{45_000, 45 * second}, {1_000, 15 * second}, {600_000, 120 * second}, {0, 15 * second}} {
+		h.site.pollMs = c.pollMs
+		h.wait()
+		if got := h.loop.nextTick.Sub(h.clock.Now()); got != c.want {
+			t.Errorf("%d: %v", c.pollMs, got)
+		}
+	}
+}
+
+func TestAtMostOnePostInFiveSeconds(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.clock.advance(2 * second)
+	h.tick()
+	if h.site.count() != 1 || h.game.count("list_industry") != 1 || h.wait() != 3*second || h.site.count() != 2 {
+		t.Errorf("%d posts", h.site.count())
+	}
+}
+
+func TestRateLimitedPostWaitsAMinute(t *testing.T) {
+	h := newHarness(t)
+	h.site.fail = []error{&site.APIError{Status: 429}}
+	h.tick()
+	h.clock.advance(30 * second)
+	h.tick()
+	if len(h.site.attempts) != 1 || h.wait() != 30*second || h.site.count() != 1 {
+		t.Errorf("%d attempts", len(h.site.attempts))
+	}
+}
+
+func TestUnauthorizedIsRetriedOnce(t *testing.T) {
+	h := newHarness(t)
+	unauthorized := &site.APIError{Status: 401, Code: "invalid_token"}
+	h.auth.next = "lgb_b"
+	h.site.fail = []error{unauthorized}
+	h.tick()
+	if !slices.Equal(h.site.attempts, []string{"lgb_a", "lgb_b"}) || !slices.Equal(h.auth.invalidated, []string{"lgb_a"}) || h.site.count() != 1 {
+		t.Errorf("%v %v", h.site.attempts, h.auth.invalidated)
+	}
+	h.site.fail = []error{unauthorized, unauthorized}
+	h.wait()
+	if len(h.site.attempts) != 4 || h.loop.status.Site != "offline" {
+		t.Errorf("%v", h.site.attempts)
+	}
+}
+
+func TestBadRequestDropsTheEventsSent(t *testing.T) {
+	h := newHarness(t)
+	h.loop.push(site.Event{Kind: "job_ready", Data: map[string]any{}})
+	h.site.fail = []error{&site.APIError{Status: 400, Code: "bad_request"}}
+	h.tick()
+	if len(h.loop.queue) != 0 {
+		t.Error("a refused event stays in the queue")
+	}
+}
+
+func TestAuthErrorsStopTheLoop(t *testing.T) {
+	for _, want := range []error{auth.ErrUnlinked, auth.ErrNoTokens, auth.ErrWrongSite} {
+		h := newHarness(t)
+		h.auth.err = want
+		if err := h.loop.tick(context.Background()); !errors.Is(err, want) || len(h.site.attempts) != 0 {
+			t.Errorf("%v: %v", want, err)
+		}
+	}
+}
+
+func TestGameStreamEvents(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	long := strings.Repeat("r", 100)
+	h.loop.gameEvent(gp.Event{Name: "industry_job_ready", Payload: json.RawMessage(`{"module_name":"Printer","recipe":"` + long + `","runs":3.0,"module_id":1,"note":"x"}`)})
+	h.loop.gameEvent(gp.Event{Name: "industry_job_ready", Payload: json.RawMessage(`{"module":{"name":"Nursery"},"job":{"recipe":"Shell","runs":2}}`)})
+	h.loop.gameEvent(gp.Event{Name: "server_shutdown", Payload: json.RawMessage(`{"at":1700000100,"seconds_left":60,"message":"bye"}`)})
+	h.loop.gameEvent(gp.Event{Name: "server_shutdown", Payload: json.RawMessage(`{"at":"soon"}`)})
+	h.loop.gameEvent(gp.Event{Name: "chat_message", Payload: json.RawMessage(`{}`)})
+	h.clock.advance(5 * second)
+	h.wait()
+	events := h.site.last(t).Events
+	want := []map[string]any{
+		{"module": "Printer", "recipe": long[:64], "runs": 3.0},
+		{"module": "Nursery", "recipe": "Shell", "runs": 2.0},
+		{"at": 1700000100.0, "seconds_left": 60.0},
+		{},
+	}
+	if len(events) != 4 {
+		t.Fatalf("%+v", events)
+	}
+	for i, data := range want {
+		if !maps.Equal(events[i].Data, data) {
+			t.Errorf("%d: %v", i, events[i].Data)
+		}
+	}
+	if h.game.count("list_cargo") != 2 {
+		t.Error("a ready job does not read the cargo again")
+	}
+}
+
+func TestGameEventStreamIsRestartedWithBackoff(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	for _, backoff := range []time.Duration{second, 2 * second, 4 * second} {
+		starts, _, ch := h.events.state()
+		close(ch)
+		<-drained(h.loop.gameEvents)
+		h.loop.eventsEnded()
+		if got := h.loop.eventsRetry.Sub(h.clock.Now()); got != backoff {
+			t.Errorf("retry in %v, want %v", got, backoff)
+		}
+		h.wait()
+		if after, _, _ := h.events.state(); after != starts+1 {
+			t.Errorf("%d starts", after)
+		}
+	}
+}
+
+func drained(ch <-chan gp.Event) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		for range ch {
+		}
+		close(done)
+	}()
+	return done
+}
+
+func TestStatusFile(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.loop.writeStatus(false)
+	got, err := ReadStatus(h.loop.StateDir)
+	if err != nil || got.Site != "ok" || got.Game != "running" || got.Version != "1.0" || got.LastPostAt == nil || !got.At.Equal(h.clock.Now()) || got.Stopped {
+		t.Fatalf("%+v %v", got, err)
+	}
+	h.clock.advance(4 * second)
+	h.loop.writeStatus(false)
+	if again, _ := ReadStatus(h.loop.StateDir); !again.At.Equal(got.At) {
+		t.Error("written twice within 5 s")
+	}
+	h.clock.advance(second)
+	h.loop.writeStatus(false)
+	if again, _ := ReadStatus(h.loop.StateDir); again.At.Equal(got.At) {
+		t.Error("not written after 5 s")
+	}
+}

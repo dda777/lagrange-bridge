@@ -1,0 +1,229 @@
+// Package bridge is the read-only main loop: it reads the game, derives events,
+// sends snapshots to the site and listens to the site's event stream.
+package bridge
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/dda777/lagrange-bridge/internal/gp"
+	"github.com/dda777/lagrange-bridge/internal/journal"
+	"github.com/dda777/lagrange-bridge/internal/observe"
+	"github.com/dda777/lagrange-bridge/internal/site"
+)
+
+const (
+	minPoll      = 15 * time.Second
+	maxPoll      = 120 * time.Second
+	closedEvery  = 15 * time.Second
+	cargoEvery   = 60 * time.Second
+	postGap      = 5 * time.Second
+	rateWait     = time.Minute
+	blockedFor   = 5 * time.Minute
+	pipeFirst    = 30 * time.Second
+	pipeMax      = 120 * time.Second
+	wakeAtLeast  = 30 * time.Second
+	restartFirst = time.Second
+	restartMax   = time.Minute
+)
+
+var (
+	// ErrRevoked means the site revoked the link; the tokens are removed.
+	ErrRevoked = errors.New("the link was revoked on the site, run `lagrange-bridge link` again")
+	// ErrReplaced means another bridge connected to the account.
+	ErrReplaced = errors.New("another lagrange-bridge connected to this account, so this one stops; keep only one running")
+)
+
+// EventSource is the game's own event stream; gp.Exec is one.
+type EventSource interface {
+	Events(ctx context.Context) (<-chan gp.Event, error)
+}
+
+// Site is what the loop needs of site.Client.
+type Site interface {
+	PostState(ctx context.Context, token string, s site.Snapshot) (pollMs int, err error)
+	Stream(ctx context.Context, token string, on func(site.ServerEvent)) error
+}
+
+// Auth is what the loop needs of auth.Source.
+type Auth interface {
+	Token(ctx context.Context) (string, error)
+	Invalidate(access string)
+	Forget(ctx context.Context) error
+}
+
+// Journal takes the changes of state; the game calls get there by gp.Exec.OnCall.
+type Journal interface {
+	Write(journal.Entry) error
+}
+
+type Clock interface {
+	Now() time.Time
+	NewTimer(d time.Duration) Timer
+}
+
+type Timer interface {
+	C() <-chan time.Time
+	Stop()
+}
+
+type systemClock struct{}
+
+type systemTimer struct{ *time.Timer }
+
+func (systemClock) Now() time.Time                 { return time.Now() }
+func (systemClock) NewTimer(d time.Duration) Timer { return systemTimer{time.NewTimer(d)} }
+func (t systemTimer) C() <-chan time.Time          { return t.Timer.C }
+func (t systemTimer) Stop()                        { t.Timer.Stop() }
+
+// Loop is one bridge. Set the exported fields and call Run once.
+type Loop struct {
+	GP gp.Caller
+	// Clients counts the running game clients; it needs no client.
+	Clients func(context.Context) (int, error)
+	// Events may be nil.
+	Events EventSource
+	Site   Site
+	Auth   Auth
+	// Journal and Log may be nil; Clock nil means the system clock.
+	Journal Journal
+	Log     func(format string, args ...any)
+	Clock   Clock
+	// StateDir gets status.json.
+	StateDir string
+	Version  string
+
+	// The state below belongs to the goroutine of Run.
+	nextTick time.Time
+	poll     time.Duration
+	lastPost time.Time
+	// postAfter holds posting back after a 429.
+	postAfter time.Time
+	// gameAfter holds the game calls back after a refusal that will not pass
+	// by itself.
+	gameAfter time.Time
+	backoff   time.Duration
+	game      gameState
+	modules   []observe.Module
+	cargo     []byte
+	cargoAt   *int64
+	cargoRead time.Time
+	ship      *site.Ship
+	// cargoRefused is the size of the cargo in a snapshot the site found too
+	// large, or 0.
+	cargoRefused int
+	queue        []site.Event
+
+	gameEvents    <-chan gp.Event
+	eventsCancel  context.CancelFunc
+	eventsStarted time.Time
+	eventsRetry   time.Time
+	eventsBackoff time.Duration
+
+	status        Status
+	statusWritten time.Time
+}
+
+func (l *Loop) clock() Clock {
+	if l.Clock == nil {
+		return systemClock{}
+	}
+	return l.Clock
+}
+
+func (l *Loop) now() time.Time { return l.clock().Now() }
+
+func (l *Loop) logf(format string, args ...any) {
+	if l.Log != nil {
+		l.Log(format, args...)
+	}
+}
+
+// Run works until ctx is done, which gives nil, or until it cannot go on:
+// ErrRevoked, ErrReplaced or an error of Auth.
+func (l *Loop) Run(ctx context.Context) (err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	wake := make(chan struct{}, 1)
+	fatal := make(chan error, 1)
+	streamDone := make(chan struct{})
+	go func() {
+		defer close(streamDone)
+		l.follow(ctx, wake, fatal)
+	}()
+	defer func() {
+		cancel()
+		l.stopEvents()
+		<-streamDone
+		l.stopped(err)
+	}()
+
+	for {
+		if !l.now().Before(l.nextTick) {
+			if err := l.tick(ctx); err != nil {
+				return err
+			}
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		l.writeStatus(false)
+		timer := l.clock().NewTimer(min(l.nextTick.Sub(l.now()), wakeAtLeast))
+		select {
+		case <-ctx.Done():
+		case err := <-fatal:
+			timer.Stop()
+			return err
+		case <-wake:
+			l.cargoRead = time.Time{}
+			l.hurry()
+		case event, ok := <-l.gameEvents:
+			if ok {
+				l.gameEvent(event)
+			} else {
+				l.eventsEnded()
+			}
+		case <-timer.C():
+		}
+		timer.Stop()
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
+}
+
+// hurry brings the next cycle forward, unless the game is being left alone
+// after a failure. The gap between two posts still holds.
+func (l *Loop) hurry() {
+	if l.backoff == 0 {
+		l.nextTick = l.now()
+	}
+}
+
+// tick is one cycle: read the game, send a snapshot and set nextTick. The error
+// is one the loop cannot go on after.
+func (l *Loop) tick(ctx context.Context) error {
+	now := l.now()
+	free := l.postAfter
+	if t := l.lastPost.Add(postGap); !l.lastPost.IsZero() && t.After(free) {
+		free = t
+	}
+	if now.Before(free) {
+		l.nextTick = free
+		return nil
+	}
+	snapshot, wait := l.collect(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
+	var err error
+	if snapshot != nil {
+		err = l.post(ctx, *snapshot)
+	}
+	// Zero is the usual interval, which the reply to the post may have changed.
+	if wait == 0 {
+		wait = max(l.poll, minPoll)
+	}
+	l.nextTick = l.now().Add(wait)
+	return err
+}

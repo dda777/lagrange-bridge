@@ -1,0 +1,156 @@
+package bridge
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/dda777/lagrange-bridge/internal/site"
+)
+
+const (
+	silence        = 45 * time.Second
+	reconnectFirst = time.Second
+	reconnectMax   = time.Minute
+)
+
+// connection tells how one stream went.
+type connection struct {
+	hello bool
+	// last is "bye", "revoked" or "replaced" if the site ended the stream so.
+	last string
+	err  error
+}
+
+// follow keeps the site's event stream open until ctx is done or the site ends
+// the link. Its failures never stop the snapshots.
+func (l *Loop) follow(ctx context.Context, wake chan<- struct{}, fatal chan<- error) {
+	backoff := reconnectFirst
+	refreshed := false
+	// pause waits and reports whether to go on.
+	pause := func(d time.Duration) bool {
+		timer := l.clock().NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C():
+			return true
+		}
+	}
+	retry := func() bool {
+		d := backoff
+		backoff = min(2*backoff, reconnectMax)
+		return pause(d)
+	}
+	for ctx.Err() == nil {
+		token, err := l.Auth.Token(ctx)
+		if fatalAuth(err) {
+			fatal <- err
+			return
+		}
+		if err != nil {
+			if !retry() {
+				return
+			}
+			continue
+		}
+		c := l.connect(ctx, token, wake)
+		if ctx.Err() != nil {
+			return
+		}
+		if c.hello {
+			backoff, refreshed = reconnectFirst, false
+		}
+		switch {
+		case c.last == "replaced":
+			fatal <- ErrReplaced
+			return
+		case c.last == "revoked":
+			if l.revoked(ctx, token) {
+				fatal <- ErrRevoked
+				return
+			}
+		case c.last == "bye" && c.hello:
+			continue
+		case status(c.err) == http.StatusUnauthorized && !refreshed:
+			l.Auth.Invalidate(token)
+			refreshed = true
+			continue
+		case status(c.err) == http.StatusTooManyRequests:
+			if !pause(rateWait) {
+				return
+			}
+			continue
+		}
+		if !retry() {
+			return
+		}
+	}
+}
+
+// connect reads one stream until it ends, goes silent or ctx is done.
+func (l *Loop) connect(ctx context.Context, token string, wake chan<- struct{}) (c connection) {
+	ctx, cancel := context.WithCancel(ctx)
+	events := make(chan site.ServerEvent)
+	done := make(chan error, 1)
+	go func() {
+		done <- l.Site.Stream(ctx, token, func(e site.ServerEvent) {
+			select {
+			case events <- e:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	quiet := l.clock().NewTimer(silence)
+	ended := false
+	defer func() {
+		quiet.Stop()
+		cancel()
+		if !ended {
+			<-done
+		}
+	}()
+	for {
+		select {
+		case e := <-events:
+			quiet.Stop()
+			quiet = l.clock().NewTimer(silence)
+			switch e.Name {
+			case "hello":
+				c.hello = true
+			case "poll":
+				select {
+				case wake <- struct{}{}:
+				default:
+				}
+			case "bye", "revoked", "replaced":
+				c.last = e.Name
+				return c
+			}
+		case c.err = <-done:
+			ended = true
+			return c
+		case <-quiet.C():
+			return c
+		case <-ctx.Done():
+			return c
+		}
+	}
+}
+
+// revoked removes the tokens and reports true, unless the stored link is not
+// the one whose stream was open: the pilot may have linked again meanwhile, and
+// then the site is asked whether that link stands.
+func (l *Loop) revoked(ctx context.Context, streamToken string) bool {
+	if current, err := l.Auth.Token(ctx); err == nil && current != streamToken {
+		l.Auth.Invalidate(current)
+		if fresh, err := l.Auth.Token(ctx); err == nil && fresh != current {
+			return false
+		}
+	}
+	if err := l.Auth.Forget(ctx); err != nil {
+		l.logf("warning: removing the tokens: %v", err)
+	}
+	return true
+}
