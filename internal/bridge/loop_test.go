@@ -55,30 +55,104 @@ func TestCargoFailureKeepsThePreviousCargo(t *testing.T) {
 	if h.site.count() != 5 || s.Game != "running" || !bytes.Equal(s.Cargo, first.Cargo) || *s.CargoAt != *first.CargoAt || *s.IndustryAt != s.At {
 		t.Errorf("%d posts, %+v", h.site.count(), s)
 	}
-	if h.loop.nextTick.Sub(h.clock.Now()) != 30*second {
-		t.Errorf("no backoff: %v", h.loop.nextTick.Sub(h.clock.Now()))
+	if got := h.until(31 * second); !slices.Equal(got, []time.Duration{30 * second}) {
+		t.Errorf("no backoff: read after %v", got)
 	}
 }
 
-func TestIndustryFailureSendsNothingAndBacksOff(t *testing.T) {
+// until runs cycles for d and gives the times, from its start, of the
+// list_industry calls.
+func (h *harness) until(d time.Duration) (reads []time.Duration) {
+	h.t.Helper()
+	start := h.clock.Now()
+	for n := h.game.count("list_industry"); h.loop.nextTick.Sub(start) <= d; {
+		h.wait()
+		if now := h.game.count("list_industry"); now != n {
+			n = now
+			reads = append(reads, h.clock.Now().Sub(start))
+		}
+	}
+	return reads
+}
+
+func TestIndustryFailureBacksOffAndKeepsTheSiteInformed(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	good := h.site.last(t)
+	h.game.set("list_industry", pipeError)
+	h.wait()
+	last := h.clock.Now()
+	// Reads at 30, 90, 210 and 330 s: backoffs of 30, 60, 120 and 120 s.
+	var reads []time.Duration
+	start := h.clock.Now()
+	for h.loop.nextTick.Sub(start) <= 330*second {
+		calls, posts := len(h.game.calls), h.site.count()
+		h.wait()
+		at := h.clock.Now()
+		if len(h.game.calls) != calls {
+			reads = append(reads, at.Sub(start))
+		}
+		s := h.site.last(t)
+		if h.site.count() != posts+1 || at.Sub(last) > 20*second {
+			t.Fatalf("no post for %v at %v", at.Sub(last), at.Sub(start))
+		}
+		last = at
+		if s.Game != "running" || s.At != at.UnixMilli() || *s.IndustryAt != *good.IndustryAt || !bytes.Equal(s.Industry, good.Industry) || *s.CargoAt != *good.CargoAt || s.Ship == nil {
+			t.Fatalf("%+v", s)
+		}
+	}
+	// Each failed reading is followed by a `list` and then list_industry.
+	if !slices.Equal(reads, []time.Duration{30 * second, 90 * second, 210 * second, 330 * second}) {
+		t.Errorf("reads at %v", reads)
+	}
+	h.game.set("list_industry", industry("", ""))
+	h.until(120 * second)
+	h.game.set("list_industry", pipeError)
+	h.wait()
+	if got := h.until(31 * second); !slices.Equal(got, []time.Duration{30 * second}) {
+		t.Errorf("the backoff is not reset by success: %v", got)
+	}
+}
+
+func TestFailureBeforeTheFirstReadingSendsNoIndustry(t *testing.T) {
 	h := newHarness(t)
 	h.game.set("list_industry", pipeError)
 	h.tick()
-	var waits []time.Duration
-	for range 4 {
-		waits = append(waits, h.wait())
+	s := h.site.last(t)
+	if s.Game != "closed" || s.Industry != nil || s.IndustryAt != nil {
+		t.Errorf("%+v", s)
 	}
-	if h.site.count() != 0 || !slices.Equal(waits, []time.Duration{30 * second, 60 * second, 120 * second, 120 * second}) {
-		t.Errorf("%d posts, waits %v", h.site.count(), waits)
-	}
-	if h.game.count("list_industry") != 5 || h.game.count("list_cargo") != 0 {
-		t.Errorf("calls %v", h.game.calls)
-	}
-	h.game.set("list_industry", industry("", ""))
+}
+
+func TestNotPairedResendsTheLastReadingAsClosed(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	good := h.site.last(t)
+	h.game.set("list_industry", notPaired)
 	h.wait()
+	calls := len(h.game.calls)
+	for range 3 {
+		h.wait()
+		s := h.site.last(t)
+		if s.Game != "closed" || *s.IndustryAt != *good.IndustryAt || *s.CargoAt != *good.CargoAt || s.At == *good.IndustryAt {
+			t.Errorf("%+v", s)
+		}
+	}
+	if len(h.game.calls) != calls || h.site.count() != 5 {
+		t.Errorf("%d posts, calls %v", h.site.count(), h.game.calls)
+	}
+}
+
+func TestPollDuringBackoffPostsWithoutCallingTheGame(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
 	h.game.set("list_industry", pipeError)
-	if h.wait() != 15*second || h.wait() != 30*second {
-		t.Error("the backoff is not reset by success")
+	h.wait()
+	calls := len(h.game.calls)
+	h.clock.advance(6 * second)
+	h.poll()
+	if h.site.count() != 3 || len(h.game.calls) != calls {
+		t.Errorf("%d posts, calls %v", h.site.count(), h.game.calls)
 	}
 }
 

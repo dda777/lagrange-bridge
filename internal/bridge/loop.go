@@ -102,16 +102,21 @@ type Loop struct {
 	lastCycle time.Time
 	// postAfter holds posting back after a 429.
 	postAfter time.Time
-	// gameAfter holds the game calls back after a refusal that will not pass
-	// by itself.
+	// gameAfter holds the game calls back after a reading that failed.
 	gameAfter time.Time
-	backoff   time.Duration
-	game      gameState
-	modules   []observe.Module
-	cargo     []byte
-	cargoAt   *int64
-	cargoRead time.Time
-	ship      *site.Ship
+	// unreadable means the game is running or not, but cannot be read until the
+	// pilot does something: it is reported as closed.
+	unreadable bool
+	backoff    time.Duration
+	game       gameState
+	modules    []observe.Module
+	// The last reading, sent again while there is no newer one.
+	industry   []byte
+	industryAt *int64
+	cargo      []byte
+	cargoAt    *int64
+	cargoRead  time.Time
+	ship       *site.Ship
 	// cargoRefused is the size of the cargo in a snapshot the site found too
 	// large, or 0.
 	cargoRefused int
@@ -197,13 +202,9 @@ func (l *Loop) Run(ctx context.Context) (err error) {
 	}
 }
 
-// hurry brings the next cycle forward, unless the game is being left alone
-// after a failure. The gap between two posts still holds.
-func (l *Loop) hurry() {
-	if l.backoff == 0 {
-		l.nextTick = l.now()
-	}
-}
+// hurry brings the next cycle forward. It does not shorten a pause in the game
+// calls, and the gap between two cycles still holds.
+func (l *Loop) hurry() { l.nextTick = l.now() }
 
 // tick is one cycle: read the game, send a snapshot and set nextTick. The error
 // is one the loop cannot go on after.
@@ -226,10 +227,7 @@ func (l *Loop) tick(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	var err error
-	if snapshot != nil {
-		err = l.post(ctx, *snapshot)
-	}
+	err := l.post(ctx, *snapshot)
 	// Zero is the usual interval, which the reply to the post may have changed.
 	if wait == 0 {
 		wait = max(l.poll, minPoll)

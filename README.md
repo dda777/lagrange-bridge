@@ -89,8 +89,10 @@ About every 15 s (slower if the site asks), at most once per 5 s:
   shutdown.
 
 The position of the ship, the solar system and the ids of the ship never leave
-the computer. While the game is closed or cannot be read, only the version,
-platform, "closed" and queued events are sent.
+the computer. While the game does not answer or cannot be read, the last reading
+is sent again every 15 s with the time it was made at, and the game is not
+called more often for it. While the game is closed, only the version, platform,
+"closed" and queued events are sent.
 
 The bridge also holds a stream open on which the site asks for a fresh snapshot
 or tells that the link was removed.

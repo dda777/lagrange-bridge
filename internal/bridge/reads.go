@@ -52,6 +52,7 @@ func (l *Loop) read(ctx context.Context, command string) (gp.Reply, outcome) {
 		return reply, readClosed
 	case gp.NotPaired, gp.ScopeDenied, gp.ProtocolMismatch:
 		l.gameAfter = l.now().Add(blockedFor)
+		l.unreadable = true
 		l.setGame("cannot read the game: " + kind.String() + ", " + advice[kind])
 		return reply, readBlocked
 	case gp.Pipe:
@@ -67,11 +68,13 @@ func (l *Loop) read(ctx context.Context, command string) (gp.Reply, outcome) {
 	}
 }
 
-// collect reads the game and builds the snapshot of this cycle, or nil if there
-// is nothing honest to send. A wait of 0 means the usual interval.
+// collect reads the game and builds the snapshot of this cycle. Without a fresh
+// reading the site still gets the last one, with its own times, so that it
+// knows the bridge is alive and how old the data is. A wait of 0 means the
+// usual interval.
 func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
-	if l.now().Before(l.gameAfter) {
-		return l.heartbeat(), closedEvery
+	if now := l.now(); now.Before(l.gameAfter) {
+		return l.lastReading(), min(closedEvery, l.gameAfter.Sub(now))
 	}
 	// While the game is known to be open, list_industry itself tells that it
 	// closed: `ghostprotocol list` is not started. After a game that did not
@@ -81,17 +84,19 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 		if err != nil {
 			l.stopEvents()
 			l.setGame("cannot read the game: " + err.Error())
-			return l.heartbeat(), closedEvery
+			l.unreadable = true
+			return l.lastReading(), closedEvery
 		}
 		if clients == 0 {
 			return l.closed(), closedEvery
 		}
 	}
+	l.unreadable = false
 
 	reply, result := l.read(ctx, "list_industry")
 	var modules []observe.Module
-	var err error
 	if result == readOK {
+		var err error
 		if modules, err = observe.ParseIndustry(reply.Raw); err != nil {
 			l.setGame("cannot read the game: " + err.Error())
 			result = readPipe
@@ -102,11 +107,13 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 		return l.closed(), closedEvery
 	case readBlocked:
 		l.stopEvents()
-		return l.heartbeat(), closedEvery
+		return l.lastReading(), closedEvery
 	case readPipe:
-		return nil, l.backOff()
+		return l.lastReading(), min(closedEvery, l.backOff())
 	case readRefused:
-		return nil, 0
+		// The next reading comes at the usual time.
+		l.gameAfter = l.now().Add(max(l.poll, minPoll))
+		return l.lastReading(), closedEvery
 	}
 
 	now := l.now()
@@ -123,7 +130,8 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 		}
 	}
 	l.startEvents(ctx)
-	industry, industryAt := reply.Raw, now.UnixMilli()
+	at := now.UnixMilli()
+	l.industry, l.industryAt = reply.Raw, &at
 
 	result = readOK
 	if l.cargoRead.IsZero() || !now.Before(l.cargoRead.Add(cargoEvery)) {
@@ -135,10 +143,10 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 		return l.closed(), closedEvery
 	case readBlocked:
 		l.stopEvents()
-		return l.heartbeat(), closedEvery
+		return l.lastReading(), closedEvery
 	case readPipe:
 		// The industry is fresh, so it goes out with the cargo read before.
-		wait = l.backOff()
+		wait = min(closedEvery, l.backOff())
 	case readOK:
 		l.backoff = 0
 		l.setGame("running")
@@ -148,13 +156,20 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 		l.cargoRead = now
 		l.backoff = 0
 	}
+	return l.lastReading(), wait
+}
 
-	snapshot := l.heartbeat()
-	snapshot.Game = "running"
-	snapshot.Ship = l.ship
-	snapshot.Industry, snapshot.IndustryAt = industry, &industryAt
-	snapshot.Cargo, snapshot.CargoAt = l.cargo, l.cargoAt
-	return snapshot, wait
+// lastReading is the snapshot of what was read last, each part with the time it
+// was read at.
+func (l *Loop) lastReading() *site.Snapshot {
+	s := l.heartbeat()
+	if l.game == gameOpen && !l.unreadable {
+		s.Game = "running"
+	}
+	s.Ship = l.ship
+	s.Industry, s.IndustryAt = l.industry, l.industryAt
+	s.Cargo, s.CargoAt = l.cargo, l.cargoAt
+	return s
 }
 
 func (l *Loop) readCargoAndShip(ctx context.Context) outcome {
@@ -182,15 +197,18 @@ func (l *Loop) closed() *site.Snapshot {
 	}
 	l.game = gameClosed
 	// What was read may belong to another character by the time it is back.
+	l.industry, l.industryAt = nil, nil
 	l.cargo, l.cargoAt, l.cargoRead, l.ship = nil, nil, time.Time{}, nil
-	l.backoff = 0
+	l.backoff, l.gameAfter, l.unreadable = 0, time.Time{}, false
 	l.stopEvents()
 	l.setGame("closed")
 	return l.heartbeat()
 }
 
-// backOff gives the next pause after a game that did not answer: 30, 60, 120 s.
+// backOff leaves the game alone after it did not answer, for 30, 60, 120 s, and
+// returns that pause.
 func (l *Loop) backOff() time.Duration {
 	l.backoff = min(max(pipeFirst, 2*l.backoff), pipeMax)
+	l.gameAfter = l.now().Add(l.backoff)
 	return l.backoff
 }
