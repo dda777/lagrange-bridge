@@ -1,6 +1,8 @@
 package site
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -59,15 +61,66 @@ type Reply struct {
 	PollMs int `json:"pollMs"`
 	// NeedCargo asks for the cargo in the next snapshot.
 	NeedCargo bool `json:"needCargo"`
+	// GzipRefused is set by the call that found the site does not take
+	// compressed snapshots; none is compressed after it.
+	GzipRefused bool `json:"-"`
 }
 
-// PostState sends a snapshot.
+// MaxWire is the most a snapshot may take on the wire.
+const MaxWire = 250_000
+
+// gzipOver is the size from which a snapshot is sent compressed.
+const gzipOver = 1024
+
+// WireSize is the size of the body PostState would send for s.
+func (c *Client) WireSize(s Snapshot) int {
+	// The replies in s were parsed as JSON when read, so this cannot fail.
+	data, _ := json.Marshal(s)
+	body, _ := c.pack(data)
+	return len(body)
+}
+
+// pack compresses data if it is large and the site takes it, and returns the
+// body with its Content-Encoding.
+func (c *Client) pack(data []byte) ([]byte, string) {
+	if len(data) <= gzipOver || c.noGzip.Load() {
+		return data, ""
+	}
+	var b bytes.Buffer
+	w := gzip.NewWriter(&b)
+	// A write to a buffer does not fail.
+	_, _ = w.Write(data)
+	_ = w.Close()
+	return b.Bytes(), "gzip"
+}
+
+// PostState sends a snapshot. A site that does not take it compressed gets it
+// once more as it is, and nothing compressed after that.
 func (c *Client) PostState(ctx context.Context, token string, s Snapshot) (Reply, error) {
 	var reply Reply
-	err := c.Do(ctx, http.MethodPost, "/bridge/state", token, s, &reply)
-	var api *APIError
-	if errors.As(err, &api) && api.Status == http.StatusRequestEntityTooLarge {
-		return Reply{}, fmt.Errorf("%w: %w", ErrTooLarge, err)
+	data, err := json.Marshal(s)
+	if err != nil {
+		return reply, err
 	}
-	return reply, err
+	post := func(body []byte, encoding string) error {
+		return c.send(ctx, http.MethodPost, "/bridge/state", token, body, encoding, &reply)
+	}
+	body, encoding := c.pack(data)
+	err = post(body, encoding)
+	var api *APIError
+	if encoding != "" && errors.As(err, &api) && api.Status == http.StatusUnsupportedMediaType {
+		c.noGzip.Store(true)
+		reply = Reply{GzipRefused: true}
+		if len(data) > MaxWire {
+			return reply, fmt.Errorf("%w: %w", ErrTooLarge, err)
+		}
+		err = post(data, "")
+	}
+	if errors.As(err, &api) && api.Status == http.StatusRequestEntityTooLarge {
+		err = fmt.Errorf("%w: %w", ErrTooLarge, err)
+	}
+	if err != nil {
+		return Reply{GzipRefused: reply.GzipRefused}, err
+	}
+	return reply, nil
 }

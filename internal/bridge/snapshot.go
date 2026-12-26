@@ -96,12 +96,20 @@ func (l *Loop) fit(s *site.Snapshot) {
 			l.cargoRefused = 0
 		}
 	}
-	if s.Cargo != nil && size(s) > maxBody {
+	if s.Cargo != nil && l.tooLarge(s) {
 		dropCargo()
 	}
-	if s.Industry != nil && size(s) > maxBody {
+	if s.Industry != nil && l.tooLarge(s) {
 		s.Industry, s.IndustryAt = nil, nil
 	}
+}
+
+// tooLarge tells whether s is over the limit of its JSON or of the body on the
+// wire. Compressing does not make a snapshot larger in any way that matters, so
+// the wire size is asked for only above that limit.
+func (l *Loop) tooLarge(s *site.Snapshot) bool {
+	n := size(s)
+	return n > maxBody || n > site.MaxWire && l.Site.WireSize(*s) > site.MaxWire
 }
 
 func size(s *site.Snapshot) int {

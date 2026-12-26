@@ -207,7 +207,10 @@ type fakeSite struct {
 	pollMs   int
 	// needCargo is asked for once, by the next post that is taken.
 	needCargo bool
-	conns     chan conn
+	// gzipRefused is reported once; wire replaces the size on the wire.
+	gzipRefused bool
+	wire        func(site.Snapshot) int
+	conns       chan conn
 	// hung is closed by a post that then waits for its context, if not nil.
 	hung   chan struct{}
 	onPost func()
@@ -237,9 +240,16 @@ func (s *fakeSite) PostState(ctx context.Context, token string, snap site.Snapsh
 		}
 	}
 	s.posts = append(s.posts, snap)
-	need := s.needCargo
-	s.needCargo = false
-	return site.Reply{PollMs: s.pollMs, NeedCargo: need}, nil
+	reply := site.Reply{PollMs: s.pollMs, NeedCargo: s.needCargo, GzipRefused: s.gzipRefused}
+	s.needCargo, s.gzipRefused = false, false
+	return reply, nil
+}
+
+func (s *fakeSite) WireSize(snap site.Snapshot) int {
+	if s.wire != nil {
+		return s.wire(snap)
+	}
+	return (&site.Client{}).WireSize(snap)
 }
 
 func (s *fakeSite) Stream(ctx context.Context, token string, on func(site.ServerEvent)) error {

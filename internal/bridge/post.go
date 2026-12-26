@@ -54,13 +54,13 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		return nil
 	}
 	l.lastPost = l.now()
-	reply, err := l.Site.PostState(ctx, token, s)
+	reply, err := l.postState(ctx, token, s)
 	if status(err) == http.StatusUnauthorized {
 		l.Auth.Invalidate(token)
 		if token, err = l.Auth.Token(ctx); err != nil {
 			return l.noToken(ctx, err)
 		}
-		reply, err = l.Site.PostState(ctx, token, s)
+		reply, err = l.postState(ctx, token, s)
 	}
 	// After a post with the cargo, or without cargo that did not fit, it is not
 	// known what the site has until it says it took this one.
@@ -103,6 +103,14 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 	}
 	l.setSite("offline", err.Error())
 	return nil
+}
+
+func (l *Loop) postState(ctx context.Context, token string, s site.Snapshot) (site.Reply, error) {
+	reply, err := l.Site.PostState(ctx, token, s)
+	if reply.GzipRefused {
+		l.note("site", "does not take compressed snapshots, sending them uncompressed", "")
+	}
+	return reply, err
 }
 
 // noToken handles a failure to get a token. It says nothing about the snapshot,

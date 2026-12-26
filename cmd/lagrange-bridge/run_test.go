@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,7 +57,16 @@ func linked(t *testing.T, stream http.HandlerFunc) (posted chan []byte) {
 	store := environment(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/bridge/state":
-			body, _ := io.ReadAll(r.Body)
+			var reader io.Reader = r.Body
+			if r.Header.Get("Content-Encoding") == "gzip" {
+				z, err := gzip.NewReader(r.Body)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				reader = z
+			}
+			body, _ := io.ReadAll(reader)
 			posted <- body
 			once.Do(func() { close(first) })
 			io.WriteString(w, `{"ok":true,"pollMs":15000}`)

@@ -500,6 +500,52 @@ func TestSteadySnapshotIsSmall(t *testing.T) {
 	}
 }
 
+func TestCargoTooLargeOnTheWireIsDropped(t *testing.T) {
+	h := newHarness(t)
+	// Over the limit of the uncompressed wire body, so that the size on the wire
+	// is asked for.
+	long := func(n int) string { return strings.Repeat("<", n) }
+	var rows []string
+	for i := range 600 {
+		rows = append(rows, fmt.Sprintf(`{"type_id":%d,"type_name":"%s","quantity":1,"unit":"%s"}`, i+1, long(64), long(16)))
+	}
+	h.game.set("list_cargo", `{"items":[`+strings.Join(rows, ",")+`]}`)
+	h.site.wire = func(s site.Snapshot) int {
+		if s.Cargo != nil {
+			return site.MaxWire + 1
+		}
+		return 100
+	}
+	h.tick()
+	if s := h.site.last(t); s.Cargo != nil || !s.CargoDropped || s.Industry == nil {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestCargoThatCompressesWellIsSent(t *testing.T) {
+	h := newHarness(t)
+	long := func(n int) string { return strings.Repeat("<", n) }
+	var rows []string
+	for i := range 600 {
+		rows = append(rows, fmt.Sprintf(`{"type_id":%d,"type_name":"%s","quantity":1,"unit":"%s"}`, i+1, long(64), long(16)))
+	}
+	h.game.set("list_cargo", `{"items":[`+strings.Join(rows, ",")+`]}`)
+	h.tick()
+	if s := h.site.last(t); !h.sentFull(s) || len(s.Cargo) <= site.MaxWire {
+		t.Errorf("%d bytes of cargo", len(s.Cargo))
+	}
+}
+
+func TestRefusedCompressionIsNoted(t *testing.T) {
+	h := newHarness(t)
+	h.site.gzipRefused = true
+	h.tick()
+	h.wait()
+	if n := strings.Count(h.log.String(), "uncompressed"); n != 1 {
+		t.Errorf("%d notes: %s", n, h.log.String())
+	}
+}
+
 func TestEventsWaitForTheSite(t *testing.T) {
 	h := newHarness(t)
 	h.game.set("list_industry", industry("running", "0"))

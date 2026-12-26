@@ -47,6 +47,8 @@ type EventSource interface {
 // Site is what the loop needs of site.Client.
 type Site interface {
 	PostState(ctx context.Context, token string, s site.Snapshot) (site.Reply, error)
+	// WireSize is the size of the body PostState would send.
+	WireSize(s site.Snapshot) int
 	Stream(ctx context.Context, token string, on func(site.ServerEvent)) error
 }
 

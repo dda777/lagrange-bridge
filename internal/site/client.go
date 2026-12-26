@@ -14,6 +14,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/version"
@@ -110,6 +111,9 @@ type Client struct {
 	HTTP *http.Client
 	// StreamHTTP replaces the client of Stream, which has no overall timeout.
 	StreamHTTP *http.Client
+
+	// noGzip is set once the site refused a compressed body.
+	noGzip atomic.Bool
 }
 
 // New returns a client for base, or for DefaultBase if base is empty.
@@ -186,9 +190,17 @@ func (c *Client) Do(ctx context.Context, method, path, token string, in, out any
 		}
 		body = data
 	}
+	return c.send(ctx, method, path, token, body, "", out)
+}
+
+// send is Do with a body that is already encoded as its Content-Encoding says.
+func (c *Client) send(ctx context.Context, method, path, token string, body []byte, encoding string, out any) error {
 	req, err := c.newRequest(ctx, method, path, token, body)
 	if err != nil {
 		return err
+	}
+	if encoding != "" {
+		req.Header.Set("Content-Encoding", encoding)
 	}
 	client := c.HTTP
 	if client == nil {
