@@ -205,13 +205,15 @@ type fakeSite struct {
 	fail     []error
 	down     bool
 	pollMs   int
-	conns    chan conn
+	// needCargo is asked for once, by the next post that is taken.
+	needCargo bool
+	conns     chan conn
 	// hung is closed by a post that then waits for its context, if not nil.
 	hung   chan struct{}
 	onPost func()
 }
 
-func (s *fakeSite) PostState(ctx context.Context, token string, snap site.Snapshot) (int, error) {
+func (s *fakeSite) PostState(ctx context.Context, token string, snap site.Snapshot) (site.Reply, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.onPost != nil {
@@ -221,21 +223,23 @@ func (s *fakeSite) PostState(ctx context.Context, token string, snap site.Snapsh
 		s.hung = nil
 		close(hung)
 		<-ctx.Done()
-		return 0, ctx.Err()
+		return site.Reply{}, ctx.Err()
 	}
 	s.attempts = append(s.attempts, token)
 	if s.down {
-		return 0, &site.NetworkError{Host: "test", Err: errors.New("refused")}
+		return site.Reply{}, &site.NetworkError{Host: "test", Err: errors.New("refused")}
 	}
 	if len(s.fail) > 0 {
 		err := s.fail[0]
 		s.fail = s.fail[1:]
 		if err != nil {
-			return 0, err
+			return site.Reply{}, err
 		}
 	}
 	s.posts = append(s.posts, snap)
-	return s.pollMs, nil
+	need := s.needCargo
+	s.needCargo = false
+	return site.Reply{PollMs: s.pollMs, NeedCargo: need}, nil
 }
 
 func (s *fakeSite) Stream(ctx context.Context, token string, on func(site.ServerEvent)) error {

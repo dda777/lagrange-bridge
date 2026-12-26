@@ -29,7 +29,7 @@ func TestThreeTicksReadCargoOnce(t *testing.T) {
 		t.Errorf("%d posts, calls %v", h.site.count(), h.game.calls)
 	}
 	s := h.site.last(t)
-	if s.V != 1 || s.Game != "running" || s.Bridge.Engine != "none" || s.Bridge.Version != "1.0" || s.Industry == nil || s.Cargo == nil || s.At != h.clock.Now().UnixMilli() {
+	if s.V != 1 || s.Game != "running" || s.Bridge.Engine != "none" || s.Bridge.Version != "1.0" || s.Industry == nil || s.Cargo != nil || !s.CargoSame || s.At != h.clock.Now().UnixMilli() {
 		t.Errorf("%+v", s)
 	}
 	if *s.CargoAt != s.At-30_000 || *s.IndustryAt != s.At || len(s.Events) != 0 {
@@ -52,7 +52,7 @@ func TestCargoFailureKeepsThePreviousCargo(t *testing.T) {
 	}
 	h.wait()
 	s := h.site.last(t)
-	if h.site.count() != 5 || s.Game != "running" || !bytes.Equal(s.Cargo, first.Cargo) || *s.CargoAt != *first.CargoAt || *s.IndustryAt != s.At {
+	if h.site.count() != 5 || s.Game != "running" || s.Cargo != nil || !s.CargoSame || *s.CargoAt != *first.CargoAt || *s.IndustryAt != s.At {
 		t.Errorf("%d posts, %+v", h.site.count(), s)
 	}
 	if got := h.until(31 * second); !slices.Equal(got, []time.Duration{30 * second}) {
@@ -97,7 +97,7 @@ func TestIndustryFailureBacksOffAndKeepsTheSiteInformed(t *testing.T) {
 			t.Fatalf("no post for %v at %v", at.Sub(last), at.Sub(start))
 		}
 		last = at
-		if s.Game != "running" || s.At != at.UnixMilli() || *s.IndustryAt != *good.IndustryAt || !bytes.Equal(s.Industry, good.Industry) || *s.CargoAt != *good.CargoAt || s.Ship == nil {
+		if s.Game != "running" || s.At != at.UnixMilli() || *s.IndustryAt != *good.IndustryAt || !bytes.Equal(s.Industry, good.Industry) || s.Cargo != nil || !s.CargoSame || *s.CargoAt != *good.CargoAt || s.Ship == nil {
 			t.Fatalf("%+v", s)
 		}
 	}
@@ -277,7 +277,8 @@ func TestTooLargeSnapshotDropsCargo(t *testing.T) {
 		h.wait()
 	}
 	s = h.site.last(t)
-	if s.CargoDropped || string(s.Cargo) != `{"items":[]}` {
+	small := func(p site.Snapshot) bool { return !p.CargoDropped && string(p.Cargo) == `{"items":[]}` }
+	if s.CargoDropped || !s.CargoSame || !slices.ContainsFunc(h.site.posts, small) {
 		t.Errorf("smaller cargo is not sent: %+v", s)
 	}
 }
@@ -334,6 +335,168 @@ func TestUnreadableCargoKeepsThePreviousOne(t *testing.T) {
 	}
 	if !strings.Contains(h.log.String(), "no list of items") {
 		t.Error(h.log.String())
+	}
+}
+
+// sentFull tells whether s carries the cargo itself; the other way is to say
+// that it is unchanged.
+func (h *harness) sentFull(s site.Snapshot) bool {
+	h.t.Helper()
+	full := s.Cargo != nil
+	if s.CargoAt == nil || full == s.CargoSame || s.CargoDropped {
+		h.t.Fatalf("cargo %s, cargoSame %v, cargoDropped %v, cargoAt %v", s.Cargo, s.CargoSame, s.CargoDropped, s.CargoAt)
+	}
+	return full
+}
+
+// next runs a cycle and tells whether it sent the cargo itself.
+func (h *harness) next() bool {
+	h.t.Helper()
+	h.wait()
+	return h.sentFull(h.site.last(h.t))
+}
+
+func TestCargoIsSentOnlyWhenItChanged(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	if !h.sentFull(h.site.last(t)) {
+		t.Fatal("the first post has no cargo")
+	}
+	start := h.clock.Now().UnixMilli()
+	for i := 1; i <= 8; i++ {
+		if h.next() {
+			t.Fatalf("post %d repeats the cargo", i)
+		}
+		// cargoAt is the time of the reading that found it unchanged.
+		if got, want := *h.site.last(t).CargoAt, start+int64(i/4)*60_000; got != want {
+			t.Errorf("post %d: cargoAt %d, want %d", i, got-start, want-start)
+		}
+	}
+	h.game.set("list_cargo", `{"items":[{"type_id":1,"quantity":1}]}`)
+	var full []bool
+	for range 5 {
+		full = append(full, h.next())
+	}
+	if !slices.Equal(full, []bool{false, false, false, true, false}) {
+		t.Errorf("after a change: %v", full)
+	}
+}
+
+func TestCargoIsSentWhenTheSiteAsks(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.site.needCargo = true
+	if h.next() || !h.next() || h.next() {
+		t.Error("needCargo does not bring the cargo once")
+	}
+	// Also when asked in reply to a post that had it.
+	h.site.needCargo = true
+	h.wait()
+	h.site.needCargo = true
+	if !h.next() || !h.next() || h.next() {
+		t.Error("needCargo in reply to a full post is lost")
+	}
+}
+
+func TestCargoIsSentUntilTheSiteTakesIt(t *testing.T) {
+	refused := &site.NetworkError{Host: "test", Err: errors.New("refused")}
+	h := newHarness(t)
+	h.site.fail = []error{refused}
+	h.tick()
+	if !h.next() || h.next() {
+		t.Error("cargo of a failed first post")
+	}
+	// The site may have taken B although its reply was lost, so going back to A
+	// has to send A again.
+	a := fixture("list_cargo")
+	h.game.set("list_cargo", `{"items":[]}`)
+	h.wait()
+	h.wait()
+	h.site.fail = []error{refused}
+	posts := h.site.count()
+	h.wait()
+	if h.site.count() != posts || len(h.site.fail) != 0 {
+		t.Fatal("the post with the new cargo did not fail")
+	}
+	h.game.set("list_cargo", a)
+	h.clock.advance(time.Minute)
+	h.tick()
+	if !h.sentFull(h.site.last(t)) {
+		t.Error("cargoSame after a failed post of other cargo")
+	}
+}
+
+func TestUnchangedCargoIsSentEveryTenMinutes(t *testing.T) {
+	for _, pollMs := range []int{15_000, 45_000, 120_000} {
+		h := newHarness(t)
+		h.site.pollMs = pollMs
+		h.tick()
+		start := h.clock.Now()
+		full := []time.Duration{0}
+		for h.clock.Now().Sub(start) < 25*time.Minute {
+			if h.next() {
+				full = append(full, h.clock.Now().Sub(start))
+			}
+		}
+		for i := 1; i < len(full); i++ {
+			if gap := full[i] - full[i-1]; gap > 10*time.Minute || gap < 8*time.Minute {
+				t.Errorf("poll %d ms: full cargo at %v", pollMs, full)
+			}
+		}
+		if len(full) != 3 {
+			t.Errorf("poll %d ms: full cargo at %v", pollMs, full)
+		}
+	}
+}
+
+func TestCargoIsSentAgainAfterTheGameClosed(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.game.set("list_industry", noClient)
+	h.wait()
+	if s := h.site.last(t); s.Cargo != nil || s.CargoSame || s.CargoAt != nil {
+		t.Errorf("%+v", s)
+	}
+	h.game.set("list_industry", industry("", ""))
+	if !h.next() {
+		t.Error("no cargo after the game was closed")
+	}
+}
+
+func TestCargoIsSentAgainAfterSomeDidNotFit(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.game.set("list_cargo", hugeCargo())
+	for range 4 {
+		h.wait()
+	}
+	if !h.site.last(t).CargoDropped {
+		t.Fatal("not dropped")
+	}
+	h.game.set("list_cargo", fixture("list_cargo"))
+	for range 3 {
+		h.wait()
+	}
+	if !h.next() {
+		t.Error("cargoSame after the site was told that the cargo did not fit")
+	}
+}
+
+func TestSteadySnapshotIsSmall(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_industry", fixture("list_industry"))
+	h.tick()
+	full := h.site.last(t)
+	if h.next() {
+		t.Fatal("cargo sent twice")
+	}
+	same, err := json.Marshal(h.site.last(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("list_cargo reply %d bytes, totals %d bytes, cargoSame snapshot %d bytes", len(fixture("list_cargo")), len(full.Cargo), len(same))
+	if len(full.Cargo) >= 10_000 || len(same) >= 4_000 {
+		t.Errorf("totals %d bytes, cargoSame snapshot %d bytes", len(full.Cargo), len(same))
 	}
 }
 

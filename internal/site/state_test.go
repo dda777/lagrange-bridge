@@ -32,15 +32,31 @@ func TestPostStateSendsTheSnapshot(t *testing.T) {
 		json.NewDecoder(r.Body).Decode(&body)
 		io.WriteString(w, `{"ok":true,"pollMs":15000}`)
 	})
-	poll, err := c.PostState(context.Background(), "lgo_x", Snapshot{V: 1, At: 5, Bridge: Bridge{Version: "1", Platform: "linux/amd64", Engine: "none"}, Game: "closed", Events: []Event{}})
-	if err != nil || poll != 15000 {
-		t.Fatalf("%d %v", poll, err)
+	reply, err := c.PostState(context.Background(), "lgo_x", Snapshot{V: 1, At: 5, Bridge: Bridge{Version: "1", Platform: "linux/amd64", Engine: "none"}, Game: "closed", Events: []Event{}})
+	if err != nil || reply != (Reply{PollMs: 15000}) {
+		t.Fatalf("%+v %v", reply, err)
 	}
 	want := map[string]any{
 		"v": 1.0, "at": 5.0, "game": "closed", "ship": nil, "industry": nil, "industryAt": nil, "cargo": nil, "cargoAt": nil, "events": []any{},
 		"bridge": map[string]any{"version": "1", "platform": "linux/amd64", "engine": "none"},
 	}
 	if !reflect.DeepEqual(body, want) {
+		t.Errorf("%v", body)
+	}
+}
+
+func TestPostStateReadsNeedCargo(t *testing.T) {
+	var body map[string]any
+	c := fakeSite(t, func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&body)
+		io.WriteString(w, `{"ok":true,"pollMs":15000,"needCargo":true}`)
+	})
+	at := int64(9)
+	reply, err := c.PostState(context.Background(), "t", Snapshot{CargoSame: true, CargoAt: &at})
+	if err != nil || !reply.NeedCargo || reply.PollMs != 15000 {
+		t.Fatalf("%+v %v", reply, err)
+	}
+	if cargo, sent := body["cargo"]; !sent || cargo != nil || body["cargoSame"] != true || body["cargoAt"] != 9.0 {
 		t.Errorf("%v", body)
 	}
 }

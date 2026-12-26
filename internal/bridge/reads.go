@@ -221,6 +221,7 @@ func (l *Loop) closed() *site.Snapshot {
 	l.industry, l.industryAt = nil, nil
 	l.cargo, l.cargoAt, l.cargoRead, l.ship = nil, nil, time.Time{}, nil
 	l.backoff, l.gameAfter, l.unreadable = 0, time.Time{}, false
+	l.forgetCargo()
 	l.stopEvents()
 	l.setGame("closed")
 	return l.heartbeat()

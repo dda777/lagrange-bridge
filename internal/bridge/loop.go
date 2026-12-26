@@ -4,6 +4,7 @@ package bridge
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"time"
 
@@ -25,8 +26,10 @@ const (
 	pipeFirst    = 30 * time.Second
 	pipeMax      = 120 * time.Second
 	wakeAtLeast  = 30 * time.Second
-	restartFirst = time.Second
-	restartMax   = time.Minute
+	// fullCargoEvery is how often unchanged cargo is sent whole anyway.
+	fullCargoEvery = 10 * time.Minute
+	restartFirst   = time.Second
+	restartMax     = time.Minute
 )
 
 var (
@@ -43,7 +46,7 @@ type EventSource interface {
 
 // Site is what the loop needs of site.Client.
 type Site interface {
-	PostState(ctx context.Context, token string, s site.Snapshot) (pollMs int, err error)
+	PostState(ctx context.Context, token string, s site.Snapshot) (site.Reply, error)
 	Stream(ctx context.Context, token string, on func(site.ServerEvent)) error
 }
 
@@ -121,7 +124,11 @@ type Loop struct {
 	// cargoRefused is the size of the cargo in a snapshot the site found too
 	// large, or 0.
 	cargoRefused int
-	queue        []site.Event
+	// ackedCargo is the hash of the cargo the site last took, at ackedAt; a zero
+	// ackedAt means the next post carries the cargo.
+	ackedCargo [sha256.Size]byte
+	ackedAt    time.Time
+	queue      []site.Event
 
 	gameEvents    <-chan gp.Event
 	eventsCancel  context.CancelFunc

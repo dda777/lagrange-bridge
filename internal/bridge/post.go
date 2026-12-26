@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"slices"
@@ -25,9 +26,23 @@ func status(err error) int {
 	return 0
 }
 
+// omitKnownCargo replaces cargo the site has acknowledged by a note that it is
+// unchanged. It still goes out whole if the next post may come too late for
+// fullCargoEvery.
+func (l *Loop) omitKnownCargo(s *site.Snapshot) {
+	if s.Cargo == nil || l.ackedAt.IsZero() || sha256.Sum256(s.Cargo) != l.ackedCargo {
+		return
+	}
+	if l.now().Add(max(l.poll, minPoll)).After(l.ackedAt.Add(fullCargoEvery)) {
+		return
+	}
+	s.Cargo, s.CargoSame = nil, true
+}
+
 // post sends one snapshot. Its events leave the queue once the site has taken
 // them. The error is one the loop cannot go on after.
 func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
+	l.omitKnownCargo(&s)
 	l.fit(&s)
 	l.keepStatusFresh()
 	token, err := l.Auth.Token(ctx)
@@ -39,21 +54,32 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		return nil
 	}
 	l.lastPost = l.now()
-	poll, err := l.Site.PostState(ctx, token, s)
+	reply, err := l.Site.PostState(ctx, token, s)
 	if status(err) == http.StatusUnauthorized {
 		l.Auth.Invalidate(token)
 		if token, err = l.Auth.Token(ctx); err != nil {
 			return l.noToken(ctx, err)
 		}
-		poll, err = l.Site.PostState(ctx, token, s)
+		reply, err = l.Site.PostState(ctx, token, s)
+	}
+	// After a post with the cargo, or without cargo that did not fit, it is not
+	// known what the site has until it says it took this one.
+	if s.Cargo != nil || s.CargoDropped {
+		l.forgetCargo()
 	}
 	switch {
 	case ctx.Err() != nil:
 		return nil
 	case err == nil:
 		l.sent(s)
+		if s.Cargo != nil {
+			l.ackedCargo, l.ackedAt = sha256.Sum256(s.Cargo), l.lastPost
+		}
+		if reply.NeedCargo {
+			l.forgetCargo()
+		}
 		l.refusedNoted = false
-		l.poll = min(max(time.Duration(poll)*time.Millisecond, minPoll), maxPoll)
+		l.poll = min(max(time.Duration(reply.PollMs)*time.Millisecond, minPoll), maxPoll)
 		at := l.now()
 		l.status.LastPostAt = &at
 		l.setSite("ok", "")
@@ -91,6 +117,9 @@ func (l *Loop) noToken(ctx context.Context, err error) error {
 	l.setSite("offline", err.Error())
 	return nil
 }
+
+// forgetCargo makes the next post carry the cargo.
+func (l *Loop) forgetCargo() { l.ackedAt = time.Time{} }
 
 func (l *Loop) sent(s site.Snapshot) {
 	l.queue = slices.Delete(l.queue, 0, len(s.Events))
