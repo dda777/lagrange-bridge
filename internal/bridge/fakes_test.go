@@ -131,7 +131,8 @@ type game struct {
 	// hung is closed by a call that then waits for its context, if not nil.
 	hung chan struct{}
 	// onList runs in running.
-	onList func()
+	onList  func()
+	listErr error
 }
 
 func (g *game) Call(ctx context.Context, command string, args map[string]json.RawMessage) (gp.Reply, error) {
@@ -174,7 +175,7 @@ func (g *game) running(context.Context) (int, error) {
 	if g.onList != nil {
 		g.onList()
 	}
-	return g.clients, nil
+	return g.clients, g.listErr
 }
 
 func (g *game) setClients(n int) {

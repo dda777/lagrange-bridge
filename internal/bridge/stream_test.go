@@ -49,8 +49,8 @@ func TestPollAsksForASnapshot(t *testing.T) {
 	h.clock.advance(6 * second)
 	c.send("poll")
 	h.posted(2)
-	if h.game.count("list_cargo") != 2 {
-		t.Error("poll does not read the cargo")
+	if h.game.count("list_industry") != 2 || h.game.count("list_cargo") != 1 {
+		t.Error("a poll 6 s after the cargo was read reads the industry only")
 	}
 	// Within 5 s of the last post it waits.
 	c.send("poll")

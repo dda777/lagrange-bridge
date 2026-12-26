@@ -86,7 +86,7 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 			l.stopEvents()
 			l.setGame("cannot read the game: " + err.Error())
 			l.unreadable = true
-			return l.lastReading(), closedEvery
+			return l.lastReading(), min(closedEvery, l.backOff())
 		}
 		if clients == 0 {
 			return l.closed(), closedEvery
@@ -112,7 +112,9 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 	case readPipe:
 		return l.lastReading(), min(closedEvery, l.backOff())
 	case readRefused:
-		// The next reading comes at the usual time.
+		// The game answered, so the pipe is fine. The next reading comes at the
+		// usual time.
+		l.backoff = 0
 		l.gameAfter = l.now().Add(max(l.poll, minPoll))
 		return l.lastReading(), closedEvery
 	}

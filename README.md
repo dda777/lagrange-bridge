@@ -80,7 +80,8 @@ About every 15 s (slower if the site asks), at most once per 5 s:
 
 - the version of the bridge and the platform, and whether the game is running;
 - the game's replies to `list_industry` and `list_cargo` as they are (the
-  cargo is read once a minute and after a job changes, and is left out if it is
+  cargo is read once a minute, after a job changes and when the site asks (at
+  most every 15 s), and is left out if it is
   too large);
 - of the ship only four fields: name, type name, whether it is in space and
   whether it is berthed;

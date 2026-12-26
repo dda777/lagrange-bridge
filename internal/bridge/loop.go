@@ -18,6 +18,7 @@ const (
 	maxPoll      = 120 * time.Second
 	closedEvery  = 15 * time.Second
 	cargoEvery   = 60 * time.Second
+	pollCargoAge = 15 * time.Second
 	postGap      = 5 * time.Second
 	rateWait     = time.Minute
 	blockedFor   = 5 * time.Minute
@@ -193,8 +194,7 @@ func (l *Loop) Run(parent context.Context) (err error) {
 		select {
 		case <-ctx.Done():
 		case <-wake:
-			l.cargoRead = time.Time{}
-			l.hurry()
+			l.polled()
 		case event, ok := <-l.gameEvents:
 			if ok {
 				l.gameEvent(event)
@@ -212,6 +212,15 @@ func (l *Loop) Run(parent context.Context) (err error) {
 
 // Abort records in status.json why the loop was not run at all.
 func (l *Loop) Abort(err error) { l.stopped(err) }
+
+// polled answers the site's request for a fresh snapshot. It reads the cargo and
+// the ship again only if they are old enough: the site may ask often.
+func (l *Loop) polled() {
+	if l.now().Sub(l.cargoRead) >= pollCargoAge {
+		l.cargoRead = time.Time{}
+	}
+	l.hurry()
+}
 
 // hurry brings the next cycle forward. It does not shorten a pause in the game
 // calls, and the gap between two cycles still holds.

@@ -23,7 +23,7 @@ var ErrNoTokens = errors.New("this bridge is not linked, run `lagrange-bridge li
 
 // ErrKeyringUnavailable means there is no token file and the system keyring,
 // which may hold the tokens, does not answer. Such an error is ErrNoTokens too.
-var ErrKeyringUnavailable = errors.New("the system keyring is not available yet; retrying")
+var ErrKeyringUnavailable = errors.New("the system keyring is not available yet; retrying. If you have not linked this computer yet, run `lagrange-bridge link`")
 
 type noKeyring struct{}
 

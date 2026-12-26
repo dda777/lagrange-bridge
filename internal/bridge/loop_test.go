@@ -505,8 +505,7 @@ func TestStatusFile(t *testing.T) {
 // poll does what Run does on a "poll" of the site.
 func (h *harness) poll() {
 	h.t.Helper()
-	h.loop.cargoRead = time.Time{}
-	h.loop.hurry()
+	h.loop.polled()
 	if !h.clock.Now().Before(h.loop.nextTick) {
 		h.tick()
 	}
@@ -617,5 +616,57 @@ func TestStatusIsFreshAroundSlowCalls(t *testing.T) {
 	h.tick()
 	if !slices.Equal(seen, []time.Duration{0, 0}) {
 		t.Errorf("age of the status at `list` and at the post: %v", seen)
+	}
+}
+
+func TestRefusedIndustryEndsThePipeBackoff(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.game.set("list_industry", pipeError)
+	h.wait()
+	h.game.set("list_industry", `{"code":"game_error","data":{"detail":{"reason":"busy"}}}`)
+	h.until(31 * second)
+	lists := h.game.count("list")
+	h.until(time.Minute)
+	if n := h.game.count("list"); n != lists || h.loop.backoff != 0 {
+		t.Errorf("%d more `list` launches, backoff %v", n-lists, h.loop.backoff)
+	}
+	h.game.set("list_industry", pipeError)
+	h.until(16 * second)
+	if h.loop.backoff != 30*second {
+		t.Errorf("the next backoff is %v", h.loop.backoff)
+	}
+}
+
+func TestFailingClientsIsBackedOff(t *testing.T) {
+	h := newHarness(t)
+	h.game.listErr = errors.New("cannot list")
+	h.tick()
+	start := h.clock.Now()
+	var at []time.Duration
+	for n := 0; h.clock.Now().Sub(start) <= 330*second; h.clock.advance(second) {
+		h.poll()
+		if now := h.game.count("list"); now != n {
+			n = now
+			at = append(at, h.clock.Now().Sub(start))
+		}
+	}
+	if !slices.Equal(at, []time.Duration{0, 30 * second, 90 * second, 210 * second, 330 * second}) || h.game.count("list_industry") != 0 {
+		t.Errorf("`list` at %v", at)
+	}
+	if h.site.count() < 20 || !strings.Contains(h.loop.status.Game, "cannot list") {
+		t.Errorf("%d posts, %q", h.site.count(), h.loop.status.Game)
+	}
+}
+
+func TestPollFloodStaysInTheCallBudget(t *testing.T) {
+	h := newHarness(t)
+	for range 60 {
+		h.poll()
+		h.clock.advance(second)
+	}
+	industry, cargo, ship := h.game.count("list_industry"), h.game.count("list_cargo"), h.game.count("get_ship_state")
+	if industry != 12 || cargo > 4 || ship > 4 {
+		t.Errorf("in a minute: %d list_industry, %d list_cargo, %d get_ship_state", industry, cargo, ship)
 	}
 }

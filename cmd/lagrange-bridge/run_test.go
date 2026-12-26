@@ -211,7 +211,7 @@ func TestRunIsRetriedWithoutTheKeyring(t *testing.T) {
 	keyring.MockInitWithError(errors.New("no session bus yet"))
 	t.Cleanup(keyring.MockInit)
 	code, _, errOut := cli(t, "run")
-	if code != 1 || !strings.Contains(errOut, "the system keyring is not available yet; retrying") {
+	if code != 1 || !strings.Contains(errOut, "the system keyring is not available yet; retrying. If you have not linked this computer yet, run `lagrange-bridge link`") {
 		t.Errorf("%d %s", code, errOut)
 	}
 }
