@@ -1,0 +1,31 @@
+{
+ "ship_name": "Test Forge",
+ "type_name": "Creation",
+ "in_space": true,
+ "berthed": false,
+ "berth_host_id": null,
+ "ball_id": "9223372036854775002",
+ "solar_system_id": 30000001,
+ "position": [
+  1.0,
+  2.0,
+  3.0
+ ],
+ "velocity": [
+  0,
+  0,
+  0
+ ],
+ "speed": 0.0,
+ "max_speed": 45.0,
+ "mode": 16,
+ "mode_name": "stop",
+ "radius": 50.0,
+ "ship_item_id": 750000000001,
+ "type_id": 95968,
+ "speed_fraction": 0.0,
+ "warp_phase": null,
+ "untrusted": [
+  "/ship_name"
+ ]
+}

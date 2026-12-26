@@ -1,0 +1,630 @@
+{
+ "containers": [
+  {
+   "capacity": 349.8,
+   "container_id": 730000000001,
+   "dedicated": false,
+   "free": 7.33,
+   "name": "Cargo Bin 1",
+   "used": 342.47
+  },
+  {
+   "capacity": 349.8,
+   "container_id": 730000000002,
+   "dedicated": false,
+   "free": 197.98,
+   "name": "Cargo Bin 2",
+   "used": 151.82
+  },
+  {
+   "capacity": 349.8,
+   "container_id": 730000000003,
+   "dedicated": false,
+   "free": 2.59,
+   "name": "Cargo Bin 3",
+   "used": 347.21
+  }
+ ],
+ "items": [
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000001,
+   "quantity": 57456.0,
+   "type_id": 96713,
+   "type_name": "Silica",
+   "unit": "kg",
+   "volume": 21.681509433962265
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000002,
+   "quantity": 1,
+   "type_id": 98295,
+   "type_name": "External Section Repair Unit (ESRU)",
+   "unit": "units",
+   "volume": 64.0
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000003,
+   "quantity": 5834.1745,
+   "type_id": 96697,
+   "type_name": "Organics",
+   "unit": "kg",
+   "volume": 5.27979592760181
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000004,
+   "quantity": 2,
+   "type_id": 98211,
+   "type_name": "Conductor Winding",
+   "unit": "units",
+   "volume": 0.012465773925003464
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000005,
+   "quantity": 5813.85,
+   "type_id": 96713,
+   "type_name": "Silica",
+   "unit": "kg",
+   "volume": 2.1939056603773586
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000006,
+   "quantity": 0.2623,
+   "type_id": 98208,
+   "type_name": "Coolant Gel",
+   "unit": "kg",
+   "volume": 0.00021858324589999996
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000007,
+   "quantity": 19.8582,
+   "type_id": 96705,
+   "type_name": "Platinoids",
+   "unit": "kg",
+   "volume": 0.0010655913422916914
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000008,
+   "quantity": 5,
+   "type_id": 98215,
+   "type_name": "Oxidiser",
+   "unit": "units",
+   "volume": 0.0438212
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000009,
+   "quantity": 472.9898,
+   "type_id": 96705,
+   "type_name": "Platinoids",
+   "unit": "kg",
+   "volume": 0.02549360904843886
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000010,
+   "quantity": 338.554,
+   "type_id": 96710,
+   "type_name": "Nickel-iron",
+   "unit": "kg",
+   "volume": 0.042235835256516696
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000011,
+   "quantity": 1,
+   "type_id": 98215,
+   "type_name": "Oxidiser",
+   "unit": "units",
+   "volume": 0.00876424
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000012,
+   "quantity": 481633.9111,
+   "type_id": 97996,
+   "type_name": "Pyroxene",
+   "unit": "kg",
+   "volume": 141.5306587577513
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000013,
+   "quantity": 71679.1245,
+   "type_id": 97996,
+   "type_name": "Pyroxene",
+   "unit": "kg",
+   "volume": 22.39972640625
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000014,
+   "quantity": 60723.0376,
+   "type_id": 97996,
+   "type_name": "Pyroxene",
+   "unit": "kg",
+   "volume": 16.846525812967837
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000015,
+   "quantity": 60723.0376,
+   "type_id": 97996,
+   "type_name": "Pyroxene",
+   "unit": "kg",
+   "volume": 16.846775366901497
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000016,
+   "quantity": 60723.0376,
+   "type_id": 97996,
+   "type_name": "Pyroxene",
+   "unit": "kg",
+   "volume": 16.8471018864358
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000017,
+   "quantity": 60723.0373,
+   "type_id": 97996,
+   "type_name": "Pyroxene",
+   "unit": "kg",
+   "volume": 16.853151412639676
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000018,
+   "quantity": 34004.901,
+   "type_id": 97996,
+   "type_name": "Pyroxene",
+   "unit": "kg",
+   "volume": 9.434972518488385
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000019,
+   "quantity": 30361.5187,
+   "type_id": 97996,
+   "type_name": "Pyroxene",
+   "unit": "kg",
+   "volume": 8.423489930964793
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000020,
+   "quantity": 2848.076,
+   "type_id": 96710,
+   "type_name": "Nickel-iron",
+   "unit": "kg",
+   "volume": 0.3598037374532065
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000021,
+   "quantity": 10744.1023,
+   "type_id": 96712,
+   "type_name": "Schreibersite",
+   "unit": "kg",
+   "volume": 1.5132538450704227
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000022,
+   "quantity": 59.8625,
+   "type_id": 96710,
+   "type_name": "Nickel-iron",
+   "unit": "kg",
+   "volume": 0.007524866796199369
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000023,
+   "quantity": 10003.226,
+   "type_id": 96717,
+   "type_name": "Water",
+   "unit": "kg",
+   "volume": 10.023272545090181
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000024,
+   "quantity": 12,
+   "type_id": 98216,
+   "type_name": "Optic",
+   "unit": "units",
+   "volume": 0.07007244051243486
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000025,
+   "quantity": 92,
+   "type_id": 98376,
+   "type_name": "Control Frame",
+   "unit": "units",
+   "volume": 0.00092
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000026,
+   "quantity": 2114.9887,
+   "type_id": 96703,
+   "type_name": "Copper",
+   "unit": "kg",
+   "volume": 0.23604784598214285
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000027,
+   "quantity": 14.367,
+   "type_id": 96710,
+   "type_name": "Nickel-iron",
+   "unit": "kg",
+   "volume": 0.0018051444120752381
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000028,
+   "quantity": 0.36,
+   "type_id": 96703,
+   "type_name": "Copper",
+   "unit": "kg",
+   "volume": 4.0178571428571427e-05
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000029,
+   "quantity": 51041.622,
+   "type_id": 96702,
+   "type_name": "Chromite-spinel",
+   "unit": "kg",
+   "volume": 10.655870981210857
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000030,
+   "quantity": 8600.0,
+   "type_id": 96709,
+   "type_name": "Light Volatiles",
+   "unit": "kg",
+   "volume": 11.473581815342158
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000031,
+   "quantity": 276,
+   "type_id": 98216,
+   "type_name": "Optic",
+   "unit": "units",
+   "volume": 1.611666131786002
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000032,
+   "quantity": 4.48,
+   "type_id": 96713,
+   "type_name": "Silica",
+   "unit": "kg",
+   "volume": 0.0016905660377358493
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000033,
+   "quantity": 535802.0,
+   "type_id": 96707,
+   "type_name": "Iron sulfide",
+   "unit": "kg",
+   "volume": 113.03839662447257
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000034,
+   "quantity": 108.9861,
+   "type_id": 96710,
+   "type_name": "Nickel-iron",
+   "unit": "kg",
+   "volume": 0.0137633955128079
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000035,
+   "quantity": 1151.0144,
+   "type_id": 96710,
+   "type_name": "Nickel-iron",
+   "unit": "kg",
+   "volume": 0.14489325069760992
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000036,
+   "quantity": 288,
+   "type_id": 98216,
+   "type_name": "Optic",
+   "unit": "units",
+   "volume": 1.6817385722984368
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000037,
+   "quantity": 27.3657,
+   "type_id": 96710,
+   "type_name": "Nickel-iron",
+   "unit": "kg",
+   "volume": 0.0034522429007096092
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000038,
+   "quantity": 10,
+   "type_id": 99446,
+   "type_name": "Girder",
+   "unit": "units",
+   "volume": 0.7252400000000001
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000039,
+   "quantity": 2,
+   "type_id": 99446,
+   "type_name": "Girder",
+   "unit": "units",
+   "volume": 0.145048
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000040,
+   "quantity": 1,
+   "type_id": 99446,
+   "type_name": "Girder",
+   "unit": "units",
+   "volume": 0.072524
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000041,
+   "quantity": 46.6815,
+   "type_id": 97996,
+   "type_name": "Pyroxene",
+   "unit": "kg",
+   "volume": 0.01458796875
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000042,
+   "quantity": 79.8323,
+   "type_id": 96711,
+   "type_name": "Olivine",
+   "unit": "kg",
+   "volume": 0.02441354740061162
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000043,
+   "quantity": 25637.223,
+   "type_id": 96710,
+   "type_name": "Nickel-iron",
+   "unit": "kg",
+   "volume": 3.238807058983436
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000044,
+   "quantity": 1,
+   "type_id": 88564,
+   "type_name": "Feral Echo",
+   "unit": "units",
+   "volume": 0.1
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000045,
+   "quantity": 7923.4087,
+   "type_id": 96702,
+   "type_name": "Chromite-spinel",
+   "unit": "kg",
+   "volume": 1.65415630480167
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000046,
+   "quantity": 39,
+   "type_id": 98205,
+   "type_name": "Phase-Stable Wrap",
+   "unit": "units",
+   "volume": 0.009983137154829671
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000047,
+   "quantity": 289185.8284,
+   "type_id": 96716,
+   "type_name": "Tetrataenite",
+   "unit": "kg",
+   "volume": 34.88369462002412
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000048,
+   "quantity": 9,
+   "type_id": 98376,
+   "type_name": "Control Frame",
+   "unit": "units",
+   "volume": 9e-05
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000049,
+   "quantity": 198.3276,
+   "type_id": 96717,
+   "type_name": "Water",
+   "unit": "kg",
+   "volume": 0.1987250501002004
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000050,
+   "quantity": 100,
+   "type_id": 82126,
+   "type_name": "Pyro Round",
+   "unit": "units",
+   "volume": 30.0
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000051,
+   "quantity": 256581.0,
+   "type_id": 96707,
+   "type_name": "Iron sulfide",
+   "unit": "kg",
+   "volume": 54.131012658227846
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000052,
+   "quantity": 21234.4868,
+   "type_id": 96703,
+   "type_name": "Copper",
+   "unit": "kg",
+   "volume": 2.369920401785714
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000053,
+   "quantity": 1,
+   "type_id": 98212,
+   "type_name": "Magnet",
+   "unit": "units",
+   "volume": 0.006376313690941471
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": true,
+   "item_id": 720000000054,
+   "quantity": 1.0,
+   "type_id": 98667,
+   "type_name": "D-Fuel",
+   "unit": "kg",
+   "volume": 0.00125
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000055,
+   "quantity": 966.0,
+   "type_id": 98202,
+   "type_name": "Round Charge (Slug)",
+   "unit": "kg",
+   "volume": 0.1932
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000056,
+   "quantity": 48.2606,
+   "type_id": 96713,
+   "type_name": "Silica",
+   "unit": "kg",
+   "volume": 0.01821154716981132
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000057,
+   "quantity": 552.1512,
+   "type_id": 96710,
+   "type_name": "Nickel-iron",
+   "unit": "kg",
+   "volume": 0.06950649987053693
+  },
+  {
+   "container_id": 730000000001,
+   "is_fuel": false,
+   "item_id": 720000000058,
+   "quantity": 1,
+   "type_id": 99388,
+   "type_name": "Crude Matter",
+   "unit": "units",
+   "volume": 0.0451111
+  },
+  {
+   "container_id": 730000000002,
+   "is_fuel": false,
+   "item_id": 720000000059,
+   "quantity": 1,
+   "type_id": 88565,
+   "type_name": "Still Knot",
+   "unit": "units",
+   "volume": 5.0
+  },
+  {
+   "container_id": 730000000003,
+   "is_fuel": false,
+   "item_id": 720000000060,
+   "quantity": 13.8612,
+   "type_id": 83839,
+   "type_name": "C-Salt",
+   "unit": "kg",
+   "volume": 0.0069306
+  }
+ ]
+}
