@@ -49,6 +49,19 @@ var produceCommands = map[string][]string{
 	"stack_all":      nil,
 }
 
+// Argument keys a command may not be sent without. The game fills a missing
+// argument with a default: without runs, start_job refines everything the
+// stacks cover, which would get around the limit on runs.
+var requiredArgs = map[string][]string{
+	"list_recipes":   {"module_id"},
+	"list_storage":   {"ball_id"},
+	"preview_recipe": {"module_id", "recipe_id"},
+	"start_job":      {"module_id", "recipe_id", "runs"},
+	"collect_output": {"module_id"},
+	"pause_job":      {"module_id"},
+	"resume_job":     {"module_id"},
+}
+
 // ClassOf returns the class of a listed command and false for any other name.
 func ClassOf(command string) (Class, bool) {
 	if _, ok := readCommands[command]; ok {
@@ -60,8 +73,9 @@ func ClassOf(command string) (Class, bool) {
 	return 0, false
 }
 
-// Check returns nil only if the command is listed, its class is enabled and
-// every argument has a listed key and a well-formed value.
+// Check returns nil only if the command is listed, its class is enabled,
+// every argument has a listed key and a well-formed value, and no required
+// argument is missing.
 func Check(command string, args map[string]json.RawMessage, produce bool) error {
 	class, ok := ClassOf(command)
 	if !ok {
@@ -77,6 +91,11 @@ func Check(command string, args map[string]json.RawMessage, produce bool) error 
 	for key, value := range args {
 		if !slices.Contains(keys, key) || !valid(key, value) {
 			return fmt.Errorf("%w: %q for %q", ErrBadArgument, key, command)
+		}
+	}
+	for _, key := range requiredArgs[command] {
+		if _, ok := args[key]; !ok {
+			return fmt.Errorf("%w: %q for %q is required", ErrBadArgument, key, command)
 		}
 	}
 	return nil

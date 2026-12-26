@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strconv"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -22,7 +23,11 @@ var (
 // valid checks the raw JSON of one argument. The raw bytes are what is later
 // sent to the game, so ids are never converted to numbers here.
 func valid(key string, raw json.RawMessage) bool {
-	v := bytes.TrimSpace(raw)
+	if !json.Valid(raw) {
+		return false
+	}
+	// Only the whitespace JSON knows: the raw bytes are sent on as they are.
+	v := bytes.Trim(raw, " \t\r\n")
 	switch key {
 	case "module_id", "recipe_id", "ball_id":
 		return isID(v)
@@ -62,10 +67,43 @@ func isID(v []byte) bool {
 }
 
 func text(v []byte) (string, bool) {
-	if len(v) == 0 || v[0] != '"' {
+	if len(v) == 0 || v[0] != '"' || !utf8.Valid(v) || loneSurrogate(v) {
 		return "", false
 	}
 	var s string
 	err := json.Unmarshal(v, &s)
 	return s, err == nil
+}
+
+// loneSurrogate reports a \u escape that is half of a UTF-16 pair. The decoder
+// would silently replace it, so the text checked would not be the text sent.
+// v must be valid JSON.
+func loneSurrogate(v []byte) bool {
+	escape := func(i int) rune {
+		if i+6 > len(v) || v[i] != '\\' || v[i+1] != 'u' {
+			return -1
+		}
+		n, err := strconv.ParseUint(string(v[i+2:i+6]), 16, 16)
+		if err != nil {
+			return -1
+		}
+		return rune(n)
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] != '\\' {
+			continue
+		}
+		r := escape(i)
+		switch {
+		case r < 0:
+			i++
+		case !utf16.IsSurrogate(r):
+			i += 5
+		case utf16.DecodeRune(r, escape(i+6)) == utf8.RuneError:
+			return true
+		default:
+			i += 11
+		}
+	}
+	return false
 }

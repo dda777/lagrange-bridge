@@ -60,7 +60,7 @@ func TestOnlyTheListedCommandsOfTheCatalogAreAllowed(t *testing.T) {
 		}
 	}
 	for name := range effects {
-		err := Check(name, nil, true)
+		err := Check(name, minimal(name), true)
 		class, listed := ClassOf(name)
 		if wantClass, ok := want[name]; ok {
 			if err != nil || !listed || class != wantClass {
@@ -93,14 +93,34 @@ func TestProductionCommandsNeedProduce(t *testing.T) {
 		}
 	}
 	for _, name := range wantRead {
-		if err := Check(name, nil, false); err != nil {
+		if err := Check(name, minimal(name), false); err != nil {
 			t.Errorf("%s: err=%v, want nil", name, err)
 		}
 	}
 }
 
-func args(key, value string) map[string]json.RawMessage {
-	return map[string]json.RawMessage{key: json.RawMessage(value)}
+var needs = map[string]string{
+	"start_job":      "module_id recipe_id runs",
+	"collect_output": "module_id",
+	"pause_job":      "module_id",
+	"resume_job":     "module_id",
+	"list_recipes":   "module_id",
+	"preview_recipe": "module_id recipe_id",
+	"list_storage":   "ball_id",
+}
+
+func minimal(command string) map[string]json.RawMessage {
+	m := map[string]json.RawMessage{}
+	for _, key := range strings.Fields(needs[command]) {
+		m[key] = json.RawMessage(`1`)
+	}
+	return m
+}
+
+func with(command, key, value string) map[string]json.RawMessage {
+	m := minimal(command)
+	m[key] = json.RawMessage(value)
+	return m
 }
 
 func TestArguments(t *testing.T) {
@@ -154,7 +174,7 @@ func TestArguments(t *testing.T) {
 		{"list_cargo", "name", `null`, false},
 	}
 	for _, c := range cases {
-		err := Check(c.command, args(c.key, c.value), true)
+		err := Check(c.command, with(c.command, c.key, c.value), true)
 		if c.ok && err != nil {
 			t.Errorf("%s %s=%.40s: %v", c.command, c.key, c.value, err)
 		}
@@ -184,13 +204,65 @@ func TestEachCommandTakesOnlyItsOwnKeys(t *testing.T) {
 	for _, command := range append(append([]string{}, wantRead...), wantProduce...) {
 		for key, value := range values {
 			want := strings.Contains(" "+allowed[command]+" ", " "+key+" ")
-			err := Check(command, args(key, value), true)
+			err := Check(command, with(command, key, value), true)
 			if want && err != nil {
 				t.Errorf("%s %s: %v", command, key, err)
 			}
 			if !want && !errors.Is(err, ErrBadArgument) {
 				t.Errorf("%s %s: err=%v, want ErrBadArgument", command, key, err)
 			}
+		}
+	}
+}
+
+func TestRequiredArguments(t *testing.T) {
+	for command, keys := range needs {
+		if err := Check(command, nil, true); !errors.Is(err, ErrBadArgument) {
+			t.Errorf("%s without arguments: err=%v", command, err)
+		}
+		for _, key := range strings.Fields(keys) {
+			m := minimal(command)
+			delete(m, key)
+			err := Check(command, m, true)
+			if !errors.Is(err, ErrBadArgument) || !strings.Contains(err.Error(), `"`+key+`"`) {
+				t.Errorf("%s without %s: err=%v, want ErrBadArgument naming the key", command, key, err)
+			}
+		}
+	}
+}
+
+func TestStartJobWithoutRunsIsRefused(t *testing.T) {
+	m := minimal("start_job")
+	delete(m, "runs")
+	err := Check("start_job", m, true)
+	if !errors.Is(err, ErrBadArgument) || !strings.Contains(err.Error(), "runs") {
+		t.Errorf("err=%v", err)
+	}
+}
+
+func TestValuesMustBeStrictJSON(t *testing.T) {
+	for _, value := range []string{"1\u00a0", "\u00a01", "1\v", "1\f", "1\u0085", "1\u2028"} {
+		if err := Check("pause_job", with("pause_job", "module_id", value), true); !errors.Is(err, ErrBadArgument) {
+			t.Errorf("%q: err=%v", value, err)
+		}
+	}
+	if err := Check("pause_job", with("pause_job", "module_id", " \t\r\n1 \t\r\n"), true); err != nil {
+		t.Errorf("JSON whitespace: %v", err)
+	}
+}
+
+func TestStringsMustBeUnicodeText(t *testing.T) {
+	for _, value := range []string{
+		"\"a\xff\"", "\"\xed\xa0\x80\"", `"\ud800"`, `"\udc00"`, `"a\ud800b"`, `"\ud800\u0041"`,
+		`"\udc00\ud800"`, `"\ud800\ud800\udc00"`,
+	} {
+		if err := Check("list_cargo", with("list_cargo", "name", value), true); !errors.Is(err, ErrBadArgument) {
+			t.Errorf("%q: err=%v", value, err)
+		}
+	}
+	for _, value := range []string{`"\ud83d\ude00"`, `"\\ud800"`, `"\u0041 \n \""`, "\"\ufffd\""} {
+		if err := Check("list_cargo", with("list_cargo", "name", value), true); err != nil {
+			t.Errorf("%q: %v", value, err)
 		}
 	}
 }
