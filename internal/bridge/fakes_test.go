@@ -21,6 +21,8 @@ type clock struct {
 	mu     sync.Mutex
 	now    time.Time
 	timers []*timer
+	// created counts all timers ever made.
+	created int
 }
 
 type timer struct {
@@ -43,6 +45,7 @@ func (c *clock) NewTimer(d time.Duration) Timer {
 	defer c.mu.Unlock()
 	t := &timer{c: c, at: c.now.Add(d), ch: make(chan time.Time, 1)}
 	c.timers = append(c.timers, t)
+	c.created++
 	c.fire()
 	return t
 }
@@ -71,6 +74,12 @@ func (t *timer) Stop() {
 	defer t.c.mu.Unlock()
 	t.done = true
 	t.c.timers = slices.DeleteFunc(t.c.timers, func(o *timer) bool { return o == t })
+}
+
+func (c *clock) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.created
 }
 
 // await waits until something waits for a timer of d.

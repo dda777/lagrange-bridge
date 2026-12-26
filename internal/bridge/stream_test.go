@@ -30,6 +30,15 @@ func (h *harness) follow() {
 	})
 }
 
+// arrive sends an event to a stream that runs alone and waits until it is
+// handled: each event starts the silence timer anew.
+func (h *harness) arrive(c conn, name string) {
+	h.t.Helper()
+	n := h.clock.count()
+	c.send(name)
+	eventually(h.t, "handling of "+name, func() bool { return h.clock.count() > n })
+}
+
 func TestPollAsksForASnapshot(t *testing.T) {
 	h := newHarness(t)
 	stop, _ := h.start()
@@ -66,11 +75,9 @@ func TestSilentStreamIsReconnected(t *testing.T) {
 	h := newHarness(t)
 	h.follow()
 	c := h.conn()
-	c.send("hello")
-	h.clock.await(t, 45*second)
+	h.arrive(c, "hello")
 	h.clock.advance(30 * second)
-	c.send(site.Ping)
-	h.clock.await(t, 45*second)
+	h.arrive(c, site.Ping)
 	h.clock.advance(44 * second)
 	if c.ctx.Err() != nil {
 		t.Fatal("dropped although pinged")
@@ -97,7 +104,7 @@ func TestReconnectBackoffIsResetByHello(t *testing.T) {
 		fail(c)
 		c = reconnect(d * second)
 	}
-	c.send("hello")
+	h.arrive(c, "hello")
 	h.clock.advance(5 * second)
 	fail(c)
 	reconnect(second)
@@ -107,7 +114,7 @@ func TestByeReconnectsAtOnce(t *testing.T) {
 	h := newHarness(t)
 	h.follow()
 	c := h.conn()
-	c.send("hello")
+	h.arrive(c, "hello")
 	h.clock.advance(5 * second)
 	c.send("bye")
 	c = h.conn()

@@ -103,6 +103,9 @@ func (l *Loop) connect(ctx context.Context, token string, wake chan<- struct{}) 
 	ctx, cancel := context.WithCancel(ctx)
 	events := make(chan site.ServerEvent)
 	done := make(chan error, 1)
+	// Both are taken before the stream can deliver anything.
+	quiet := l.clock().NewTimer(silence)
+	opened := l.now()
 	go func() {
 		done <- l.Site.Stream(ctx, token, func(e site.ServerEvent) {
 			select {
@@ -111,8 +114,6 @@ func (l *Loop) connect(ctx context.Context, token string, wake chan<- struct{}) 
 			}
 		})
 	}()
-	quiet := l.clock().NewTimer(silence)
-	opened := l.now()
 	ended := false
 	defer func() {
 		c.lasted = l.now().Sub(opened)
