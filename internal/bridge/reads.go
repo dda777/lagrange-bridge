@@ -73,18 +73,24 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 	if l.now().Before(l.gameAfter) {
 		return l.heartbeat(), closedEvery
 	}
-	clients, err := l.Clients(ctx)
-	if err != nil {
-		l.stopEvents()
-		l.setGame("cannot read the game: " + err.Error())
-		return l.heartbeat(), closedEvery
-	}
-	if clients == 0 {
-		return l.closed(), closedEvery
+	// While the game is known to be open, list_industry itself tells that it
+	// closed: `ghostprotocol list` is not started. After a game that did not
+	// answer it is asked again.
+	if l.game != gameOpen || l.backoff > 0 {
+		clients, err := l.Clients(ctx)
+		if err != nil {
+			l.stopEvents()
+			l.setGame("cannot read the game: " + err.Error())
+			return l.heartbeat(), closedEvery
+		}
+		if clients == 0 {
+			return l.closed(), closedEvery
+		}
 	}
 
 	reply, result := l.read(ctx, "list_industry")
 	var modules []observe.Module
+	var err error
 	if result == readOK {
 		if modules, err = observe.ParseIndustry(reply.Raw); err != nil {
 			l.setGame("cannot read the game: " + err.Error())
@@ -136,6 +142,11 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 	case readOK:
 		l.backoff = 0
 		l.setGame("running")
+	case readRefused:
+		// The industry was read and the game answers: try these again in a
+		// minute, not with every cycle.
+		l.cargoRead = now
+		l.backoff = 0
 	}
 
 	snapshot := l.heartbeat()

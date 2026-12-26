@@ -142,7 +142,7 @@ func TestClosedGameIsNotCalled(t *testing.T) {
 		t.Error("interval")
 	}
 	s := h.site.last(t)
-	if h.site.count() != 2 || len(h.game.calls) != 0 || s.Game != "closed" || s.Industry != nil || s.Cargo != nil || s.Ship != nil || s.IndustryAt != nil || s.CargoAt != nil || len(s.Events) != 0 {
+	if h.site.count() != 2 || len(h.game.calls) != h.game.count("list") || s.Game != "closed" || s.Industry != nil || s.Cargo != nil || s.Ship != nil || s.IndustryAt != nil || s.CargoAt != nil || len(s.Events) != 0 {
 		t.Errorf("calls %v, %+v", h.game.calls, s)
 	}
 	if starts, _, _ := h.events.state(); starts != 0 {
@@ -172,7 +172,7 @@ func TestNotPairedIsAskedOncePerFiveMinutes(t *testing.T) {
 	for h.clock.Now().Before(newClock().now.Add(5*time.Minute - 15*second)) {
 		h.wait()
 	}
-	if h.game.count("list_industry") != 1 || len(h.game.calls) != 1 {
+	if h.game.count("list_industry") != 1 || len(h.game.calls) != 2 {
 		t.Fatalf("calls %v", h.game.calls)
 	}
 	s := h.site.last(t)
@@ -397,5 +397,80 @@ func TestStatusFile(t *testing.T) {
 	h.loop.writeStatus(false)
 	if again, _ := ReadStatus(h.loop.StateDir); again.At.Equal(got.At) {
 		t.Error("not written after 5 s")
+	}
+}
+
+// poll does what Run does on a "poll" of the site.
+func (h *harness) poll() {
+	h.t.Helper()
+	h.loop.cargoRead = time.Time{}
+	h.loop.hurry()
+	if !h.clock.Now().Before(h.loop.nextTick) {
+		h.tick()
+	}
+}
+
+func TestRefusedReadsAreBoundedByTheCycleGap(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_industry", `{"code":"game_error","data":{"detail":{"reason":"busy"}}}`)
+	h.tick()
+	for range 100 {
+		h.poll()
+	}
+	if n := h.game.count("list_industry"); n != 1 {
+		t.Errorf("%d list_industry calls", n)
+	}
+}
+
+func TestFailingTokenIsBoundedByTheCycleGap(t *testing.T) {
+	h := newHarness(t)
+	h.auth.err = errors.New("cannot refresh")
+	h.tick()
+	for range 100 {
+		h.poll()
+	}
+	if n := h.game.count("list_industry"); n != 1 {
+		t.Errorf("%d list_industry calls", n)
+	}
+}
+
+func TestRefusedShipDoesNotRepeatTheCargo(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_industry", pipeError)
+	h.tick()
+	h.game.set("list_industry", industry("", ""))
+	h.game.set("get_ship_state", `{"code":"game_error","data":{"detail":{"reason":"busy"}}}`)
+	start := h.clock.Now().Add(30 * second)
+	h.clock.advance(30 * second)
+	h.tick()
+	for h.loop.nextTick.Before(start.Add(2 * time.Minute)) {
+		h.wait()
+	}
+	if n := h.game.count("list_cargo"); n > 3 || h.game.count("list_industry") < 8 {
+		t.Errorf("%d list_cargo, %d list_industry", n, h.game.count("list_industry"))
+	}
+	if h.loop.backoff != 0 {
+		t.Error("the pipe backoff outlives a successful reading")
+	}
+}
+
+func TestClientsIsNotAskedWhileTheGameIsOpen(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	for range 7 {
+		h.wait()
+	}
+	if n := h.game.count("list"); n != 1 {
+		t.Errorf("%d `list` launches in two minutes", n)
+	}
+	// A game that stops answering is looked for again.
+	h.game.set("list_industry", pipeError)
+	h.wait()
+	h.game.setClients(0)
+	for range 3 {
+		h.wait()
+	}
+	if h.site.last(t).Game != "closed" {
+		t.Error("a closed game is not noticed")
 	}
 }

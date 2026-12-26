@@ -151,6 +151,7 @@ func (g *game) count(command string) (n int) {
 func (g *game) running(context.Context) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.calls = append(g.calls, "list")
 	return g.clients, nil
 }
 

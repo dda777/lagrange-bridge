@@ -98,6 +98,8 @@ type Loop struct {
 	nextTick time.Time
 	poll     time.Duration
 	lastPost time.Time
+	// lastCycle is when the latest cycle started, whatever came of it.
+	lastCycle time.Time
 	// postAfter holds posting back after a 429.
 	postAfter time.Time
 	// gameAfter holds the game calls back after a refusal that will not pass
@@ -204,14 +206,19 @@ func (l *Loop) hurry() {
 // is one the loop cannot go on after.
 func (l *Loop) tick(ctx context.Context) error {
 	now := l.now()
+	// Both starts are kept apart: of cycles, so that nothing that wakes the loop
+	// can repeat game calls, and of posts, for the site's limit.
 	free := l.postAfter
-	if t := l.lastPost.Add(postGap); !l.lastPost.IsZero() && t.After(free) {
-		free = t
+	for _, last := range []time.Time{l.lastCycle, l.lastPost} {
+		if t := last.Add(postGap); !last.IsZero() && t.After(free) {
+			free = t
+		}
 	}
 	if now.Before(free) {
 		l.nextTick = free
 		return nil
 	}
+	l.lastCycle = now
 	snapshot, wait := l.collect(ctx)
 	if ctx.Err() != nil {
 		return nil
