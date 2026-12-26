@@ -546,6 +546,120 @@ func TestRefusedCompressionIsNoted(t *testing.T) {
 	}
 }
 
+// refuseCargo makes the site answer 400 to any snapshot with cargo, and counts
+// those.
+func (h *harness) refuseCargo() (refused *int) {
+	refused = new(int)
+	h.site.refuse = func(s site.Snapshot) error {
+		if s.Cargo == nil {
+			return nil
+		}
+		*refused++
+		return &site.APIError{Status: 400, Code: "bad_request"}
+	}
+	return refused
+}
+
+func TestRefusedCargoDoesNotBlockTheRest(t *testing.T) {
+	h := newHarness(t)
+	h.loop.push(site.Event{Kind: "job_ready", Data: map[string]any{}})
+	refused := h.refuseCargo()
+	h.tick()
+	if h.site.count() != 0 || len(h.loop.queue) != 1 {
+		t.Fatalf("%d posts, %d queued", h.site.count(), len(h.loop.queue))
+	}
+	start := h.clock.Now()
+	h.wait()
+	s := h.site.last(t)
+	if s.Cargo != nil || s.CargoAt != nil || s.CargoSame || !s.CargoDropped || s.Industry == nil || !slices.Equal(eventKinds(s), []string{"job_ready"}) || len(h.loop.queue) != 0 {
+		t.Errorf("%+v", s)
+	}
+	for h.clock.Now().Sub(start) < 10*time.Minute-15*second {
+		h.wait()
+		if s := h.site.last(t); !s.CargoDropped || s.Cargo != nil || s.CargoSame {
+			t.Fatalf("at %v: %+v", h.clock.Now().Sub(start), s)
+		}
+	}
+	if *refused != 1 {
+		t.Errorf("cargo tried %d times in 10 minutes", *refused)
+	}
+	h.wait()
+	if *refused != 2 {
+		t.Errorf("cargo tried %d times after 10 minutes", *refused)
+	}
+	if n := strings.Count(h.log.String(), "refused the cargo"); n != 2 {
+		t.Errorf("%d notes: %s", n, h.log.String())
+	}
+	// Taken at the next try, it is as usual again.
+	h.site.refuse = nil
+	for h.clock.Now().Sub(start) < 20*time.Minute+15*second {
+		h.wait()
+	}
+	if s := h.site.last(t); !s.CargoSame || s.CargoDropped {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestRefusedCargoIsTriedAgainWhenItChanged(t *testing.T) {
+	h := newHarness(t)
+	refused := h.refuseCargo()
+	h.tick()
+	h.game.set("list_cargo", `{"items":[]}`)
+	for range 4 {
+		h.wait()
+	}
+	if *refused != 2 {
+		t.Errorf("cargo tried %d times", *refused)
+	}
+}
+
+func TestEventsRefusedWithoutCargoAreDropped(t *testing.T) {
+	h := newHarness(t)
+	h.loop.push(site.Event{Kind: "job_ready", Data: map[string]any{}})
+	h.site.refuse = func(site.Snapshot) error { return &site.APIError{Status: 400, Code: "bad_request"} }
+	h.tick()
+	h.wait()
+	if len(h.loop.queue) != 0 || h.site.count() != 0 {
+		t.Errorf("%d queued", len(h.loop.queue))
+	}
+}
+
+func TestCargoNotesAreNotRepeated(t *testing.T) {
+	h := newHarness(t)
+	read := func(cargo string) {
+		h.game.set("list_cargo", cargo)
+		h.clock.advance(time.Minute)
+		h.tick()
+	}
+	count := func(text string) int { return strings.Count(h.log.String(), text) }
+	bad := `{"items":[{"type_id":1,"quantity":1},{}]}`
+	worse := `{"items":[{},{}]}`
+	for _, c := range []struct {
+		cargo          string
+		one, two, gone int
+	}{
+		{bad, 1, 0, 0}, {bad, 1, 0, 0},
+		{worse, 1, 1, 0}, {worse, 1, 1, 0},
+		{`{}`, 1, 1, 1}, {`{}`, 1, 1, 1},
+		// A reply that cannot be read says nothing about the rows.
+		{worse, 1, 1, 1},
+		{`{}`, 1, 1, 2},
+		{`{"items":[]}`, 1, 1, 2},
+		{worse, 1, 2, 2},
+	} {
+		read(c.cargo)
+		if one, two, gone := count("skipped 1 rows"), count("skipped 2 rows"), count("no list of items"); one != c.one || two != c.two || gone != c.gone {
+			t.Fatalf("%s: %d %d %d, want %d %d %d\n%s", c.cargo, one, two, gone, c.one, c.two, c.gone, h.log.String())
+		}
+	}
+	types := hugeCargo()
+	read(types)
+	read(types)
+	if count("more than 2000 types") != 1 {
+		t.Error(h.log.String())
+	}
+}
+
 func TestEventsWaitForTheSite(t *testing.T) {
 	h := newHarness(t)
 	h.game.set("list_industry", industry("running", "0"))
@@ -622,9 +736,15 @@ func TestUnauthorizedIsRetriedOnce(t *testing.T) {
 	if !slices.Equal(h.site.attempts, []string{"lgo_a", "lgo_b"}) || !slices.Equal(h.auth.invalidated, []string{"lgo_a"}) || h.site.count() != 1 {
 		t.Errorf("%v %v", h.site.attempts, h.auth.invalidated)
 	}
+	if h.site.last(t).Cargo == nil {
+		t.Error("the retried snapshot lost its cargo")
+	}
+	if h.next() {
+		t.Error("the retried cargo is not acknowledged")
+	}
 	h.site.fail = []error{unauthorized, unauthorized}
 	h.wait()
-	if len(h.site.attempts) != 4 || h.loop.status.Site != "offline" {
+	if len(h.site.attempts) != 5 || h.loop.status.Site != "offline" {
 		t.Errorf("%v", h.site.attempts)
 	}
 }
@@ -632,8 +752,13 @@ func TestUnauthorizedIsRetriedOnce(t *testing.T) {
 func TestBadRequestDropsTheEventsSent(t *testing.T) {
 	h := newHarness(t)
 	h.loop.push(site.Event{Kind: "job_ready", Data: map[string]any{}})
-	h.site.fail = []error{&site.APIError{Status: 400, Code: "bad_request"}}
+	refused := &site.APIError{Status: 400, Code: "bad_request"}
+	h.site.fail = []error{refused, refused}
 	h.tick()
+	if len(h.loop.queue) != 1 {
+		t.Error("an event is lost to what may be the cargo")
+	}
+	h.wait()
 	if len(h.loop.queue) != 0 {
 		t.Error("a refused event stays in the queue")
 	}

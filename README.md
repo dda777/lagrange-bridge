@@ -54,7 +54,9 @@ A snapshot of your production holds:
 The cargo totals are sent when they change. In between, a snapshot only says
 that the cargo is the same, with the time it was last read. The totals also go
 out in the first snapshot, when the site asks for them, after a failed attempt
-to send them, and at least every 10 minutes.
+to send them, and at least every 10 minutes. If the site refuses a snapshot that
+has them (status 400), the next ones go out without them until the totals change
+or 10 minutes pass.
 
 A snapshot goes out about every 15 seconds. While the game does not answer or
 cannot be read, the last reading is sent again with the time it was made. While

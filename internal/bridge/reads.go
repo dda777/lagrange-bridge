@@ -193,22 +193,44 @@ func (l *Loop) readCargoAndShip(ctx context.Context) outcome {
 	return readOK
 }
 
+// The notes keepCargo can write about a reading.
+const (
+	noteUnreadable = iota
+	noteSkipped
+	noteCut
+	cargoNoteKinds
+)
+
 // keepCargo keeps the totals of a list_cargo reply. A reply that cannot be read
 // leaves the previous ones, with their own time.
 func (l *Loop) keepCargo(raw []byte) {
 	totals, stats, err := aggregateCargo(raw)
 	if err != nil {
-		l.note("cargo", "not sent", err.Error())
+		l.noteCargo(noteUnreadable, "not sent", err.Error())
 		return
 	}
+	var skipped, cut string
 	if stats.skipped > 0 {
-		l.note("cargo", "skipped "+strconv.Itoa(stats.skipped)+" rows without a usable type_id or quantity", "")
+		skipped = "skipped " + strconv.Itoa(stats.skipped) + " rows without a usable type_id or quantity"
 	}
 	if stats.cut > 0 {
-		l.note("cargo", "more than "+strconv.Itoa(maxCargoRows)+" types, left out the "+strconv.Itoa(stats.cut)+" with the smallest quantity", "")
+		cut = "more than " + strconv.Itoa(maxCargoRows) + " types, left out the " + strconv.Itoa(stats.cut) + " with the smallest quantity"
 	}
+	l.noteCargo(noteUnreadable, "", "")
+	l.noteCargo(noteSkipped, skipped, "")
+	l.noteCargo(noteCut, cut, "")
 	at := l.now().UnixMilli()
 	l.cargo, l.cargoAt = totals, &at
+}
+
+// noteCargo writes a note about the cargo unless it is the one of its kind
+// written last. An empty state means there is nothing to say any more.
+func (l *Loop) noteCargo(kind int, state, detail string) {
+	text := state + detail
+	if text != "" && text != l.cargoNotes[kind] {
+		l.note("cargo", state, detail)
+	}
+	l.cargoNotes[kind] = text
 }
 
 // closed notes that there is no game and gives the heartbeat.

@@ -36,10 +36,14 @@ func TestAggregateCargo(t *testing.T) {
 				`{"quantity":1}`, `{"type_id":null,"quantity":1}`, `{"type_id":0,"quantity":1}`, `{"type_id":-4,"quantity":1}`,
 				`{"type_id":1.5,"quantity":1}`, `{"type_id":"7","quantity":1}`, `{"type_id":99999999999999999999,"quantity":1}`,
 				`{"type_id":7}`, `{"type_id":7,"quantity":null}`, `{"type_id":7,"quantity":-1}`, `{"type_id":7,"quantity":"5"}`,
-				`{"type_id":7,"quantity":1e999}`, `5`, `null`,
+				`{"type_id":7,"quantity":1e999}`, `{"type_id":9007199254740992,"quantity":1}`, `5`, `null`,
 				`{"type_id":8,"quantity":0}`),
 			want:    `{"items":[{"type_id":8,"type_name":"","quantity":0,"unit":""}]}`,
-			skipped: 14,
+			skipped: 15,
+		},
+		"the largest type_id the site can hold": {
+			in:   cargoItems(`{"type_id":9007199254740991,"quantity":1}`),
+			want: `{"items":[{"type_id":9007199254740991,"type_name":"","quantity":1,"unit":""}]}`,
 		},
 		"a sum that is no longer a number": {
 			in:      cargoItems(`{"type_id":1,"quantity":1e308}`, `{"type_id":1,"quantity":1e308}`),

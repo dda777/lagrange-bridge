@@ -33,16 +33,33 @@ func (l *Loop) omitKnownCargo(s *site.Snapshot) {
 	if s.Cargo == nil || l.ackedAt.IsZero() || sha256.Sum256(s.Cargo) != l.ackedCargo {
 		return
 	}
-	if l.now().Add(max(l.poll, minPoll)).After(l.ackedAt.Add(fullCargoEvery)) {
+	if l.fullCargoDue(l.ackedAt) {
 		return
 	}
 	s.Cargo, s.CargoSame = nil, true
+}
+
+// fullCargoDue tells whether fullCargoEvery since the cargo last went out at
+// last would be over before the post after this one.
+func (l *Loop) fullCargoDue(last time.Time) bool {
+	return l.now().Add(max(l.poll, minPoll)).After(last.Add(fullCargoEvery))
+}
+
+// withholdRefusedCargo leaves out cargo the site has just refused, so that it
+// does not hold up the rest. It is tried again when it changed or after
+// fullCargoEvery.
+func (l *Loop) withholdRefusedCargo(s *site.Snapshot) {
+	if s.Cargo == nil || l.refusedCargoAt.IsZero() || sha256.Sum256(s.Cargo) != l.refusedCargo || l.fullCargoDue(l.refusedCargoAt) {
+		return
+	}
+	dropCargo(s)
 }
 
 // post sends one snapshot. Its events leave the queue once the site has taken
 // them. The error is one the loop cannot go on after.
 func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 	l.omitKnownCargo(&s)
+	l.withholdRefusedCargo(&s)
 	l.fit(&s)
 	l.keepStatusFresh()
 	token, err := l.Auth.Token(ctx)
@@ -74,6 +91,7 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		l.sent(s)
 		if s.Cargo != nil {
 			l.ackedCargo, l.ackedAt = sha256.Sum256(s.Cargo), l.lastPost
+			l.refusedCargoAt = time.Time{}
 		}
 		if reply.NeedCargo {
 			l.forgetCargo()
@@ -93,6 +111,10 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		}
 	case status(err) == http.StatusTooManyRequests:
 		l.postAfter = l.now().Add(rateWait)
+	case status(err) == http.StatusBadRequest && s.Cargo != nil:
+		// The cargo is the likely cause: the events wait for a post without it.
+		l.refusedCargo, l.refusedCargoAt = sha256.Sum256(s.Cargo), l.lastPost
+		l.note("site", "refused the cargo, sending without it for a while", err.Error())
 	case status(err) == http.StatusBadRequest:
 		// An event the site will never take must not block the ones after it.
 		l.sent(s)

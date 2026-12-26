@@ -84,20 +84,22 @@ func (l *Loop) push(e site.Event) {
 	}
 }
 
+// dropCargo leaves the cargo out of s and says so.
+func dropCargo(s *site.Snapshot) { s.Cargo, s.CargoAt, s.CargoDropped = nil, nil, true }
+
 // fit puts the oldest queued events into s and leaves out what would make it
 // too large.
 func (l *Loop) fit(s *site.Snapshot) {
 	s.Events = append(s.Events, l.queue[:min(len(l.queue), maxSent)]...)
-	dropCargo := func() { s.Cargo, s.CargoAt, s.CargoDropped = nil, nil, true }
 	if s.Cargo != nil && l.cargoRefused > 0 {
 		if len(s.Cargo) >= l.cargoRefused {
-			dropCargo()
+			dropCargo(s)
 		} else {
 			l.cargoRefused = 0
 		}
 	}
 	if s.Cargo != nil && l.tooLarge(s) {
-		dropCargo()
+		dropCargo(s)
 	}
 	if s.Industry != nil && l.tooLarge(s) {
 		s.Industry, s.IndustryAt = nil, nil

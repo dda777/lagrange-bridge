@@ -130,6 +130,12 @@ type Loop struct {
 	// ackedAt means the next post carries the cargo.
 	ackedCargo [sha256.Size]byte
 	ackedAt    time.Time
+	// refusedCargo is the hash of cargo the site answered 400 to, at
+	// refusedCargoAt; a zero time means there is none.
+	refusedCargo   [sha256.Size]byte
+	refusedCargoAt time.Time
+	// cargoNotes are the latest notes about the cargo, by kind.
+	cargoNotes [cargoNoteKinds]string
 	queue      []site.Event
 
 	gameEvents    <-chan gp.Event

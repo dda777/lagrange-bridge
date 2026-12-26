@@ -17,6 +17,8 @@ const (
 	maxCargoRows = 2000
 	maxTypeName  = 64
 	maxUnit      = 16
+	// maxTypeID is the largest whole number the site can hold exactly.
+	maxTypeID = 1<<53 - 1
 )
 
 // cargoRow is the total of one type of item.
@@ -62,7 +64,7 @@ func aggregateCargo(raw []byte) ([]byte, cargoStats, error) {
 		// number, and type_id has to be a whole one.
 		id, errID := strconv.ParseInt(string(bytes.TrimSpace(in.TypeID)), 10, 64)
 		quantity, errQuantity := strconv.ParseFloat(string(bytes.TrimSpace(in.Quantity)), 64)
-		if errID != nil || id <= 0 || errQuantity != nil || quantity < 0 || math.IsInf(quantity, 0) || math.IsNaN(quantity) {
+		if errID != nil || id <= 0 || id > maxTypeID || errQuantity != nil || quantity < 0 || math.IsInf(quantity, 0) || math.IsNaN(quantity) {
 			stats.skipped++
 			continue
 		}

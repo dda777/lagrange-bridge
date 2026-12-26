@@ -210,7 +210,9 @@ type fakeSite struct {
 	// gzipRefused is reported once; wire replaces the size on the wire.
 	gzipRefused bool
 	wire        func(site.Snapshot) int
-	conns       chan conn
+	// refuse gives the error for a snapshot that is not to be taken, or nil.
+	refuse func(site.Snapshot) error
+	conns  chan conn
 	// hung is closed by a post that then waits for its context, if not nil.
 	hung   chan struct{}
 	onPost func()
@@ -236,6 +238,11 @@ func (s *fakeSite) PostState(ctx context.Context, token string, snap site.Snapsh
 		err := s.fail[0]
 		s.fail = s.fail[1:]
 		if err != nil {
+			return site.Reply{}, err
+		}
+	}
+	if s.refuse != nil {
+		if err := s.refuse(snap); err != nil {
 			return site.Reply{}, err
 		}
 	}
