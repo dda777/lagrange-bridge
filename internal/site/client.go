@@ -108,6 +108,8 @@ type Client struct {
 	// HTTP replaces the default client, which has a timeout and never follows a
 	// redirect to another host.
 	HTTP *http.Client
+	// StreamHTTP replaces the client of Stream, which has no overall timeout.
+	StreamHTTP *http.Client
 }
 
 // New returns a client for base, or for DefaultBase if base is empty.
@@ -176,31 +178,17 @@ func defaultHTTP() *http.Client {
 // Do sends in as JSON and decodes a 2xx reply into out. token, in and out may
 // be empty. A reply over 1 MiB is an error.
 func (c *Client) Do(ctx context.Context, method, path, token string, in, out any) error {
-	if err := checkBase(c.Base); err != nil {
-		return err
-	}
-	var body io.Reader
+	var body []byte
 	if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
 			return err
 		}
-		body = bytes.NewReader(data)
+		body = data
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, body)
+	req, err := c.newRequest(ctx, method, path, token, body)
 	if err != nil {
 		return err
-	}
-	agent := c.Version
-	if agent == "" {
-		agent = version.Version
-	}
-	req.Header.Set("User-Agent", "lagrange-bridge/"+agent)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	client := c.HTTP
 	if client == nil {
@@ -216,14 +204,7 @@ func (c *Client) Do(ctx context.Context, method, path, token string, in, out any
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		var reply struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(data, &reply) != nil {
-			reply.Error, reply.Message = "", ""
-		}
-		return &APIError{Status: res.StatusCode, Code: reply.Error, Message: reply.Message}
+		return apiError(res.StatusCode, data)
 	}
 	if err != nil {
 		return &NetworkError{Host: req.URL.Host, Err: err}
@@ -238,4 +219,42 @@ func (c *Client) Do(ctx context.Context, method, path, token string, in, out any
 		return errors.New("the site's reply is not the expected JSON")
 	}
 	return nil
+}
+
+// newRequest builds a request to the API; body is JSON or nil.
+func (c *Client) newRequest(ctx context.Context, method, path, token string, body []byte) (*http.Request, error) {
+	if err := checkBase(c.Base); err != nil {
+		return nil, err
+	}
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, reader)
+	if err != nil {
+		return nil, err
+	}
+	agent := c.Version
+	if agent == "" {
+		agent = version.Version
+	}
+	req.Header.Set("User-Agent", "lagrange-bridge/"+agent)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return req, nil
+}
+
+func apiError(status int, body []byte) *APIError {
+	var reply struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(body, &reply) != nil {
+		reply.Error, reply.Message = "", ""
+	}
+	return &APIError{Status: status, Code: reply.Error, Message: reply.Message}
 }
