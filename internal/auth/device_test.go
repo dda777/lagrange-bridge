@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +38,9 @@ func failure(status int, code string) reply { return reply{status, `{"error":"` 
 // fake is a site that answers token requests from a queue; the last reply
 // repeats. A reply with status 0 drops the connection.
 type fake struct {
+	// mu orders the requests: the race detector does not see that a dropped
+	// connection happens before the next one.
+	mu      sync.Mutex
 	t       *testing.T
 	start   reply
 	tokens  []reply
@@ -59,6 +63,8 @@ func newFake(t *testing.T, tokens ...reply) *fake {
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var body map[string]string
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		f.t.Error(err)
