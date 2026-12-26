@@ -41,7 +41,7 @@ not json
 		t.Fatal(err)
 	}
 	got := drain(t, ch)
-	if len(got) != 2 || got[0].Name != "industry_job_ready" || string(got[0].Payload) != `{"recipe":"Lens"}` || got[1].Name != "server_shutdown" {
+	if len(got) != 3 || got[0].Name != "industry_job_ready" || string(got[0].Payload) != `{"recipe":"Lens"}` || got[1].Name != "" || got[2].Name != "server_shutdown" {
 		t.Errorf("%+v", got)
 	}
 	want := "--program Lagrange --groups industry,cargo,ship,nav,api events --events industry_job_ready,server_shutdown"
@@ -94,5 +94,31 @@ func TestPairUsesFixedArguments(t *testing.T) {
 	f := newFake(t, map[string]string{"GP_EXIT": "2"})
 	if err := f.exec().Pair(context.Background(), false, io.Discard, os.Stderr); err == nil {
 		t.Error("exit status ignored")
+	}
+}
+
+func TestEventEnvelopes(t *testing.T) {
+	for line, want := range map[string]Event{
+		`{"event":"server_shutdown","payload":{"at":1}}`:                          {Name: "server_shutdown", Payload: []byte(`{"at":1}`)},
+		`{"character":"A","event":"server_shutdown","time":2,"payload":{"at":1}}`: {Name: "server_shutdown", Payload: []byte(`{"at":1}`)},
+		`{"name":"server_shutdown","payload":{"at":1}}`:                           {Name: "server_shutdown", Payload: []byte(`{"at":1}`)},
+		`{"name":"server_shutdown","data":{"at":1}}`:                              {Name: "server_shutdown", Payload: []byte(`{"at":1}`)},
+		`{"event":"server_shutdown","at":1,"seconds_left":2}`:                     {Name: "server_shutdown", Payload: []byte(`{"event":"server_shutdown","at":1,"seconds_left":2}`)},
+		`{"name":"industry_job_ready","job_id":5}`:                                {Name: "industry_job_ready", Payload: []byte(`{"name":"industry_job_ready","job_id":5}`)},
+		// Unknown shapes are passed on empty, to be counted.
+		`not json`:          {},
+		`[1]`:               {},
+		`{"kind":"x"}`:      {},
+		`{"event":{"a":1}}`: {},
+	} {
+		got, ok := parseEvent([]byte(line))
+		if !ok || got.Name != want.Name || string(got.Payload) != string(want.Payload) {
+			t.Errorf("%s: %q %s %v", line, got.Name, got.Payload, ok)
+		}
+	}
+	for _, line := range []string{``, `  `, `{"event":"chat_message","payload":{}}`} {
+		if _, ok := parseEvent([]byte(line)); ok {
+			t.Errorf("%q passed on", line)
+		}
 	}
 }

@@ -95,15 +95,15 @@ func Diff(prev, cur []Module, at time.Time) []Event {
 	return events
 }
 
-// id reads a JSON number or string as text, without ever making it a number.
-type id string
+// ID reads a JSON number or string as text, without ever making it a number.
+type ID string
 
-func (i *id) UnmarshalJSON(raw []byte) error {
+func (i *ID) UnmarshalJSON(raw []byte) error {
 	switch {
 	case len(raw) > 0 && raw[0] == '"':
 		return json.Unmarshal(raw, (*string)(i))
 	case len(raw) > 0 && (raw[0] == '-' || raw[0] >= '0' && raw[0] <= '9'):
-		*i = id(raw)
+		*i = ID(raw)
 	case string(raw) != "null":
 		return errors.New("an id is not a number or a string")
 	}
@@ -116,12 +116,12 @@ var errShape = errors.New("the game's reply does not list the industry modules")
 func ParseIndustry(raw json.RawMessage) ([]Module, error) {
 	var reply struct {
 		Modules []struct {
-			ID     id     `json:"module_id"`
+			ID     ID     `json:"module_id"`
 			Name   string `json:"name"`
 			Online bool   `json:"online"`
 			Job    *struct {
-				ID       id      `json:"job_id"`
-				RecipeID id      `json:"recipe_id"`
+				ID       ID      `json:"job_id"`
+				RecipeID ID      `json:"recipe_id"`
 				Recipe   string  `json:"recipe"`
 				State    string  `json:"state"`
 				Runs     float64 `json:"runs"`

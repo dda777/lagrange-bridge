@@ -321,34 +321,62 @@ func TestAuthErrorsStopTheLoop(t *testing.T) {
 	}
 }
 
+// The shapes are those of the game's published schema.
 func TestGameStreamEvents(t *testing.T) {
 	h := newHarness(t)
+	h.game.set("list_industry", `{"modules":[
+		{"module_id":"9223372036854775001","name":"Nursery","online":true,"job":{"job_id":"9223372036854775807","recipe":"Shell","recipe_id":1,"state":"running","runs":2}},
+		{"module_id":7,"name":"Printer","online":true,"job":{"job_id":70,"recipe":"Lens","recipe_id":2,"state":"running","runs":9}}]}`)
 	h.tick()
-	long := strings.Repeat("r", 100)
-	h.loop.gameEvent(gp.Event{Name: "industry_job_ready", Payload: json.RawMessage(`{"module_name":"Printer","recipe":"` + long + `","runs":3.0,"module_id":1,"note":"x"}`)})
-	h.loop.gameEvent(gp.Event{Name: "industry_job_ready", Payload: json.RawMessage(`{"module":{"name":"Nursery"},"job":{"recipe":"Shell","runs":2}}`)})
-	h.loop.gameEvent(gp.Event{Name: "server_shutdown", Payload: json.RawMessage(`{"at":1700000100,"seconds_left":60,"message":"bye"}`)})
-	h.loop.gameEvent(gp.Event{Name: "server_shutdown", Payload: json.RawMessage(`{"at":"soon"}`)})
-	h.loop.gameEvent(gp.Event{Name: "chat_message", Payload: json.RawMessage(`{}`)})
+	ready := func(job, module string) {
+		h.loop.gameEvent(gp.Event{Name: "industry_job_ready", Payload: json.RawMessage(`{"job_id":` + job + `,"module_id":` + module + `,"runs":9,"runs_made":4,"ended_early":true}`)})
+	}
+	ready(`"9223372036854775807"`, `"9223372036854775001"`)
+	ready(`70`, `0`)                     // no module: found by the job
+	ready(`70`, `"0"`)                   // the same, as a string
+	ready(`71`, `7`)                     // another job than the module's: no recipe
+	ready(`"9223372036854775806"`, `12`) // nothing known; equal to the first job as float64
+	h.loop.gameEvent(gp.Event{Name: "server_shutdown", Payload: json.RawMessage(`{"at":1700000100,"seconds_left":60}`)})
+	h.loop.gameEvent(gp.Event{Name: "server_shutdown", Payload: json.RawMessage(`{"at":0,"seconds_left":0}`)})
 	h.clock.advance(5 * second)
 	h.wait()
 	events := h.site.last(t).Events
 	want := []map[string]any{
-		{"module": "Printer", "recipe": long[:64], "runs": 3.0},
-		{"module": "Nursery", "recipe": "Shell", "runs": 2.0},
+		{"module": "Nursery", "recipe": "Shell", "runs": 4.0},
+		{"module": "Printer", "recipe": "Lens", "runs": 4.0},
+		{"module": "Printer", "recipe": "Lens", "runs": 4.0},
+		{"module": "Printer", "runs": 4.0},
+		{"runs": 4.0},
 		{"at": 1700000100.0, "seconds_left": 60.0},
-		{},
+		{"at": 0.0, "seconds_left": 0.0},
 	}
-	if len(events) != 4 {
+	if len(events) != len(want) {
 		t.Fatalf("%+v", events)
 	}
 	for i, data := range want {
 		if !maps.Equal(events[i].Data, data) {
-			t.Errorf("%d: %v", i, events[i].Data)
+			t.Errorf("%d: %v, want %v", i, events[i].Data, data)
 		}
 	}
 	if h.game.count("list_cargo") != 2 {
 		t.Error("a ready job does not read the cargo again")
+	}
+}
+
+func TestLinesOfUnknownShapeAreNotedOncePerMinute(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	notes := func() int { return strings.Count(h.log.String(), "unknown shape") }
+	for range 50 {
+		h.loop.gameEvent(gp.Event{})
+	}
+	if notes() != 1 || len(h.loop.queue) != 0 {
+		t.Errorf("%d notes", notes())
+	}
+	h.clock.advance(time.Minute)
+	h.loop.gameEvent(gp.Event{})
+	if notes() != 2 || !strings.Contains(h.log.String(), "skipped 50 lines") {
+		t.Errorf("%d notes: %s", notes(), h.log.String())
 	}
 }
 

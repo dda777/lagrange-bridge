@@ -3,9 +3,12 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/gp"
+	"github.com/dda777/lagrange-bridge/internal/observe"
 )
 
 // startEvents subscribes to the game's events, unless it has or it is too soon
@@ -56,10 +59,13 @@ func (l *Loop) gameEvent(e gp.Event) {
 	var data map[string]any
 	switch e.Name {
 	case "industry_job_ready":
-		data = jobData(e.Payload)
+		data = l.jobData(e.Payload)
 		l.cargoRead = time.Time{}
 	case "server_shutdown":
-		data = numbers(e.Payload, "at", "seconds_left")
+		data = shutdownData(e.Payload)
+	case "":
+		l.unknownLine()
+		return
 	default:
 		return
 	}
@@ -67,45 +73,63 @@ func (l *Loop) gameEvent(e gp.Event) {
 	l.hurry()
 }
 
-func object(raw []byte) map[string]any {
-	var m map[string]any
-	_ = json.Unmarshal(raw, &m)
-	return m
+// unknownLine counts the lines of the game's stream that could not be read and
+// tells of them at most once a minute.
+func (l *Loop) unknownLine() {
+	l.unknown++
+	if now := l.now(); l.unknownNoted.IsZero() || now.Sub(l.unknownNoted) >= time.Minute {
+		l.note("game events", "skipped "+strconv.Itoa(l.unknown)+" lines of unknown shape", "")
+		l.unknown, l.unknownNoted = 0, now
+	}
 }
 
-// jobData takes the module, recipe and runs out of a payload whose exact shape
-// is not relied on: what is not found under a likely name is left out.
-func jobData(payload []byte) map[string]any {
-	top := object(payload)
-	job, _ := top["job"].(map[string]any)
-	module, _ := top["module"].(map[string]any)
-	data := map[string]any{}
-	text := func(key string, values ...any) {
-		for _, v := range values {
-			if s, ok := v.(string); ok && s != "" {
-				data[key] = s
-				return
-			}
-		}
+// jobData names the module and recipe of an industry_job_ready payload from the
+// last reading of the industry: the payload itself carries only ids.
+func (l *Loop) jobData(payload []byte) map[string]any {
+	var p struct {
+		JobID    observe.ID `json:"job_id"`
+		ModuleID observe.ID `json:"module_id"`
+		RunsMade *float64   `json:"runs_made"`
 	}
-	text("module", top["module_name"], top["module"], module["name"])
-	text("recipe", top["recipe"], top["recipe_name"], job["recipe"])
-	for _, v := range []any{top["runs"], job["runs"]} {
-		if n, ok := v.(float64); ok {
-			data["runs"] = n
-			break
+	data := map[string]any{}
+	if json.Unmarshal(payload, &p) != nil {
+		return data
+	}
+	if p.RunsMade != nil {
+		data["runs"] = *p.RunsMade
+	}
+	// A module_id of 0 means none.
+	i := slices.IndexFunc(l.modules, func(m observe.Module) bool { return p.ModuleID != "0" && m.ID == string(p.ModuleID) })
+	has := func(m observe.Module) bool { return m.Job != nil && m.Job.ID == string(p.JobID) }
+	if i < 0 {
+		i = slices.IndexFunc(l.modules, has)
+	}
+	if i >= 0 {
+		m := l.modules[i]
+		data["module"] = m.Name
+		if has(m) {
+			data["recipe"] = m.Job.Recipe
 		}
 	}
 	return data
 }
 
-func numbers(payload []byte, keys ...string) map[string]any {
-	top := object(payload)
+// shutdownData keeps the time of the shutdown (Unix seconds, 0 if cancelled)
+// and how long is left.
+func shutdownData(payload []byte) map[string]any {
+	var p struct {
+		At          *float64 `json:"at"`
+		SecondsLeft *float64 `json:"seconds_left"`
+	}
 	data := map[string]any{}
-	for _, key := range keys {
-		if n, ok := top[key].(float64); ok {
-			data[key] = n
-		}
+	if json.Unmarshal(payload, &p) != nil {
+		return data
+	}
+	if p.At != nil {
+		data["at"] = *p.At
+	}
+	if p.SecondsLeft != nil {
+		data["seconds_left"] = *p.SecondsLeft
 	}
 	return data
 }

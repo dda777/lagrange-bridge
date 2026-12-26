@@ -122,6 +122,9 @@ type Loop struct {
 	eventsStarted time.Time
 	eventsRetry   time.Time
 	eventsBackoff time.Duration
+	// unknown counts the lines of that stream that were not understood.
+	unknown      int
+	unknownNoted time.Time
 
 	status        Status
 	statusWritten time.Time

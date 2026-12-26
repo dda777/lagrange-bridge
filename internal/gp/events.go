@@ -2,6 +2,7 @@ package gp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,7 +17,8 @@ import (
 
 const maxEventLine = 64 << 10
 
-// Event is one line of the game's event stream.
+// Event is one line of the game's event stream. An empty Name stands for a line
+// of a shape that was not recognized.
 type Event struct {
 	Name    string
 	Payload json.RawMessage
@@ -76,15 +78,33 @@ func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 	return events, nil
 }
 
-func parseEvent(line []byte) (Event, bool) {
-	var reply struct {
-		Event   string          `json:"event"`
-		Payload json.RawMessage `json:"payload"`
-	}
-	if json.Unmarshal(line, &reply) != nil || !allow.EventAllowed(reply.Event) {
+// parseEvent reads the envelope of one line. The envelope has not been verified
+// against the live command line program, so several likely ones are accepted:
+// the name under "event" or "name", the payload under "payload" or "data", or
+// its fields beside the name. ok is false for a blank line and for an event that
+// is not in the allow list.
+func parseEvent(line []byte) (event Event, ok bool) {
+	if len(bytes.TrimSpace(line)) == 0 {
 		return Event{}, false
 	}
-	return Event{Name: reply.Event, Payload: slices.Clone(reply.Payload)}, true
+	top := object(line)
+	name := str(top["event"])
+	if name == "" {
+		name = str(top["name"])
+	}
+	switch {
+	case name == "":
+		return Event{}, true
+	case !allow.EventAllowed(name):
+		return Event{}, false
+	}
+	for _, payload := range []json.RawMessage{top["payload"], top["data"], line} {
+		if object(payload) != nil {
+			// The line is reused by the reader.
+			return Event{Name: name, Payload: slices.Clone(payload)}, true
+		}
+	}
+	return Event{}, true
 }
 
 // Pair asks the game to pair this program: the pilot clicks Allow in the game
