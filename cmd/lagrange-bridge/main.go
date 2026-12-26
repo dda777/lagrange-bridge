@@ -119,7 +119,7 @@ func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	// The pilot has approved: an interrupt must not lose the tokens now.
-	if err := save(context.WithoutCancel(ctx), store, tokens); err != nil {
+	if err := save(context.WithoutCancel(ctx), store, tokens, stderr); err != nil {
 		return fmt.Errorf("saving the tokens: %w", err)
 	}
 	if slices.Contains(tokens.Scope, "bridge:produce") {
@@ -131,13 +131,15 @@ func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 }
 
 // save waits for a running bridge to finish its refresh, which would otherwise
-// overwrite the new link.
-func save(ctx context.Context, store auth.Store, tokens auth.Tokens) error {
+// overwrite the new link. Without the lock the tokens are saved all the same:
+// the pilot has approved them and they cannot be asked for again.
+func save(ctx context.Context, store auth.Store, tokens auth.Tokens, stderr io.Writer) error {
 	unlock, err := store.Lock(ctx)
 	if err != nil {
-		return err
+		fmt.Fprintln(stderr, "warning: saving the link without the lock:", err)
+	} else {
+		defer unlock()
 	}
-	defer unlock()
 	return store.Save(tokens)
 }
 

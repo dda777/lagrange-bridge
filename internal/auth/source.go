@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -17,6 +18,8 @@ const (
 	// clockSlack is how far the clock may step back before a token counts as
 	// issued in the future.
 	clockSlack = time.Minute
+	// keptRejected bounds the list of refused access tokens.
+	keptRejected = 8
 )
 
 // The site accepts the previous refresh token for 60 s after a rotation. If a
@@ -56,8 +59,9 @@ type Source struct {
 	Client *site.Client
 
 	mu sync.Mutex
-	// rejected is an access token the site did not accept.
-	rejected string
+	// rejected are the latest access tokens the site did not accept. More than
+	// one is kept: a slow caller may report a token that was replaced meanwhile.
+	rejected []string
 	// unsaved is a pair that could not be saved, replaced is the refresh token
 	// it was made from, which the store still holds.
 	unsaved  *Tokens
@@ -69,7 +73,13 @@ type Source struct {
 func (s *Source) Invalidate(access string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rejected = access
+	if slices.Contains(s.rejected, access) {
+		return
+	}
+	s.rejected = append(s.rejected, access)
+	if len(s.rejected) > keptRejected {
+		s.rejected = s.rejected[1:]
+	}
 }
 
 // Token returns the current access token, or refreshes it first if it ends
@@ -146,7 +156,7 @@ func (s *Source) load() (Tokens, error) {
 
 func (s *Source) usable(t Tokens) bool {
 	at := now()
-	return t.Access != s.rejected && !at.Before(t.IssuedAt.Add(-clockSlack)) && at.Before(t.IssuedAt.Add(t.ExpiresIn-refreshAhead))
+	return !slices.Contains(s.rejected, t.Access) && !at.Before(t.IssuedAt.Add(-clockSlack)) && at.Before(t.IssuedAt.Add(t.ExpiresIn-refreshAhead))
 }
 
 // unlink removes the tokens, unless a newer pair than the rejected one has

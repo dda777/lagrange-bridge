@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -148,5 +150,20 @@ func TestUnreachableSite(t *testing.T) {
 	code, _, errOut := bridge(t, "link")
 	if code != 1 || !strings.HasPrefix(errOut, "error: cannot reach 127.0.0.1:") || strings.Contains(errOut, "Post ") {
 		t.Errorf("%d %q", code, errOut)
+	}
+}
+
+func TestLinkSavesTheTokensWithoutTheLock(t *testing.T) {
+	store := environment(t, approving)
+	// A directory in place of the lock file makes locking fail.
+	if err := os.Mkdir(filepath.Join(os.Getenv("LAGRANGE_BRIDGE_HOME"), "refresh.lock"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := bridge(t, "link")
+	if code != 0 || strings.Count(errOut, "warning:") != 1 {
+		t.Fatalf("exit %d: %q", code, errOut)
+	}
+	if got, err := store.Load(); err != nil || got.Refresh != "lgbr_secret" {
+		t.Fatalf("stored: %v", err)
 	}
 }

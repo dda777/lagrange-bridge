@@ -362,3 +362,13 @@ func TestTwoSourcesRefreshOnce(t *testing.T) {
 		t.Errorf("%d refresh requests", len(f.asked))
 	}
 }
+
+func TestLateInvalidateKeepsTheCurrentOneRejected(t *testing.T) {
+	c := fakeTime(t)
+	f := newFake(t, ok)
+	s := &Source{Store: stored(c, f, time.Hour), Client: f.client}
+	s.Invalidate("lgb_old")
+	// A slow caller reports a token that was replaced long ago.
+	s.Invalidate("lgb_older")
+	token(t, s, "lgb_new")
+}
