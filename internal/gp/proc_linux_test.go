@@ -36,3 +36,35 @@ func TestTimeoutKillsTheChildrenToo(t *testing.T) {
 		}
 	}
 }
+
+func TestEventsKillsTheChildrenToo(t *testing.T) {
+	// Both when the program is cancelled and when it exits by itself.
+	for name, sleep := range map[string]string{"cancelled": "30s", "exited": "0s"} {
+		t.Run(name, func(t *testing.T) {
+			pidFile := t.TempDir() + "/pid"
+			f := newFake(t, map[string]string{"GP_SLEEP": sleep, "GP_CHILD_PID": pidFile})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ch, err := f.exec().Events(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pid []byte
+			for deadline := time.Now().Add(5 * time.Second); len(pid) == 0; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("no child")
+				}
+				pid, _ = os.ReadFile(pidFile)
+			}
+			if sleep == "30s" {
+				cancel()
+			}
+			drain(t, ch)
+			for deadline := time.Now().Add(3 * time.Second); running(string(pid)); time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("child %s is still running", pid)
+				}
+			}
+		})
+	}
+}
