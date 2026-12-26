@@ -33,6 +33,8 @@ var linkOptions []auth.LinkOption
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// After the first interrupt the second one ends the program at once.
+	context.AfterFunc(ctx, stop)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
@@ -56,7 +58,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		return 0
+	case errors.Is(err, context.Canceled):
+		fmt.Fprintln(stderr, "interrupted")
+		return 1
 	case err != nil:
+		var network *site.NetworkError
+		if errors.As(err, &network) {
+			err = network
+		}
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}

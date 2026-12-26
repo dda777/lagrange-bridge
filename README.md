@@ -13,10 +13,17 @@ Status: work in progress. There is nothing to install yet.
 2. Open the URL it prints.
 3. Confirm the code there only if it is the one you see in your own terminal.
 
+The bridge is named after this computer's hostname. The name is sent to the
+site, stored there and shown to you; `--name` sets another one.
+
+`lagrange-bridge link --force` links again. The old entry stays on the site
+until you remove it in Settings.
+
 The tokens are kept in the system keyring (service `lagrange-bridge`). Without a
-working keyring they are kept in `token.json`, readable only by you, in the
-`lagrange-bridge` folder of your user configuration directory
-(`LAGRANGE_BRIDGE_HOME` overrides the folder).
+working keyring they are kept in `token.json` in the `lagrange-bridge` folder of
+your user configuration directory (`LAGRANGE_BRIDGE_HOME` overrides the
+folder). The file has mode 0600; on Windows it is protected by the permissions
+of your profile folder.
 
 ## Commands the bridge may execute
 

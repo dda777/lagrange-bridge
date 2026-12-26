@@ -129,3 +129,24 @@ func TestDeviceName(t *testing.T) {
 		}
 	}
 }
+
+func TestInterrupted(t *testing.T) {
+	environment(t, approving)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out, errOut strings.Builder
+	if code := run(ctx, []string{"link"}, &out, &errOut); code != 1 || errOut.String() != "interrupted\n" {
+		t.Errorf("%d %q", code, errOut.String())
+	}
+}
+
+func TestUnreachableSite(t *testing.T) {
+	environment(t, approving)
+	s := httptest.NewServer(http.NotFoundHandler())
+	s.Close()
+	t.Setenv("LAGRANGE_API", s.URL)
+	code, _, errOut := bridge(t, "link")
+	if code != 1 || !strings.HasPrefix(errOut, "error: cannot reach 127.0.0.1:") || strings.Contains(errOut, "Post ") {
+		t.Errorf("%d %q", code, errOut)
+	}
+}
