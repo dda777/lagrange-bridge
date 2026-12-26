@@ -82,6 +82,18 @@ func (s *Source) Invalidate(access string) {
 	}
 }
 
+// Forget removes the stored tokens: the site has revoked the link.
+func (s *Source) Forget(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Without the lock the tokens are removed all the same.
+	if unlock, err := s.Store.Lock(ctx); err == nil {
+		defer unlock()
+	}
+	s.unsaved = nil
+	return s.Store.Clear()
+}
+
 // Token returns the current access token, or refreshes it first if it ends
 // within 5 minutes. A new pair is saved before it is returned; if saving fails
 // it is kept in memory and saved by a later call.

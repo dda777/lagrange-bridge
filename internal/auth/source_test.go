@@ -372,3 +372,16 @@ func TestLateInvalidateKeepsTheCurrentOneRejected(t *testing.T) {
 	s.Invalidate("lgb_older")
 	token(t, s, "lgb_new")
 }
+
+func TestForgetRemovesTheTokens(t *testing.T) {
+	c := fakeTime(t)
+	f := newFake(t)
+	m := stored(c, f, time.Hour)
+	s := &Source{Store: m, Client: f.client}
+	if err := s.Forget(context.Background()); err != nil || m.t != nil {
+		t.Fatalf("%v %v", err, m.t)
+	}
+	if _, err := s.Token(context.Background()); !errors.Is(err, ErrNoTokens) {
+		t.Errorf("%v", err)
+	}
+}
