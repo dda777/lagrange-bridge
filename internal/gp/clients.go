@@ -13,12 +13,15 @@ func Clients(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	stdout, _, err := run(ctx, append(command, "list"), nil, DefaultTimeout)
+	result, err := run(ctx, append(command, "list"), nil, DefaultTimeout)
 	if err != nil {
 		return 0, err
 	}
+	if result.exit != 0 {
+		return 0, fmt.Errorf("%w: exit status %d", ErrExitStatus, result.exit)
+	}
 	var clients []json.RawMessage
-	if err := json.Unmarshal(stdout, &clients); err != nil || clients == nil {
+	if err := json.Unmarshal(result.stdout, &clients); err != nil || clients == nil {
 		return 0, fmt.Errorf("%w: list did not print an array", ErrNoReply)
 	}
 	return len(clients), nil

@@ -37,6 +37,9 @@ func fakeGP() {
 	if d, err := time.ParseDuration(os.Getenv("GP_SLEEP")); err == nil {
 		time.Sleep(d)
 	}
+	if stream := os.Getenv("GP_FLOOD"); stream != "" {
+		flood(stream)
+	}
 	if p := os.Getenv("GP_FILE"); p != "" {
 		b, _ := os.ReadFile(p)
 		os.Stdout.Write(b)
@@ -45,6 +48,22 @@ func fakeGP() {
 	io.WriteString(os.Stderr, os.Getenv("GP_STDERR"))
 	code, _ := strconv.Atoi(os.Getenv("GP_EXIT"))
 	os.Exit(code)
+}
+
+// flood writes far more than any limit and then hangs, so that only a kill
+// ends the process early.
+func flood(stream string) {
+	w := os.Stdout
+	if stream == "stderr" {
+		w = os.Stderr
+	}
+	chunk := []byte(strings.Repeat("x", 64<<10))
+	for range 17 << 4 {
+		if _, err := w.Write(chunk); err != nil {
+			break
+		}
+	}
+	time.Sleep(30 * time.Second)
 }
 
 func appendLine(path, line string) {

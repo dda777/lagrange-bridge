@@ -2,6 +2,7 @@ package gp
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"testing"
@@ -28,5 +29,13 @@ func TestClientsRejectsAnythingButAList(t *testing.T) {
 		if n, err := Clients(context.Background()); err == nil {
 			t.Errorf("%q: n=%d, want an error", stdout, n)
 		}
+	}
+}
+
+func TestClientsRejectsAFailedRun(t *testing.T) {
+	newFake(t, map[string]string{"GP_STDOUT": `[]`, "GP_EXIT": "1"})
+	t.Setenv(pathEnv, os.Args[0])
+	if n, err := Clients(context.Background()); !errors.Is(err, ErrExitStatus) {
+		t.Errorf("n=%d err=%v", n, err)
 	}
 }

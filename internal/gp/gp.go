@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -17,8 +18,9 @@ const (
 	DefaultTimeout = 60 * time.Second
 )
 
-// Caller executes one game command. The error is nil whenever the program
-// replied, including when the game refused: see Kind and Reason.
+// Caller executes one game command. A game refusal is a reply with a nil error:
+// see Kind and Reason. An error other than a refusal by the allow list or
+// ErrNotStarted does not tell whether the command was executed.
 type Caller interface {
 	Call(ctx context.Context, command string, args map[string]json.RawMessage) (Reply, error)
 }
@@ -26,17 +28,6 @@ type Caller interface {
 // Reply is the JSON object ghostprotocol printed.
 type Reply struct {
 	Raw json.RawMessage
-}
-
-// Record describes one call, for the local journal.
-type Record struct {
-	At       time.Time
-	Command  string
-	Args     json.RawMessage
-	Kind     ErrKind
-	Reason   string
-	Refused  bool
-	Duration time.Duration
 }
 
 // Exec calls ghostprotocol as a child process.
@@ -52,13 +43,14 @@ type Exec struct {
 	OnCall func(Record)
 }
 
-var errNoCommand = errors.New("ghostprotocol path is not set")
+var errNoCommand = errors.New("path is not set")
 
 // Call checks the command against the allow list and only then starts a process.
 func (e Exec) Call(ctx context.Context, command string, args map[string]json.RawMessage) (reply Reply, err error) {
 	if args == nil {
 		args = map[string]json.RawMessage{}
 	}
+	exit := -1
 	if e.OnCall != nil {
 		record := Record{At: time.Now(), Command: command}
 		// Arguments that are not valid JSON are refused and recorded as empty.
@@ -66,9 +58,15 @@ func (e Exec) Call(ctx context.Context, command string, args map[string]json.Raw
 		defer func() {
 			record.Kind = Kind(reply, err)
 			record.Refused = record.Kind == NotSent
+			record.ExitCode = exit
 			record.Reason = Reason(reply)
 			if err != nil {
 				record.Reason = err.Error()
+			}
+			record.Reason = truncate(record.Reason, maxReason)
+			if record.Refused {
+				record.Command = truncate(record.Command, maxCommand)
+				record.Args = truncateArgs(record.Args)
 			}
 			record.Duration = time.Since(record.At)
 			e.OnCall(record)
@@ -92,12 +90,20 @@ func (e Exec) Call(ctx context.Context, command string, args map[string]json.Raw
 		groups = DefaultGroups
 	}
 	if len(e.Command) == 0 {
-		return Reply{}, errNoCommand
+		return Reply{}, fmt.Errorf("%w: %w", ErrNotStarted, errNoCommand)
 	}
 	argv := append(slices.Clone(e.Command), "--program", program, "--groups", groups, "call-json")
-	stdout, stderr, err := run(ctx, argv, request, e.Timeout)
+	result, err := run(ctx, argv, request, e.Timeout)
+	exit = result.exit
 	if err != nil {
 		return Reply{}, err
 	}
-	return parseReply(stdout, stderr)
+	reply, err = parseReply(result.stdout, result.stderr)
+	if exit != 0 && (err != nil || Reason(reply) == "") {
+		if err != nil {
+			return Reply{}, fmt.Errorf("%w: exit status %d: %w", ErrExitStatus, exit, err)
+		}
+		return Reply{}, fmt.Errorf("%w: exit status %d", ErrExitStatus, exit)
+	}
+	return reply, err
 }

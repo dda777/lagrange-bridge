@@ -10,6 +10,10 @@ import (
 )
 
 // ErrKind sorts the outcome of a call by what the bridge should do next.
+//
+// Pipe does not mean "not executed". After ErrTimeout, ErrOutputTooLarge or any
+// other Pipe outcome of a command that acts, read the game state again before
+// deciding to repeat it. Only NotSent and ErrNotStarted rule execution out.
 type ErrKind int
 
 const (
@@ -38,7 +42,7 @@ var ErrNoReply = errors.New("ghostprotocol printed no reply")
 
 const badReply = "bad_reply"
 
-// Kind classifies the result of Call.
+// Kind classifies the result of Call. See ErrKind about Pipe.
 func Kind(r Reply, err error) ErrKind {
 	switch {
 	case errors.Is(err, allow.ErrNotAllowed), errors.Is(err, allow.ErrProduceOff), errors.Is(err, allow.ErrBadArgument):
@@ -74,8 +78,8 @@ func Reason(r Reply) string {
 		return badReply
 	}
 	c := code(top)
-	if _, failed := top["error"]; c == "" {
-		if failed {
+	if c == "" {
+		if e, ok := top["error"]; ok && string(e) != "null" {
 			return "error"
 		}
 		return ""

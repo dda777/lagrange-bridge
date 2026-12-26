@@ -9,15 +9,54 @@ import (
 	"time"
 )
 
-var ErrTimeout = errors.New("ghostprotocol did not answer in time")
+var (
+	// ErrNotStarted means no process was started, so nothing was executed.
+	ErrNotStarted = errors.New("ghostprotocol was not started")
+	// ErrTimeout means the process was killed while running. A command that
+	// acts may already have been executed by the game.
+	ErrTimeout = errors.New("ghostprotocol did not answer in time")
+	// ErrOutputTooLarge means the process was killed for printing too much.
+	// A command that acts may already have been executed by the game.
+	ErrOutputTooLarge = errors.New("ghostprotocol printed too much")
+	// ErrExitStatus means the process failed without saying why in its reply.
+	ErrExitStatus = errors.New("ghostprotocol failed")
+)
+
+const (
+	maxStdout = 16 << 20
+	maxStderr = 64 << 10
+)
 
 // waitDelay bounds the wait for output after the process has exited or been
 // killed: a process it left behind may keep the pipes open.
 const waitDelay = 2 * time.Second
 
+type output struct {
+	stdout, stderr []byte
+	// exit is the exit status, or -1 if the process did not exit by itself.
+	exit int
+}
+
+// capped collects output up to a limit and calls stop when there is more.
+type capped struct {
+	buf   bytes.Buffer
+	limit int
+	over  bool
+	stop  func()
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if c.buf.Len()+len(p) > c.limit {
+		c.over = true
+		c.stop()
+		return 0, ErrOutputTooLarge
+	}
+	return c.buf.Write(p)
+}
+
 // run executes argv and returns its output. A non-zero exit status is not an
-// error here: the reply in the output says what went wrong.
-func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration) (stdout, stderr []byte, err error) {
+// error here: the caller weighs it against the reply.
+func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration) (output, error) {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
@@ -25,21 +64,35 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	var out, errOut bytes.Buffer
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), &out, &errOut
+	out := &capped{limit: maxStdout, stop: cancel}
+	errOut := &capped{limit: maxStderr, stop: cancel}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), out, errOut
 	cmd.WaitDelay = waitDelay
 	killTree(cmd)
 
-	err = cmd.Run()
+	err := cmd.Run()
+	result := output{exit: -1}
+	if cmd.Process == nil {
+		return result, fmt.Errorf("%w: %w", ErrNotStarted, err)
+	}
+	if cmd.ProcessState != nil {
+		result.exit = cmd.ProcessState.ExitCode()
+	}
+	if out.over || errOut.over {
+		// The program may have exited already and left a child that is writing.
+		_ = cmd.Cancel()
+		return result, ErrOutputTooLarge
+	}
 	switch ctxErr := ctx.Err(); {
 	case errors.Is(ctxErr, context.DeadlineExceeded):
-		return nil, nil, ErrTimeout
+		return result, ErrTimeout
 	case ctxErr != nil:
-		return nil, nil, ctxErr
+		return result, ctxErr
 	}
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) && !errors.Is(err, exec.ErrWaitDelay) {
-		return nil, nil, fmt.Errorf("run ghostprotocol: %w", err)
+		return result, fmt.Errorf("run ghostprotocol: %w", err)
 	}
-	return out.Bytes(), errOut.Bytes(), nil
+	result.stdout, result.stderr = out.buf.Bytes(), errOut.buf.Bytes()
+	return result, nil
 }
