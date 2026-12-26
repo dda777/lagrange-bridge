@@ -1,7 +1,10 @@
 package auth
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,9 +15,9 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-var sample = Tokens{Access: "lgb_a", Refresh: "lgbr_r", AccessExpires: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Scope: []string{"bridge:read"}}
+var sample = Tokens{Access: "lgb_a", Refresh: "lgbr_r", IssuedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ExpiresIn: time.Hour, Issuer: "https://lagrange.social/api", Scope: []string{"bridge:read"}}
 
-func roundTrip(t *testing.T, s Store) {
+func saveAndLoad(t *testing.T, s Store) {
 	t.Helper()
 	if _, err := s.Load(); !errors.Is(err, ErrNoTokens) {
 		t.Fatalf("empty store: %v", err)
@@ -44,7 +47,7 @@ func TestKeyringStore(t *testing.T) {
 	keyring.MockInit()
 	dir := t.TempDir()
 	s := OpenStore(dir)
-	roundTrip(t, s)
+	saveAndLoad(t, s)
 	if _, err := os.Stat(filepath.Join(dir, "token.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("token file next to a working keyring: %v", err)
 	}
@@ -61,7 +64,7 @@ func TestFileFallback(t *testing.T) {
 	keyring.MockInitWithError(errors.New("no secret service"))
 	dir := filepath.Join(t.TempDir(), "config")
 	s := OpenStore(dir)
-	roundTrip(t, s)
+	saveAndLoad(t, s)
 	path := filepath.Join(dir, "token.json")
 	if runtime.GOOS != "windows" {
 		for p, want := range map[string]os.FileMode{path: 0o600, dir: 0o700} {
@@ -148,4 +151,67 @@ func TestConfigDir(t *testing.T) {
 	if got, err := ConfigDir(); err != nil || got != filepath.Join(base, "lagrange-bridge") {
 		t.Fatalf("%q %v", got, err)
 	}
+}
+
+func TestTokensAreRedactedWhenPrinted(t *testing.T) {
+	secret := sample
+	secret.Access, secret.Refresh = "lgb_AAAsecret", "lgbr_BBBsecret"
+	printed := fmt.Sprintf("%v %+v %#v %s %v %+v", secret, secret, secret, secret, &secret, []Tokens{secret})
+	if contains(printed, "AAAsecret") || contains(printed, "BBBsecret") || !contains(printed, "redacted") || !contains(printed, sample.Issuer) {
+		t.Errorf("%s", printed)
+	}
+	data, err := json.Marshal(secret)
+	if err != nil || !contains(string(data), "AAAsecret") || !contains(string(data), "BBBsecret") {
+		t.Errorf("stored form lost the values: %v", err)
+	}
+}
+
+func TestFileStoreTightensFolderAndRemovesLeftovers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix modes")
+	}
+	keyring.MockInitWithError(errors.New("no secret service"))
+	dir := t.TempDir()
+	s := OpenStore(dir)
+	leftover := filepath.Join(dir, "token-123.tmp")
+	for name, act := range map[string]func() error{"save": func() error { return s.Save(sample) }, "clear": s.Clear} {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(leftover, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := act(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(leftover); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: leftover kept", name)
+		}
+		if name == "save" {
+			if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+				t.Errorf("folder mode %v %v", info.Mode(), err)
+			}
+		}
+	}
+}
+
+func TestLockIsExclusiveAndHonoursContext(t *testing.T) {
+	keyring.MockInit()
+	dir := filepath.Join(t.TempDir(), "config")
+	unlock, err := OpenStore(dir).Lock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := OpenStore(dir)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := other.Lock(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second lock: %v", err)
+	}
+	unlock()
+	again, err := other.Lock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	again()
 }

@@ -8,8 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/version"
@@ -29,19 +33,59 @@ var (
 	// site handled the request.
 	ErrNetwork = errors.New("cannot reach the site")
 	// ErrRedirect means the site redirected to another host or scheme.
-	ErrRedirect = errors.New("refused a redirect to another address")
+	ErrRedirect = errors.New("the site redirected to another address, refused")
 )
 
+// NetworkError is an ErrNetwork with its cause.
+type NetworkError struct {
+	Host string
+	Err  error
+}
+
+func (e *NetworkError) Error() string {
+	return fmt.Sprintf("cannot reach %s: %s", e.Host, shortCause(e.Err))
+}
+
+func (e *NetworkError) Unwrap() error { return e.Err }
+
+func (e *NetworkError) Is(target error) bool { return target == ErrNetwork }
+
+func shortCause(err error) string {
+	var (
+		request *url.Error
+		dns     *net.DNSError
+		op      *net.OpError
+		timeout net.Error
+	)
+	if errors.As(err, &request) {
+		err = request.Err
+	}
+	switch {
+	case errors.As(err, &dns):
+		return "the name was not found"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "timed out"
+	case errors.As(err, &op):
+		return op.Err.Error()
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "the connection was closed"
+	}
+	return err.Error()
+}
+
 // APIError is a reply with a status other than 2xx. Code and Message are empty
-// if the body was not the usual JSON error.
+// if the body was not the usual JSON error. They come from the server: do not
+// print them as they are.
 type APIError struct {
 	Status  int
 	Code    string
 	Message string
 }
 
+var printableCode = regexp.MustCompile(`^[a-z_]{1,40}$`)
+
 func (e *APIError) Error() string {
-	if e.Code == "" {
+	if !printableCode.MatchString(e.Code) {
 		return fmt.Sprintf("the site answered %d", e.Status)
 	}
 	return fmt.Sprintf("the site answered %d %s", e.Status, e.Code)
@@ -59,6 +103,8 @@ func Retryable(err error) bool {
 // Client sends JSON requests to the API.
 type Client struct {
 	Base string
+	// Version goes into the User-Agent; empty means the built-in one.
+	Version string
 	// HTTP replaces the default client, which has a timeout and never follows a
 	// redirect to another host.
 	HTTP *http.Client
@@ -72,7 +118,34 @@ func New(base string) (*Client, error) {
 	if err := checkBase(base); err != nil {
 		return nil, err
 	}
-	return &Client{Base: base, HTTP: defaultHTTP()}, nil
+	return &Client{Base: normalize(base), HTTP: defaultHTTP()}, nil
+}
+
+// FromEnv returns the client of the program: for LAGRANGE_API if it is set,
+// for DefaultBase otherwise. version goes into the User-Agent.
+func FromEnv(version string) (*Client, error) {
+	c, err := New(os.Getenv("LAGRANGE_API"))
+	if err != nil {
+		return nil, err
+	}
+	c.Version = version
+	return c, nil
+}
+
+// Issuer is the base address in one spelling. Tokens are bound to it.
+func (c *Client) Issuer() string { return normalize(c.Base) }
+
+func normalize(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	u.Host = strings.ToLower(u.Host)
+	if port := u.Port(); u.Scheme == "https" && port == "443" || u.Scheme == "http" && port == "80" {
+		u.Host = strings.TrimSuffix(u.Host, ":"+port)
+	}
+	u.Path, u.RawPath = strings.TrimRight(u.Path, "/"), ""
+	return u.String()
 }
 
 // checkBase keeps tokens from travelling in clear text.
@@ -118,7 +191,11 @@ func (c *Client) Do(ctx context.Context, method, path, token string, in, out any
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "lagrange-bridge/"+version.Version)
+	agent := c.Version
+	if agent == "" {
+		agent = version.Version
+	}
+	req.Header.Set("User-Agent", "lagrange-bridge/"+agent)
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -131,10 +208,10 @@ func (c *Client) Do(ctx context.Context, method, path, token string, in, out any
 	}
 	res, err := client.Do(req)
 	if errors.Is(err, ErrRedirect) {
-		return err
+		return ErrRedirect
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrNetwork, err)
+		return &NetworkError{Host: req.URL.Host, Err: err}
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
@@ -149,7 +226,7 @@ func (c *Client) Do(ctx context.Context, method, path, token string, in, out any
 		return &APIError{Status: res.StatusCode, Code: reply.Error, Message: reply.Message}
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrNetwork, err)
+		return &NetworkError{Host: req.URL.Host, Err: err}
 	}
 	if len(data) > maxBody {
 		return errors.New("the site's reply is too large")

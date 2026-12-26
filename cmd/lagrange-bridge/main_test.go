@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/zalando/go-keyring"
@@ -27,6 +28,8 @@ func environment(t *testing.T, h http.HandlerFunc) auth.Store {
 	s := httptest.NewServer(h)
 	t.Cleanup(s.Close)
 	keyring.MockInit()
+	linkOptions = []auth.LinkOption{auth.WithSleep(func(ctx context.Context, _ time.Duration) error { return ctx.Err() })}
+	t.Cleanup(func() { linkOptions = nil })
 	dir := t.TempDir()
 	t.Setenv("LAGRANGE_API", s.URL)
 	t.Setenv("LAGRANGE_BRIDGE_HOME", dir)
@@ -35,7 +38,7 @@ func environment(t *testing.T, h http.HandlerFunc) auth.Store {
 
 func approving(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/bridge/oauth/device" {
-		io.WriteString(w, `{"device_code":"secret-device","user_code":"BCDF-GHJK","verification_uri":"https://x/link","verification_uri_complete":"https://x/link?code=BCDF-GHJK","expires_in":900,"interval":1}`)
+		io.WriteString(w, `{"device_code":"secret-device","user_code":"BCDF-GHJK","verification_uri":"http://`+r.Host+`/link","verification_uri_complete":"http://`+r.Host+`/link?code=BCDF-GHJK","expires_in":900,"interval":1}`)
 		return
 	}
 	io.WriteString(w, `{"access_token":"lgb_secret","refresh_token":"lgbr_secret","token_type":"Bearer","expires_in":3600,"scope":"bridge:read"}`)
@@ -47,7 +50,7 @@ func TestLink(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	for _, want := range []string{"BCDF-GHJK", "https://x/link?code=BCDF-GHJK", "linked"} {
+	for _, want := range []string{"BCDF-GHJK", "/link?code=BCDF-GHJK", "linked"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q: %s", want, out)
 		}
@@ -110,7 +113,7 @@ func TestVersionAndUsage(t *testing.T) {
 func TestDeviceName(t *testing.T) {
 	for in, want := range map[string]string{
 		"rig":                            "rig",
-		" a\x00b\nc‮d ":                  "abcd",
+		" a\x00b\nc\u202ed ":             "abcd",
 		"\x01\x02":                       "bridge",
 		"":                               "bridge",
 		strings.Repeat("я", 50):          strings.Repeat("я", 40),

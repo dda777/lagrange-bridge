@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,9 @@ const (
 	service   = "lagrange-bridge"
 	user      = "default"
 	probeUser = "probe"
+
+	accessPrefix  = "lgb_"
+	refreshPrefix = "lgbr_"
 )
 
 // ErrNoTokens means the bridge was never linked, or was unlinked.
@@ -22,17 +26,32 @@ var ErrNoTokens = errors.New("this bridge is not linked, run `lagrange-bridge li
 
 // Tokens is what the site issued to this bridge.
 type Tokens struct {
-	Access        string    `json:"access"`
-	Refresh       string    `json:"refresh"`
-	AccessExpires time.Time `json:"access_expires"`
-	Scope         []string  `json:"scope"`
+	Access  string `json:"access"`
+	Refresh string `json:"refresh"`
+	// IssuedAt is when the pair was asked for, ExpiresIn how long the access
+	// token lives from then.
+	IssuedAt  time.Time     `json:"issued_at"`
+	ExpiresIn time.Duration `json:"expires_in"`
+	// Issuer is the API address that issued the pair.
+	Issuer string   `json:"issuer"`
+	Scope  []string `json:"scope"`
 }
+
+// String and GoString keep the tokens out of logs.
+func (t Tokens) String() string {
+	return fmt.Sprintf("Tokens{issuer:%s, scope:%v, access:%s…[redacted], refresh:%s…[redacted]}", t.Issuer, t.Scope, accessPrefix, refreshPrefix)
+}
+
+func (t Tokens) GoString() string { return t.String() }
 
 // Store keeps the tokens between runs.
 type Store interface {
 	Load() (Tokens, error)
 	Save(Tokens) error
 	Clear() error
+	// Lock keeps other processes from changing the tokens until unlock is
+	// called. Hold it around Save and Clear.
+	Lock(ctx context.Context) (unlock func(), err error)
 }
 
 // ConfigDir is the folder of the bridge: LAGRANGE_BRIDGE_HOME, or a folder in
@@ -64,6 +83,10 @@ func OpenStore(configDir string) Store {
 		_ = keyring.Delete(service, probeUser)
 	}
 	return &store{file: newFileStore(configDir), keyring: works}
+}
+
+func (s *store) Lock(ctx context.Context) (func(), error) {
+	return lockFile(ctx, filepath.Dir(s.file.path))
 }
 
 func (s *store) Load() (Tokens, error) {

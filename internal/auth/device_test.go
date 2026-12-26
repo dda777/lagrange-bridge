@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +23,7 @@ type reply struct {
 
 const (
 	pairBody    = `{"access_token":"lgb_new","refresh_token":"lgbr_new","token_type":"Bearer","expires_in":3600,"scope":"bridge:read"}`
-	startBody   = `{"device_code":"dev","user_code":"BCDF-GHJK","verification_uri":"https://x/link","verification_uri_complete":"https://x/link?code=BCDF-GHJK","expires_in":900,"interval":5}`
+	startBody   = `{"device_code":"dev","user_code":"BCDF-GHJK","verification_uri":"{site}/link","verification_uri_complete":"{site}/link?code=BCDF-GHJK","expires_in":900,"interval":5}`
 	pendingBody = `{"error":"authorization_pending","message":"authorization_pending"}`
 )
 
@@ -74,6 +75,9 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			next = failure(400, "unexpected")
 			break
 		}
+		if f.handled != nil {
+			f.handled()
+		}
 		next = f.tokens[0]
 		if len(f.tokens) > 1 {
 			f.tokens = f.tokens[1:]
@@ -84,6 +88,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if next.status == 0 {
 		panic(http.ErrAbortHandler)
 	}
+	next.body = strings.ReplaceAll(next.body, "{site}", "http://"+r.Host)
 	w.WriteHeader(next.status)
 	io.WriteString(w, next.body)
 }
@@ -130,11 +135,11 @@ func TestLinkPollsUntilApproved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Tokens{Access: "lgb_new", Refresh: "lgbr_new", AccessExpires: start.Add(15*time.Second + time.Hour), Scope: []string{"bridge:read"}}
+	want := Tokens{Access: "lgb_new", Refresh: "lgbr_new", IssuedAt: start.Add(15 * time.Second), ExpiresIn: time.Hour, Issuer: f.client.Issuer(), Scope: []string{"bridge:read"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("tokens %+v", got)
 	}
-	if !reflect.DeepEqual(shown, []string{"BCDF-GHJK", "https://x/link?code=BCDF-GHJK"}) {
+	if !reflect.DeepEqual(shown, []string{"BCDF-GHJK", f.client.Base + "/link?code=BCDF-GHJK"}) {
 		t.Errorf("shown %v", shown)
 	}
 	if !reflect.DeepEqual(c.waits, seconds(5, 5, 5)) {
@@ -237,5 +242,63 @@ func TestLinkHonoursContext(t *testing.T) {
 	_, err := Link(ctx, f.client, "rig", []string{"bridge:read"}, func(string, string) { cancel() })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestLinkRefusesAStrangeReply(t *testing.T) {
+	start := func(code, uri string) string {
+		data, err := json.Marshal(map[string]any{"device_code": "dev", "user_code": code, "verification_uri_complete": uri, "expires_in": 900})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	good := "{site}/link"
+	for _, body := range []string{
+		start("bcdf-ghjk", good),
+		start("BCDF-GHJK\x1b[2J", good),
+		start("BCDF-GHJK\nX", good),
+		start("BCDF-GHJK", "https://evil.example/link"),
+		start("BCDF-GHJK", "http://127.0.0.1.evil.example/link"),
+		start("BCDF-GHJK", "{site}@evil.example/link"),
+		start("BCDF-GHJK", "ftp://127.0.0.1/link"),
+		start("BCDF-GHJK", "{site}/link?a=\u202e"),
+		start("BCDF-GHJK", "{site}/link?a=\x1b[2J"),
+		start("BCDF-GHJK", ""),
+	} {
+		fakeTime(t)
+		f := newFake(t)
+		f.start = reply{200, body}
+		shown := false
+		_, err := Link(context.Background(), f.client, "rig", []string{"bridge:read"}, func(string, string) { shown = true })
+		if err == nil || !contains(err.Error(), "unexpected reply from the site") || shown {
+			t.Errorf("%q: shown %v, %v", body, shown, err)
+		}
+	}
+}
+
+func TestVerificationAddress(t *testing.T) {
+	for uri, ok := range map[string]bool{
+		"https://lagrange.social/production/link?code=BCDF-GHJK": true,
+		"https://LAGRANGE.social/production/link":                true,
+		"http://lagrange.social/production/link":                 false,
+		"https://lagrange.social.evil.example/link":              false,
+		"https://user@lagrange.social/link":                      false,
+	} {
+		if got := trustedURI(uri, "https://lagrange.social/api"); got != ok {
+			t.Errorf("%q: %v", uri, got)
+		}
+	}
+}
+
+func TestLinkTakesItsOwnSleep(t *testing.T) {
+	f := newFake(t, ok)
+	var waits []time.Duration
+	_, err := Link(context.Background(), f.client, "rig", []string{"bridge:read"}, func(string, string) {}, WithSleep(func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		return nil
+	}))
+	if err != nil || !reflect.DeepEqual(waits, seconds(5)) {
+		t.Fatalf("%v %v", waits, err)
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -26,7 +28,37 @@ const (
 var (
 	ErrDenied      = errors.New("the request was rejected on the site (this also happens when 3 programs are already linked)")
 	ErrCodeExpired = errors.New("the code expired, run link again")
+
+	errBadReply  = errors.New("unexpected reply from the site")
+	userCodeForm = regexp.MustCompile(`^[A-Z]{4}-[A-Z]{4}$`)
 )
+
+// LinkOption changes how Link waits.
+type LinkOption func(*linker)
+
+type linker struct {
+	sleep func(context.Context, time.Duration) error
+}
+
+// WithSleep replaces the wait between two polls.
+func WithSleep(f func(context.Context, time.Duration) error) LinkOption {
+	return func(l *linker) { l.sleep = f }
+}
+
+// trustedURI reports whether an address from the server may be shown to the
+// pilot: printable ASCII, HTTPS (or localhost) and the host of the API.
+func trustedURI(uri, base string) bool {
+	if strings.ContainsFunc(uri, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return false
+	}
+	u, err := url.Parse(uri)
+	api, apiErr := url.Parse(base)
+	if err != nil || apiErr != nil || u.User != nil || !strings.EqualFold(u.Hostname(), api.Hostname()) {
+		return false
+	}
+	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"
+	return u.Scheme == "https" || u.Scheme == "http" && local
+}
 
 // Replaced by tests.
 var (
@@ -44,7 +76,8 @@ var (
 )
 
 // requestTokens calls the token endpoint. The new access token is counted from
-// the moment the request was sent.
+// the moment the request was sent. Its time has no monotonic reading, which
+// stands still while the computer sleeps.
 func requestTokens(ctx context.Context, c *site.Client, request map[string]string) (Tokens, error) {
 	var reply struct {
 		Access    string `json:"access_token"`
@@ -52,7 +85,7 @@ func requestTokens(ctx context.Context, c *site.Client, request map[string]strin
 		ExpiresIn int    `json:"expires_in"`
 		Scope     string `json:"scope"`
 	}
-	sent := now()
+	sent := now().Round(0)
 	if err := c.Do(ctx, http.MethodPost, tokenPath, "", request, &reply); err != nil {
 		return Tokens{}, err
 	}
@@ -60,10 +93,12 @@ func requestTokens(ctx context.Context, c *site.Client, request map[string]strin
 		return Tokens{}, errors.New("the site's reply has no tokens")
 	}
 	return Tokens{
-		Access:        reply.Access,
-		Refresh:       reply.Refresh,
-		AccessExpires: sent.Add(time.Duration(reply.ExpiresIn) * time.Second),
-		Scope:         strings.Fields(reply.Scope),
+		Access:    reply.Access,
+		Refresh:   reply.Refresh,
+		IssuedAt:  sent,
+		ExpiresIn: time.Duration(reply.ExpiresIn) * time.Second,
+		Issuer:    c.Issuer(),
+		Scope:     strings.Fields(reply.Scope),
 	}, nil
 }
 
@@ -77,7 +112,11 @@ func errorCode(err error) (status int, code string) {
 
 // Link asks the site for a code, hands it to show and waits until the pilot
 // decides on the site. The caller saves the tokens.
-func Link(ctx context.Context, c *site.Client, name string, scope []string, show func(userCode, uri string)) (Tokens, error) {
+func Link(ctx context.Context, c *site.Client, name string, scope []string, show func(userCode, uri string), options ...LinkOption) (Tokens, error) {
+	l := linker{sleep: sleep}
+	for _, option := range options {
+		option(&l)
+	}
 	var start struct {
 		DeviceCode  string `json:"device_code"`
 		UserCode    string `json:"user_code"`
@@ -98,6 +137,9 @@ func Link(ctx context.Context, c *site.Client, name string, scope []string, show
 	if uri == "" {
 		uri = start.URI
 	}
+	if !userCodeForm.MatchString(start.UserCode) || !trustedURI(uri, c.Base) {
+		return Tokens{}, errBadReply
+	}
 	show(start.UserCode, uri)
 
 	interval := time.Duration(start.Interval) * time.Second
@@ -107,7 +149,7 @@ func Link(ctx context.Context, c *site.Client, name string, scope []string, show
 	deadline := started.Add(time.Duration(start.ExpiresIn) * time.Second)
 	poll := map[string]string{"grant_type": deviceGrant, "device_code": start.DeviceCode}
 	for {
-		if err := sleep(ctx, min(interval, deadline.Sub(now()))); err != nil {
+		if err := l.sleep(ctx, min(interval, deadline.Sub(now()))); err != nil {
 			return Tokens{}, err
 		}
 		if !now().Before(deadline) {

@@ -28,6 +28,9 @@ const usage = `usage:
 // maxName is the site's limit, counted in UTF-16 units.
 const maxName = 40
 
+// Replaced by tests.
+var linkOptions []auth.LinkOption
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
@@ -74,7 +77,7 @@ func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
 
-	client, err := site.New(os.Getenv("LAGRANGE_API"))
+	client, err := site.FromEnv(version.Version)
 	if err != nil {
 		return err
 	}
@@ -98,7 +101,7 @@ func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	tokens, err := auth.Link(ctx, client, deviceName(*name), scope, func(userCode, uri string) {
 		fmt.Fprintf(stdout, "Your code: %s\nOpen %s and confirm that the site shows the same code.\nWaiting...\n", userCode, uri)
-	})
+	}, linkOptions...)
 	var api *site.APIError
 	if *produce && errors.As(err, &api) && api.Code == "invalid_scope" {
 		return errors.New("this server does not offer production yet, run link without --produce")
@@ -106,7 +109,8 @@ func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := store.Save(tokens); err != nil {
+	// The pilot has approved: an interrupt must not lose the tokens now.
+	if err := save(context.WithoutCancel(ctx), store, tokens); err != nil {
 		return fmt.Errorf("saving the tokens: %w", err)
 	}
 	if slices.Contains(tokens.Scope, "bridge:produce") {
@@ -115,6 +119,17 @@ func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, "The bridge is linked.")
 	}
 	return nil
+}
+
+// save waits for a running bridge to finish its refresh, which would otherwise
+// overwrite the new link.
+func save(ctx context.Context, store auth.Store, tokens auth.Tokens) error {
+	unlock, err := store.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return store.Save(tokens)
 }
 
 // deviceName makes a name the site accepts: no control or format characters,

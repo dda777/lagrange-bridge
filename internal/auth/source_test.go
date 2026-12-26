@@ -3,16 +3,22 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zalando/go-keyring"
+
+	"github.com/dda777/lagrange-bridge/internal/site"
 )
 
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
 
 type memory struct {
+	mu      sync.Mutex
 	t       *Tokens
 	saveErr error
 }
@@ -34,14 +40,25 @@ func (m *memory) Save(t Tokens) error {
 
 func (m *memory) Clear() error { m.t = nil; return nil }
 
-func stored(c *clock, left time.Duration) *memory {
-	return &memory{t: &Tokens{Access: "lgb_old", Refresh: "lgbr_old", AccessExpires: c.t.Add(left)}}
+func (m *memory) Lock(context.Context) (func(), error) {
+	m.mu.Lock()
+	return m.mu.Unlock, nil
+}
+
+// pair is a token pair of f whose access token ends in left.
+func pair(c *clock, f *fake, name string, left time.Duration) Tokens {
+	return Tokens{Access: "lgb_" + name, Refresh: "lgbr_" + name, IssuedAt: c.t.Add(left - time.Hour), ExpiresIn: time.Hour, Issuer: f.client.Issuer()}
+}
+
+func stored(c *clock, f *fake, left time.Duration) *memory {
+	t := pair(c, f, "old", left)
+	return &memory{t: &t}
 }
 
 func TestTokenStillValid(t *testing.T) {
 	c := fakeTime(t)
 	f := newFake(t)
-	s := &Source{Store: stored(c, 5*time.Minute+time.Second), Client: f.client}
+	s := &Source{Store: stored(c, f, 5*time.Minute+time.Second), Client: f.client}
 	got, err := s.Token(context.Background())
 	if err != nil || got != "lgb_old" {
 		t.Fatalf("%q %v", got, err)
@@ -51,29 +68,18 @@ func TestTokenStillValid(t *testing.T) {
 func TestTokenRefreshesAheadAndSavesFirst(t *testing.T) {
 	c := fakeTime(t)
 	f := newFake(t, ok)
-	m := stored(c, 5*time.Minute)
+	m := stored(c, f, 5*time.Minute)
 	s := &Source{Store: m, Client: f.client}
 	got, err := s.Token(context.Background())
 	if err != nil || got != "lgb_new" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if m.t.Access != "lgb_new" || m.t.Refresh != "lgbr_new" || !m.t.AccessExpires.Equal(c.t.Add(time.Hour)) {
+	if m.t.Access != "lgb_new" || m.t.Refresh != "lgbr_new" || !m.t.IssuedAt.Equal(c.t) || m.t.ExpiresIn != time.Hour || m.t.Issuer != f.client.Issuer() {
 		t.Errorf("stored %+v", m.t)
 	}
 	want := map[string]string{"grant_type": "refresh_token", "refresh_token": "lgbr_old"}
 	if !reflect.DeepEqual(f.asked, []map[string]string{want}) {
 		t.Errorf("requests %v", f.asked)
-	}
-}
-
-func TestTokenNotReturnedWhenSaveFails(t *testing.T) {
-	c := fakeTime(t)
-	f := newFake(t, ok)
-	m := stored(c, 0)
-	m.saveErr = errors.New("disk full")
-	got, err := (&Source{Store: m, Client: f.client}).Token(context.Background())
-	if got != "" || !errors.Is(err, m.saveErr) {
-		t.Fatalf("%q %v", got, err)
 	}
 }
 
@@ -89,7 +95,7 @@ func TestRefreshRetriesWithSameToken(t *testing.T) {
 	} {
 		c := fakeTime(t)
 		f := newFake(t, tc.replies...)
-		m := stored(c, 0)
+		m := stored(c, f, 0)
 		got, err := (&Source{Store: m, Client: f.client}).Token(context.Background())
 		if err != nil || got != "lgb_new" || m.t.Refresh != "lgbr_new" {
 			t.Errorf("%s: %q %v", tc.name, got, err)
@@ -108,7 +114,7 @@ func TestRefreshRetriesWithSameToken(t *testing.T) {
 func TestRefreshGivesUpAndKeepsTokens(t *testing.T) {
 	c := fakeTime(t)
 	f := newFake(t, failure(503, "unavailable"))
-	m := stored(c, 0)
+	m := stored(c, f, 0)
 	before := *m.t
 	_, err := (&Source{Store: m, Client: f.client}).Token(context.Background())
 	if err == nil || errors.Is(err, ErrUnlinked) {
@@ -125,7 +131,7 @@ func TestRefreshGivesUpAndKeepsTokens(t *testing.T) {
 func TestRefreshInvalidGrantUnlinks(t *testing.T) {
 	c := fakeTime(t)
 	f := newFake(t, failure(400, "invalid_grant"))
-	m := stored(c, 0)
+	m := stored(c, f, 0)
 	_, err := (&Source{Store: m, Client: f.client}).Token(context.Background())
 	if !errors.Is(err, ErrUnlinked) || !contains(err.Error(), "lagrange-bridge link") {
 		t.Fatalf("%v", err)
@@ -138,7 +144,7 @@ func TestRefreshInvalidGrantUnlinks(t *testing.T) {
 func TestRefreshOtherRefusalKeepsTokens(t *testing.T) {
 	c := fakeTime(t)
 	f := newFake(t, failure(403, ""))
-	m := stored(c, 0)
+	m := stored(c, f, 0)
 	_, err := (&Source{Store: m, Client: f.client}).Token(context.Background())
 	if err == nil || errors.Is(err, ErrUnlinked) || m.t == nil || len(f.asked) != 1 {
 		t.Fatalf("%v, %d requests", err, len(f.asked))
@@ -157,7 +163,7 @@ func TestRefreshHonoursContext(t *testing.T) {
 	f := newFake(t, failure(500, "internal"))
 	ctx, cancel := context.WithCancel(context.Background())
 	sleep = func(ctx context.Context, _ time.Duration) error { cancel(); return ctx.Err() }
-	_, err := (&Source{Store: stored(c, 0), Client: f.client}).Token(ctx)
+	_, err := (&Source{Store: stored(c, f, 0), Client: f.client}).Token(ctx)
 	if !errors.Is(err, context.Canceled) || len(f.asked) != 1 {
 		t.Fatalf("%v, %d requests", err, len(f.asked))
 	}
@@ -166,7 +172,7 @@ func TestRefreshHonoursContext(t *testing.T) {
 func TestOneRefreshAtATime(t *testing.T) {
 	c := fakeTime(t)
 	f := newFake(t, ok)
-	s := &Source{Store: stored(c, 0), Client: f.client}
+	s := &Source{Store: stored(c, f, 0), Client: f.client}
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
@@ -175,6 +181,182 @@ func TestOneRefreshAtATime(t *testing.T) {
 			}
 		})
 	}
+	wg.Wait()
+	if len(f.asked) != 1 {
+		t.Errorf("%d refresh requests", len(f.asked))
+	}
+}
+
+func token(t *testing.T, s *Source, want string) {
+	t.Helper()
+	if got, err := s.Token(context.Background()); err != nil || got != want {
+		t.Fatalf("got %q %v, want %q", got, err, want)
+	}
+}
+
+func TestTokensOfAnotherSiteAreNeitherSentNorCleared(t *testing.T) {
+	for _, issuer := range []string{"https://lagrange.social/api", ""} {
+		c := fakeTime(t)
+		f := newFake(t)
+		for _, left := range []time.Duration{0, time.Hour} {
+			m := stored(c, f, left)
+			m.t.Issuer = issuer
+			before := *m.t
+			got, err := (&Source{Store: m, Client: f.client}).Token(context.Background())
+			if got != "" || !errors.Is(err, ErrWrongSite) || !contains(err.Error(), "LAGRANGE_API") || !contains(err.Error(), issuer) {
+				t.Errorf("%q: %q %v", issuer, got, err)
+			}
+			if m.t == nil || !reflect.DeepEqual(*m.t, before) {
+				t.Errorf("%q: stored %v", issuer, m.t)
+			}
+		}
+		if len(f.asked) != 0 {
+			t.Errorf("%q: %d requests", issuer, len(f.asked))
+		}
+	}
+}
+
+func TestTokenFromTheFutureIsRefreshed(t *testing.T) {
+	c := fakeTime(t)
+	f := newFake(t, ok)
+	m := stored(c, f, time.Hour)
+	s := &Source{Store: m, Client: f.client}
+	c.t = c.t.Add(-time.Minute)
+	token(t, s, "lgb_old")
+	c.t = c.t.Add(-time.Second)
+	token(t, s, "lgb_new")
+}
+
+func TestInvalidate(t *testing.T) {
+	c := fakeTime(t)
+	f := newFake(t, ok)
+	s := &Source{Store: stored(c, f, time.Hour), Client: f.client}
+	s.Invalidate("lgb_other")
+	token(t, s, "lgb_old")
+	s.Invalidate("lgb_old")
+	token(t, s, "lgb_new")
+	s.Invalidate("lgb_old")
+	token(t, s, "lgb_new")
+	if len(f.asked) != 1 {
+		t.Errorf("%d requests", len(f.asked))
+	}
+}
+
+func TestStaleInvalidGrantKeepsNewerPair(t *testing.T) {
+	c := fakeTime(t)
+	f := newFake(t, failure(400, "invalid_grant"))
+	m := stored(c, f, 0)
+	newer := pair(c, f, "linked", time.Hour)
+	f.handled = func() { m.t = &newer }
+	token(t, &Source{Store: m, Client: f.client}, "lgb_linked")
+	if m.t == nil || m.t.Refresh != "lgbr_linked" {
+		t.Fatalf("stored %v", m.t)
+	}
+}
+
+func TestUnsavedPairIsKeptInMemory(t *testing.T) {
+	c := fakeTime(t)
+	second := reply{200, `{"access_token":"lgb_second","refresh_token":"lgbr_second","expires_in":3600}`}
+	f := newFake(t, ok, second)
+	m := stored(c, f, 0)
+	m.saveErr = errors.New("disk full")
+	s := &Source{Store: m, Client: f.client}
+	token(t, s, "lgb_new")
+	token(t, s, "lgb_new")
+	c.t = c.t.Add(time.Hour)
+	token(t, s, "lgb_second")
+	if got := f.asked[len(f.asked)-1]["refresh_token"]; len(f.asked) != 2 || got != "lgbr_new" {
+		t.Fatalf("%d requests, last with %q", len(f.asked), got)
+	}
+	m.saveErr = nil
+	token(t, s, "lgb_second")
+	if m.t.Refresh != "lgbr_second" || len(f.asked) != 2 {
+		t.Fatalf("stored %v after %d requests", m.t, len(f.asked))
+	}
+}
+
+func TestUnsavedPairGivesWayToANewLink(t *testing.T) {
+	for _, relinked := range []bool{true, false} {
+		c := fakeTime(t)
+		f := newFake(t, ok)
+		m := stored(c, f, 0)
+		m.saveErr = errors.New("disk full")
+		s := &Source{Store: m, Client: f.client}
+		token(t, s, "lgb_new")
+		m.saveErr = nil
+		if relinked {
+			newer := pair(c, f, "linked", time.Hour)
+			m.t = &newer
+			token(t, s, "lgb_linked")
+			if m.t.Refresh != "lgbr_linked" {
+				t.Errorf("stored %v", m.t)
+			}
+			continue
+		}
+		m.t = nil
+		if _, err := s.Token(context.Background()); !errors.Is(err, ErrNoTokens) || m.t != nil {
+			t.Errorf("after unlink: %v, stored %v", err, m.t)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestEveryRefreshAttemptHasADeadline(t *testing.T) {
+	c := fakeTime(t)
+	f := newFake(t)
+	var left []time.Duration
+	f.client.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		deadline, set := r.Context().Deadline()
+		if !set {
+			t.Error("no deadline")
+		}
+		left = append(left, time.Until(deadline))
+		return nil, context.DeadlineExceeded
+	})}
+	_, err := (&Source{Store: stored(c, f, 0), Client: f.client}).Token(context.Background())
+	if !errors.Is(err, site.ErrNetwork) || len(left) != 4 {
+		t.Fatalf("%v after %d attempts", err, len(left))
+	}
+	for _, d := range left {
+		if d > 10*time.Second || d < 9*time.Second {
+			t.Errorf("deadline in %v", d)
+		}
+	}
+}
+
+// watched reports when a caller starts to wait for the lock.
+type watched struct {
+	Store
+	locking func()
+}
+
+func (w watched) Lock(ctx context.Context) (func(), error) {
+	w.locking()
+	return w.Store.Lock(ctx)
+}
+
+func TestTwoSourcesRefreshOnce(t *testing.T) {
+	keyring.MockInitWithError(errors.New("no secret service"))
+	c := fakeTime(t)
+	f := newFake(t, ok)
+	dir := t.TempDir()
+	if err := OpenStore(dir).Save(pair(c, f, "old", 0)); err != nil {
+		t.Fatal(err)
+	}
+	requested, waiting := make(chan struct{}), make(chan struct{})
+	f.handled = func() {
+		close(requested)
+		<-waiting
+	}
+	first := &Source{Store: OpenStore(dir), Client: f.client}
+	second := &Source{Store: watched{OpenStore(dir), func() { close(waiting) }}, Client: f.client}
+	var wg sync.WaitGroup
+	wg.Go(func() { token(t, first, "lgb_new") })
+	<-requested
+	wg.Go(func() { token(t, second, "lgb_new") })
 	wg.Wait()
 	if len(f.asked) != 1 {
 		t.Errorf("%d refresh requests", len(f.asked))
