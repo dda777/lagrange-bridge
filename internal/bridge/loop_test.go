@@ -666,7 +666,10 @@ func TestPollFloodStaysInTheCallBudget(t *testing.T) {
 		h.clock.advance(second)
 	}
 	industry, cargo, ship := h.game.count("list_industry"), h.game.count("list_cargo"), h.game.count("get_ship_state")
-	if industry != 12 || cargo > 4 || ship > 4 {
+	// Cycles start every 5 s; the site's poll makes the cargo and the ship due
+	// again after 15 s, so they are read at 0, 15, 30 and 45 s. Without that
+	// there would be one read of each.
+	if industry != 12 || cargo != 4 || ship != 4 {
 		t.Errorf("in a minute: %d list_industry, %d list_cargo, %d get_ship_state", industry, cargo, ship)
 	}
 }
