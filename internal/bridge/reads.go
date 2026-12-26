@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/gp"
@@ -180,8 +181,7 @@ func (l *Loop) readCargoAndShip(ctx context.Context) outcome {
 	if result != readOK {
 		return result
 	}
-	at := l.now().UnixMilli()
-	l.cargo, l.cargoAt = cargo.Raw, &at
+	l.keepCargo(cargo.Raw)
 	ship, result := l.read(ctx, "get_ship_state")
 	if result != readOK {
 		return result
@@ -191,6 +191,24 @@ func (l *Loop) readCargoAndShip(ctx context.Context) outcome {
 	}
 	l.cargoRead = l.now()
 	return readOK
+}
+
+// keepCargo keeps the totals of a list_cargo reply. A reply that cannot be read
+// leaves the previous ones, with their own time.
+func (l *Loop) keepCargo(raw []byte) {
+	totals, stats, err := aggregateCargo(raw)
+	if err != nil {
+		l.note("cargo", "not sent", err.Error())
+		return
+	}
+	if stats.skipped > 0 {
+		l.note("cargo", "skipped "+strconv.Itoa(stats.skipped)+" rows without a usable type_id or quantity", "")
+	}
+	if stats.cut > 0 {
+		l.note("cargo", "more than "+strconv.Itoa(maxCargoRows)+" types, left out the "+strconv.Itoa(stats.cut)+" with the smallest quantity", "")
+	}
+	at := l.now().UnixMilli()
+	l.cargo, l.cargoAt = totals, &at
 }
 
 // closed notes that there is no game and gives the heartbeat.

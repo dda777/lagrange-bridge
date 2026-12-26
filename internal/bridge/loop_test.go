@@ -282,13 +282,58 @@ func TestTooLargeSnapshotDropsCargo(t *testing.T) {
 	}
 }
 
+// hugeCargo aggregates to more than a snapshot may hold.
+func hugeCargo() string {
+	long := func(n int) string { return strings.Repeat("<", n) }
+	rows := make([]string, maxCargoRows+1)
+	for i := range rows {
+		rows[i] = fmt.Sprintf(`{"type_id":%d,"type_name":"%s","quantity":1,"unit":"%s"}`, i+1, long(64), long(16))
+	}
+	return `{"items":[` + strings.Join(rows, ",") + `]}`
+}
+
 func TestHugeCargoIsDroppedBeforeSending(t *testing.T) {
 	h := newHarness(t)
-	h.game.set("list_cargo", `{"items":"`+strings.Repeat("x", 1_000_000)+`"}`)
+	h.game.set("list_cargo", hugeCargo())
 	h.tick()
 	s := h.site.last(t)
 	if len(h.site.attempts) != 1 || s.Cargo != nil || !s.CargoDropped {
 		t.Errorf("%d attempts", len(h.site.attempts))
+	}
+	if n := strings.Count(h.log.String(), "more than 2000 types"); n != 1 {
+		t.Errorf("%d notes: %s", n, h.log.String())
+	}
+}
+
+func TestCargoIsSentAsTotalsPerType(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_cargo", `{"containers":[{"container_id":730000000001,"name":"My secret"}],"items":[
+		{"type_id":7,"type_name":"Ore","quantity":2,"unit":"kg","item_id":720000000001,"container_id":730000000001},
+		{"type_id":7,"type_name":"Ore","quantity":3,"unit":"kg","item_id":720000000002},
+		{"type_name":"Junk","quantity":3},{"type_id":8}]}`)
+	h.tick()
+	if got := string(h.site.last(t).Cargo); got != `{"items":[{"type_id":7,"type_name":"Ore","quantity":5,"unit":"kg"}]}` {
+		t.Error(got)
+	}
+	if n := strings.Count(h.log.String(), "skipped 2 rows"); n != 1 {
+		t.Errorf("%d notes: %s", n, h.log.String())
+	}
+}
+
+func TestUnreadableCargoKeepsThePreviousOne(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	first := h.site.last(t)
+	h.game.set("list_cargo", `{"other":1}`)
+	for range 4 {
+		h.wait()
+	}
+	s := h.site.last(t)
+	if s.CargoAt == nil || *s.CargoAt != *first.CargoAt || s.Game != "running" || h.loop.backoff != 0 || h.game.count("list_cargo") != 2 {
+		t.Errorf("%+v, %d reads", s, h.game.count("list_cargo"))
+	}
+	if !strings.Contains(h.log.String(), "no list of items") {
+		t.Error(h.log.String())
 	}
 }
 
