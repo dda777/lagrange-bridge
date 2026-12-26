@@ -204,9 +204,9 @@ the same cycle.
 
 ## Known limits
 
-- I have not tested it on Windows. It compiles for Windows. So far I have run
-  the tests only on Linux; the [CI file](.github/workflows/ci.yml) also has a
-  Windows job, which has not run yet.
+- I have not run it next to the game on Windows. The tests pass on Windows and
+  Linux in [CI](.github/workflows/ci.yml), but they use a stand-in for
+  `ghostprotocol`, not the game.
 - One bridge per site account at a time. A second one replaces the first, which
   exits with code 3.
 - Events are delivered at least once. If the reply to a snapshot is lost, a few
