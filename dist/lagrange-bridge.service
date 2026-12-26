@@ -1,0 +1,17 @@
+# systemd user unit. Install:
+#   cp dist/lagrange-bridge.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now lagrange-bridge
+[Unit]
+Description=lagrange-bridge: sends the state of EVE Frontier production to lagrange.social
+
+[Service]
+ExecStart=%h/.local/bin/lagrange-bridge run
+# The script that runs ghostprotocol; change the line to where yours is.
+Environment=LAGRANGE_GP=%h/.config/lagrange-bridge/ghostprotocol.sh
+Restart=always
+RestartSec=10
+# 2: the link is gone, run `lagrange-bridge link`. 3: another bridge took over.
+RestartPreventExitStatus=2 3
+
+[Install]
+WantedBy=default.target

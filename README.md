@@ -2,10 +2,23 @@
 
 A small program that an EVE Frontier pilot runs on their own computer. It reads
 the state of their production through the game's local program,
-`ghostprotocol`, and sends it to lagrange.social. Starting production jobs is
-planned for later.
+`ghostprotocol`, and sends it to lagrange.social. It only reads; starting
+production jobs is planned for later.
 
-Status: work in progress. There is nothing to install yet.
+Status: work in progress. There is no release yet.
+
+## Running
+
+`LAGRANGE_GP` must hold the full path of `ghostprotocol` (on Linux, of the
+script that starts it through Wine).
+
+1. `lagrange-bridge pair`, then click Allow in the game window.
+2. `lagrange-bridge link` (below).
+3. `lagrange-bridge run`.
+
+`lagrange-bridge status` says whether the site and the game are reached and when
+the last snapshot was sent. `lagrange-bridge log [-n 50]` prints the latest
+lines of the journal.
 
 ## Linking
 
@@ -54,6 +67,61 @@ Production (refused unless the pilot turns production on):
 
 Apart from these, the bridge runs `ghostprotocol list` to see whether a game
 client is running.
+
+With `run` it also keeps `ghostprotocol events --events
+industry_job_ready,server_shutdown` open while the game is running; no other
+event is subscribed to. `pair` runs `ghostprotocol pair --scopes observe`
+(`--produce`: `observe,industry,cargo`).
+
+## What is sent to the site
+
+About every 15 s (slower if the site asks), at most once per 5 s:
+
+- the version of the bridge and the platform, and whether the game is running;
+- the game's replies to `list_industry` and `list_cargo` as they are (the
+  cargo is read once a minute and after a job changes, and is left out if it is
+  too large);
+- of the ship only four fields: name, type name, whether it is in space and
+  whether it is berthed;
+- events: a job started, ready, collected, paused or resumed, a module went
+  offline, the game opened or closed, a server shutdown. They carry at most the
+  module name, the recipe name and the number of runs, or the time of the
+  shutdown.
+
+The position of the ship, the solar system and the ids of the ship never leave
+the computer. While the game is closed or cannot be read, only the version,
+platform, "closed" and queued events are sent.
+
+The bridge also holds a stream open on which the site asks for a fresh snapshot
+or tells that the link was removed.
+
+## Files
+
+In the same folder as `token.json`:
+
+- `journal.jsonl`: every game call (command, arguments, outcome, never the
+  reply) and every change of state. At 5 MiB it becomes `journal.jsonl.1`,
+  replacing the previous one.
+- `status.json`: the current state, read by `status`.
+- `run.lock`: keeps a second `run` from starting.
+
+## Exit codes
+
+- `0`: stopped by an interrupt or SIGTERM.
+- `1`: another error.
+- `2`: there is no usable link; run `lagrange-bridge link` again.
+- `3`: another bridge connected to the account. Only one may run.
+
+## systemd
+
+[dist/lagrange-bridge.service](dist/lagrange-bridge.service) is a user unit. Put
+the binary in `~/.local/bin`, set `LAGRANGE_GP` in the unit, then:
+
+    cp dist/lagrange-bridge.service ~/.config/systemd/user/
+    systemctl --user daemon-reload
+    systemctl --user enable --now lagrange-bridge
+
+It restarts the bridge except after the exit codes 2 and 3.
 
 ## License
 

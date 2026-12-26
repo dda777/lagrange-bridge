@@ -1,0 +1,204 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dda777/lagrange-bridge/internal/auth"
+	"github.com/dda777/lagrange-bridge/internal/journal"
+	"github.com/dda777/lagrange-bridge/internal/lockfile"
+)
+
+// The test binary doubles as a fake ghostprotocol when CMD_GP is set.
+func TestMain(m *testing.M) {
+	if os.Getenv("CMD_GP") == "1" {
+		fakeGP(os.Args[1:])
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func fakeGP(args []string) {
+	switch {
+	case slices.Contains(args, "list"):
+		fmt.Print(`[{"pid":1}]`)
+	case slices.Contains(args, "call-json"):
+		var request struct{ Command string }
+		json.NewDecoder(os.Stdin).Decode(&request)
+		reply, _ := os.ReadFile("../../internal/gp/testdata/" + request.Command + ".json")
+		os.Stdout.Write(reply)
+	case slices.Contains(args, "events"):
+		time.Sleep(30 * time.Second)
+	case slices.Contains(args, "pair"):
+		fmt.Println(strings.Join(args, " "))
+	}
+}
+
+// linked points the program at a fake site with the given stream and a linked
+// store, and at the fake ghostprotocol. It returns the bodies posted.
+func linked(t *testing.T, stream http.HandlerFunc) (posted chan []byte) {
+	t.Helper()
+	posted = make(chan []byte, 16)
+	var once sync.Once
+	first := make(chan struct{})
+	store := environment(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/bridge/state":
+			body, _ := io.ReadAll(r.Body)
+			posted <- body
+			once.Do(func() { close(first) })
+			io.WriteString(w, `{"ok":true,"pollMs":15000}`)
+		case "/bridge/stream":
+			w.(http.Flusher).Flush()
+			select {
+			case <-first:
+				stream(w, r)
+			case <-r.Context().Done():
+			}
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	err := store.Save(auth.Tokens{Access: "lgb_a", Refresh: "lgbr_a", IssuedAt: time.Now(), ExpiresIn: time.Hour, Issuer: os.Getenv("LAGRANGE_API"), Scope: []string{"bridge:read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CMD_GP", "1")
+	t.Setenv("LAGRANGE_GP", os.Args[0])
+	return posted
+}
+
+func say(event string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "event: hello\ndata: {}\n\nevent: %s\ndata: {}\n\n", event)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}
+}
+
+func TestRunStopsWhenReplaced(t *testing.T) {
+	posted := linked(t, say("replaced"))
+	code, out, errOut := cli(t, "run")
+	if code != 3 || !strings.Contains(errOut, "another lagrange-bridge") {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	var snapshot struct {
+		Game     string
+		Industry struct{ Modules []any }
+	}
+	body := <-posted
+	if err := json.Unmarshal(body, &snapshot); err != nil || snapshot.Game != "running" || len(snapshot.Industry.Modules) != 11 {
+		t.Errorf("%v %s", err, body)
+	}
+	if path := os.Getenv("SNAPSHOT_OUT"); path != "" {
+		os.WriteFile(path, body, 0o600)
+	}
+	code, out, _ = cli(t, "status")
+	if code != 0 || !strings.Contains(out, "bridge is not running") || !strings.Contains(out, "another lagrange-bridge") {
+		t.Errorf("status after the end: %d %s", code, out)
+	}
+	code, out, _ = cli(t, "log")
+	if code != 0 || !strings.Contains(out, `"command":"list_industry"`) || strings.Contains(out, "Cargo Bin") {
+		t.Errorf("log: %d %s", code, out)
+	}
+	if code, out, _ = cli(t, "log", "-n", "1"); code != 0 || strings.Count(out, "\n") != 1 {
+		t.Errorf("log -n 1: %d %q", code, out)
+	}
+}
+
+func TestRunStopsWhenRevoked(t *testing.T) {
+	linked(t, say("revoked"))
+	code, _, errOut := cli(t, "run")
+	if code != 2 || !strings.Contains(errOut, "lagrange-bridge link") {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if _, err := auth.OpenStore(os.Getenv("LAGRANGE_BRIDGE_HOME")).Load(); err == nil {
+		t.Error("tokens kept")
+	}
+}
+
+func TestRunEndsCleanlyOnAnInterrupt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	linked(t, func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	})
+	var out, errOut strings.Builder
+	start := time.Now()
+	if code := run(ctx, []string{"run"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Error("slow to stop")
+	}
+}
+
+func TestRunNeedsALink(t *testing.T) {
+	environment(t, approving)
+	if code, _, errOut := cli(t, "run"); code != 2 || !strings.Contains(errOut, "lagrange-bridge link") {
+		t.Errorf("%d %s", code, errOut)
+	}
+}
+
+func TestOneRunAtATime(t *testing.T) {
+	linked(t, say("replaced"))
+	unlock, ok, err := lockfile.TryLock(os.Getenv("LAGRANGE_BRIDGE_HOME") + "/run.lock")
+	if !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	defer unlock()
+	if code, _, errOut := cli(t, "run"); code != 1 || !strings.Contains(errOut, "already running") {
+		t.Errorf("%d %s", code, errOut)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	environment(t, approving)
+	if code, out, _ := cli(t, "status"); code != 0 || out != "bridge is not running\n" {
+		t.Errorf("%d %q", code, out)
+	}
+	file := os.Getenv("LAGRANGE_BRIDGE_HOME") + "/status.json"
+	write := func(at time.Time) {
+		data, _ := json.Marshal(map[string]any{"at": at, "site": "ok", "game": "running", "lastPostAt": at, "lastError": "", "version": "1.2"})
+		os.WriteFile(file, data, 0o600)
+	}
+	write(time.Now())
+	_, out, _ := cli(t, "status")
+	for _, want := range []string{"site: ok", "game: running", "last sent: ", "version: 1.2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q: %s", want, out)
+		}
+	}
+	write(time.Now().Add(-61 * time.Second))
+	if _, out, _ = cli(t, "status"); !strings.HasPrefix(out, "bridge is not running") {
+		t.Errorf("%q", out)
+	}
+}
+
+func TestPair(t *testing.T) {
+	environment(t, approving)
+	t.Setenv("CMD_GP", "1")
+	t.Setenv("LAGRANGE_GP", os.Args[0])
+	for flag, scopes := range map[string]string{"--produce=false": "observe", "--produce": "observe,industry,cargo"} {
+		code, out, errOut := cli(t, "pair", flag)
+		if code != 0 || !strings.Contains(out, "--program Lagrange pair --scopes "+scopes+"\n") || !strings.Contains(out, "Allow") {
+			t.Errorf("%d %q %q", code, out, errOut)
+		}
+	}
+	if lines, err := journal.Tail(os.Getenv("LAGRANGE_BRIDGE_HOME"), 10); err != nil || len(lines) != 2 {
+		t.Errorf("%q %v", lines, err)
+	}
+	if code, _, _ := cli(t, "pair", "observe,control"); code != 1 {
+		t.Error("an argument was accepted")
+	}
+}

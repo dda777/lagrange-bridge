@@ -17,7 +17,7 @@ import (
 	"github.com/dda777/lagrange-bridge/internal/auth"
 )
 
-func bridge(t *testing.T, args ...string) (int, string, string) {
+func cli(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errOut strings.Builder
 	code := run(context.Background(), args, &out, &errOut)
@@ -48,7 +48,7 @@ func approving(w http.ResponseWriter, r *http.Request) {
 
 func TestLink(t *testing.T) {
 	store := environment(t, approving)
-	code, out, errOut := bridge(t, "link", "--name", "rig")
+	code, out, errOut := cli(t, "link", "--name", "rig")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -64,11 +64,11 @@ func TestLink(t *testing.T) {
 		t.Fatalf("stored: %v", err)
 	}
 
-	code, _, errOut = bridge(t, "link")
+	code, _, errOut = cli(t, "link")
 	if code != 1 || !strings.Contains(errOut, "--force") {
 		t.Errorf("second link: %d %s", code, errOut)
 	}
-	if code, _, errOut = bridge(t, "link", "--force"); code != 0 {
+	if code, _, errOut = cli(t, "link", "--force"); code != 0 {
 		t.Errorf("forced link: %d %s", code, errOut)
 	}
 }
@@ -81,7 +81,7 @@ func TestLinkProduceNotOffered(t *testing.T) {
 		w.WriteHeader(400)
 		io.WriteString(w, `{"error":"invalid_scope","message":"invalid_scope"}`)
 	})
-	code, _, errOut := bridge(t, "link", "--produce")
+	code, _, errOut := cli(t, "link", "--produce")
 	if code != 1 || !strings.Contains(errOut, "does not offer production yet") {
 		t.Errorf("%d %s", code, errOut)
 	}
@@ -96,17 +96,17 @@ func TestLinkProduceNotOffered(t *testing.T) {
 func TestLinkRefusesPlainHTTP(t *testing.T) {
 	environment(t, approving)
 	t.Setenv("LAGRANGE_API", "http://example.invalid/api")
-	if code, _, errOut := bridge(t, "link"); code != 1 || !strings.Contains(errOut, "HTTPS") {
+	if code, _, errOut := cli(t, "link"); code != 1 || !strings.Contains(errOut, "HTTPS") {
 		t.Errorf("%d %s", code, errOut)
 	}
 }
 
 func TestVersionAndUsage(t *testing.T) {
-	if code, out, _ := bridge(t, "version"); code != 0 || out != "dev\n" {
+	if code, out, _ := cli(t, "version"); code != 0 || out != "dev\n" {
 		t.Errorf("version: %d %q", code, out)
 	}
 	for _, args := range [][]string{nil, {"nope"}, {"link", "--bad"}, {"link", "extra"}} {
-		if code, _, errOut := bridge(t, args...); code != 1 || errOut == "" {
+		if code, _, errOut := cli(t, args...); code != 1 || errOut == "" {
 			t.Errorf("%v: %d %q", args, code, errOut)
 		}
 	}
@@ -147,7 +147,7 @@ func TestUnreachableSite(t *testing.T) {
 	s := httptest.NewServer(http.NotFoundHandler())
 	s.Close()
 	t.Setenv("LAGRANGE_API", s.URL)
-	code, _, errOut := bridge(t, "link")
+	code, _, errOut := cli(t, "link")
 	if code != 1 || !strings.HasPrefix(errOut, "error: cannot reach 127.0.0.1:") || strings.Contains(errOut, "Post ") {
 		t.Errorf("%d %q", code, errOut)
 	}
@@ -159,7 +159,7 @@ func TestLinkSavesTheTokensWithoutTheLock(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(os.Getenv("LAGRANGE_BRIDGE_HOME"), "refresh.lock"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	code, _, errOut := bridge(t, "link")
+	code, _, errOut := cli(t, "link")
 	if code != 0 || strings.Count(errOut, "warning:") != 1 {
 		t.Fatalf("exit %d: %q", code, errOut)
 	}

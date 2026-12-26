@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf16"
 
@@ -21,7 +22,11 @@ import (
 )
 
 const usage = `usage:
+  lagrange-bridge pair [--produce]
   lagrange-bridge link [--name <name>] [--produce] [--force]
+  lagrange-bridge run
+  lagrange-bridge status
+  lagrange-bridge log [-n <lines>]
   lagrange-bridge version
 `
 
@@ -32,7 +37,7 @@ const maxName = 40
 var linkOptions []auth.LinkOption
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// After the first interrupt the second one ends the program at once.
 	context.AfterFunc(ctx, stop)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
@@ -49,6 +54,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch command, rest := args[0], args[1:]; command {
 	case "link":
 		err = link(ctx, rest, stdout, stderr)
+	case "pair":
+		err = pair(ctx, rest, stdout, stderr)
+	case "run":
+		err = runBridge(ctx, rest, stdout, stderr)
+	case "status":
+		err = showStatus(rest, stdout, stderr)
+	case "log":
+		err = showLog(rest, stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, version.Version)
 	default:
@@ -67,7 +80,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			err = network
 		}
 		fmt.Fprintln(stderr, "error:", err)
-		return 1
+		return exitCode(err)
 	}
 	return 0
 }
