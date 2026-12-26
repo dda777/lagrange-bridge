@@ -217,12 +217,12 @@ func TestRevokedOldLinkKeepsTheNewOne(t *testing.T) {
 	c.send("hello")
 	// Another link was made while the stream of the old one was open.
 	h.auth.mu.Lock()
-	h.auth.token, h.auth.next = "lgb_new", "lgb_newer"
+	h.auth.token, h.auth.next = "lgo_new", "lgo_newer"
 	h.auth.mu.Unlock()
 	c.send("revoked")
 	h.clock.await(t, second)
 	h.clock.advance(second)
-	if c = h.conn(); c.token != "lgb_newer" || h.auth.forgotten != 0 {
+	if c = h.conn(); c.token != "lgo_newer" || h.auth.forgotten != 0 {
 		t.Errorf("%s, forgotten %d", c.token, h.auth.forgotten)
 	}
 }
@@ -241,11 +241,11 @@ func TestReplacedStopsWithoutReconnecting(t *testing.T) {
 
 func TestStreamRateLimitAndUnauthorized(t *testing.T) {
 	h := newHarness(t)
-	h.auth.next = "lgb_b"
+	h.auth.next = "lgo_b"
 	h.follow()
 	c := h.conn()
 	c.end <- &site.APIError{Status: 401}
-	if c = h.conn(); c.token != "lgb_b" {
+	if c = h.conn(); c.token != "lgo_b" {
 		t.Errorf("token %s", c.token)
 	}
 	c.end <- &site.APIError{Status: 429}

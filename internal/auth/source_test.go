@@ -47,7 +47,7 @@ func (m *memory) Lock(context.Context) (func(), error) {
 
 // pair is a token pair of f whose access token ends in left.
 func pair(c *clock, f *fake, name string, left time.Duration) Tokens {
-	return Tokens{Access: "lgb_" + name, Refresh: "lgbr_" + name, IssuedAt: c.t.Add(left - time.Hour), ExpiresIn: time.Hour, Issuer: f.client.Issuer()}
+	return Tokens{Access: "lgo_" + name, Refresh: "lgor_" + name, IssuedAt: c.t.Add(left - time.Hour), ExpiresIn: time.Hour, Issuer: f.client.Issuer()}
 }
 
 func stored(c *clock, f *fake, left time.Duration) *memory {
@@ -60,7 +60,7 @@ func TestTokenStillValid(t *testing.T) {
 	f := newFake(t)
 	s := &Source{Store: stored(c, f, 5*time.Minute+time.Second), Client: f.client}
 	got, err := s.Token(context.Background())
-	if err != nil || got != "lgb_old" {
+	if err != nil || got != "lgo_old" {
 		t.Fatalf("%q %v", got, err)
 	}
 }
@@ -71,13 +71,13 @@ func TestTokenRefreshesAheadAndSavesFirst(t *testing.T) {
 	m := stored(c, f, 5*time.Minute)
 	s := &Source{Store: m, Client: f.client}
 	got, err := s.Token(context.Background())
-	if err != nil || got != "lgb_new" {
+	if err != nil || got != "lgo_new" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if m.t.Access != "lgb_new" || m.t.Refresh != "lgbr_new" || !m.t.IssuedAt.Equal(c.t) || m.t.ExpiresIn != time.Hour || m.t.Issuer != f.client.Issuer() {
+	if m.t.Access != "lgo_new" || m.t.Refresh != "lgor_new" || !m.t.IssuedAt.Equal(c.t) || m.t.ExpiresIn != time.Hour || m.t.Issuer != f.client.Issuer() {
 		t.Errorf("stored %+v", m.t)
 	}
-	want := map[string]string{"grant_type": "refresh_token", "refresh_token": "lgbr_old"}
+	want := map[string]string{"grant_type": "refresh_token", "refresh_token": "lgor_old"}
 	if !reflect.DeepEqual(f.asked, []map[string]string{want}) {
 		t.Errorf("requests %v", f.asked)
 	}
@@ -97,14 +97,14 @@ func TestRefreshRetriesWithSameToken(t *testing.T) {
 		f := newFake(t, tc.replies...)
 		m := stored(c, f, 0)
 		got, err := (&Source{Store: m, Client: f.client}).Token(context.Background())
-		if err != nil || got != "lgb_new" || m.t.Refresh != "lgbr_new" {
+		if err != nil || got != "lgo_new" || m.t.Refresh != "lgor_new" {
 			t.Errorf("%s: %q %v", tc.name, got, err)
 		}
 		if !reflect.DeepEqual(c.waits, tc.waits) {
 			t.Errorf("%s: waits %v", tc.name, c.waits)
 		}
 		for _, r := range f.asked {
-			if r["refresh_token"] != "lgbr_old" {
+			if r["refresh_token"] != "lgor_old" {
 				t.Errorf("%s: sent %q", tc.name, r["refresh_token"])
 			}
 		}
@@ -176,7 +176,7 @@ func TestOneRefreshAtATime(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			if got, err := s.Token(context.Background()); got != "lgb_new" {
+			if got, err := s.Token(context.Background()); got != "lgo_new" {
 				t.Errorf("%q %v", got, err)
 			}
 		})
@@ -222,21 +222,21 @@ func TestTokenFromTheFutureIsRefreshed(t *testing.T) {
 	m := stored(c, f, time.Hour)
 	s := &Source{Store: m, Client: f.client}
 	c.t = c.t.Add(-time.Minute)
-	token(t, s, "lgb_old")
+	token(t, s, "lgo_old")
 	c.t = c.t.Add(-time.Second)
-	token(t, s, "lgb_new")
+	token(t, s, "lgo_new")
 }
 
 func TestInvalidate(t *testing.T) {
 	c := fakeTime(t)
 	f := newFake(t, ok)
 	s := &Source{Store: stored(c, f, time.Hour), Client: f.client}
-	s.Invalidate("lgb_other")
-	token(t, s, "lgb_old")
-	s.Invalidate("lgb_old")
-	token(t, s, "lgb_new")
-	s.Invalidate("lgb_old")
-	token(t, s, "lgb_new")
+	s.Invalidate("lgo_other")
+	token(t, s, "lgo_old")
+	s.Invalidate("lgo_old")
+	token(t, s, "lgo_new")
+	s.Invalidate("lgo_old")
+	token(t, s, "lgo_new")
 	if len(f.asked) != 1 {
 		t.Errorf("%d requests", len(f.asked))
 	}
@@ -248,29 +248,29 @@ func TestStaleInvalidGrantKeepsNewerPair(t *testing.T) {
 	m := stored(c, f, 0)
 	newer := pair(c, f, "linked", time.Hour)
 	f.handled = func() { m.t = &newer }
-	token(t, &Source{Store: m, Client: f.client}, "lgb_linked")
-	if m.t == nil || m.t.Refresh != "lgbr_linked" {
+	token(t, &Source{Store: m, Client: f.client}, "lgo_linked")
+	if m.t == nil || m.t.Refresh != "lgor_linked" {
 		t.Fatalf("stored %v", m.t)
 	}
 }
 
 func TestUnsavedPairIsKeptInMemory(t *testing.T) {
 	c := fakeTime(t)
-	second := reply{200, `{"access_token":"lgb_second","refresh_token":"lgbr_second","expires_in":3600}`}
+	second := reply{200, `{"access_token":"lgo_second","refresh_token":"lgor_second","expires_in":3600}`}
 	f := newFake(t, ok, second)
 	m := stored(c, f, 0)
 	m.saveErr = errors.New("disk full")
 	s := &Source{Store: m, Client: f.client}
-	token(t, s, "lgb_new")
-	token(t, s, "lgb_new")
+	token(t, s, "lgo_new")
+	token(t, s, "lgo_new")
 	c.t = c.t.Add(time.Hour)
-	token(t, s, "lgb_second")
-	if got := f.asked[len(f.asked)-1]["refresh_token"]; len(f.asked) != 2 || got != "lgbr_new" {
+	token(t, s, "lgo_second")
+	if got := f.asked[len(f.asked)-1]["refresh_token"]; len(f.asked) != 2 || got != "lgor_new" {
 		t.Fatalf("%d requests, last with %q", len(f.asked), got)
 	}
 	m.saveErr = nil
-	token(t, s, "lgb_second")
-	if m.t.Refresh != "lgbr_second" || len(f.asked) != 2 {
+	token(t, s, "lgo_second")
+	if m.t.Refresh != "lgor_second" || len(f.asked) != 2 {
 		t.Fatalf("stored %v after %d requests", m.t, len(f.asked))
 	}
 }
@@ -282,13 +282,13 @@ func TestUnsavedPairGivesWayToANewLink(t *testing.T) {
 		m := stored(c, f, 0)
 		m.saveErr = errors.New("disk full")
 		s := &Source{Store: m, Client: f.client}
-		token(t, s, "lgb_new")
+		token(t, s, "lgo_new")
 		m.saveErr = nil
 		if relinked {
 			newer := pair(c, f, "linked", time.Hour)
 			m.t = &newer
-			token(t, s, "lgb_linked")
-			if m.t.Refresh != "lgbr_linked" {
+			token(t, s, "lgo_linked")
+			if m.t.Refresh != "lgor_linked" {
 				t.Errorf("stored %v", m.t)
 			}
 			continue
@@ -354,9 +354,9 @@ func TestTwoSourcesRefreshOnce(t *testing.T) {
 	first := &Source{Store: OpenStore(dir), Client: f.client}
 	second := &Source{Store: watched{OpenStore(dir), func() { close(waiting) }}, Client: f.client}
 	var wg sync.WaitGroup
-	wg.Go(func() { token(t, first, "lgb_new") })
+	wg.Go(func() { token(t, first, "lgo_new") })
 	<-requested
-	wg.Go(func() { token(t, second, "lgb_new") })
+	wg.Go(func() { token(t, second, "lgo_new") })
 	wg.Wait()
 	if len(f.asked) != 1 {
 		t.Errorf("%d refresh requests", len(f.asked))
@@ -367,10 +367,10 @@ func TestLateInvalidateKeepsTheCurrentOneRejected(t *testing.T) {
 	c := fakeTime(t)
 	f := newFake(t, ok)
 	s := &Source{Store: stored(c, f, time.Hour), Client: f.client}
-	s.Invalidate("lgb_old")
+	s.Invalidate("lgo_old")
 	// A slow caller reports a token that was replaced long ago.
-	s.Invalidate("lgb_older")
-	token(t, s, "lgb_new")
+	s.Invalidate("lgo_older")
+	token(t, s, "lgo_new")
 }
 
 func TestForgetRemovesTheTokens(t *testing.T) {

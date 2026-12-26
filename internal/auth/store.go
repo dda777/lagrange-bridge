@@ -16,9 +16,6 @@ const (
 	service   = "lagrange-bridge"
 	user      = "default"
 	probeUser = "probe"
-
-	accessPrefix  = "lgb_"
-	refreshPrefix = "lgbr_"
 )
 
 // ErrNoTokens means the bridge was never linked, or was unlinked.
@@ -51,7 +48,7 @@ type Tokens struct {
 
 // String and GoString keep the tokens out of logs.
 func (t Tokens) String() string {
-	return fmt.Sprintf("Tokens{issuer:%s, scope:%v, access:%s…[redacted], refresh:%s…[redacted]}", t.Issuer, t.Scope, accessPrefix, refreshPrefix)
+	return fmt.Sprintf("Tokens{issuer:%s, scope:%v, access:[redacted], refresh:[redacted]}", t.Issuer, t.Scope)
 }
 
 func (t Tokens) GoString() string { return t.String() }

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	tokenPath   = "/bridge/oauth/token"
+	tokenPath   = "/oauth/token"
 	deviceGrant = "urn:ietf:params:oauth:grant-type:device_code"
 
 	defaultInterval = 5 * time.Second
@@ -26,7 +26,7 @@ const (
 )
 
 var (
-	ErrDenied      = errors.New("the request was rejected on the site (this also happens when 3 programs are already linked)")
+	ErrDenied      = errors.New("the request was rejected on the site (this also happens when 5 programs are already linked)")
 	ErrCodeExpired = errors.New("the code expired, run link again")
 
 	errBadReply  = errors.New("unexpected reply from the site")
@@ -127,7 +127,7 @@ func Link(ctx context.Context, c *site.Client, name string, scope []string, show
 	}
 	request := map[string]string{"name": name, "platform": runtime.GOOS + "/" + runtime.GOARCH, "scope": strings.Join(scope, " ")}
 	started := now()
-	if err := c.Do(ctx, http.MethodPost, "/bridge/oauth/device", "", request, &start); err != nil {
+	if err := c.Do(ctx, http.MethodPost, "/oauth/device", "", request, &start); err != nil {
 		return Tokens{}, fmt.Errorf("asking for a code: %w", err)
 	}
 	if start.DeviceCode == "" || start.UserCode == "" || start.ExpiresIn <= 0 {

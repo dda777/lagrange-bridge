@@ -23,14 +23,15 @@ lines of the journal.
 ## Linking
 
 1. Run `lagrange-bridge link`.
-2. Open the URL it prints.
+2. Open the URL it prints (the site's `/oauth/link` page).
 3. Confirm the code there only if it is the one you see in your own terminal.
 
 The bridge is named after this computer's hostname. The name is sent to the
 site, stored there and shown to you; `--name` sets another one.
 
-`lagrange-bridge link --force` links again. The old entry stays on the site
-until you remove it in Settings.
+Linked programs are managed in the site's Settings; an account may have up to
+5. `lagrange-bridge link --force` links again. The old entry stays on the site
+until you remove it there.
 
 The tokens are kept in the system keyring (service `lagrange-bridge`). Without a
 working keyring they are kept in `token.json` in the `lagrange-bridge` folder of

@@ -362,10 +362,10 @@ func TestRateLimitedPostWaitsAMinute(t *testing.T) {
 func TestUnauthorizedIsRetriedOnce(t *testing.T) {
 	h := newHarness(t)
 	unauthorized := &site.APIError{Status: 401, Code: "invalid_token"}
-	h.auth.next = "lgb_b"
+	h.auth.next = "lgo_b"
 	h.site.fail = []error{unauthorized}
 	h.tick()
-	if !slices.Equal(h.site.attempts, []string{"lgb_a", "lgb_b"}) || !slices.Equal(h.auth.invalidated, []string{"lgb_a"}) || h.site.count() != 1 {
+	if !slices.Equal(h.site.attempts, []string{"lgo_a", "lgo_b"}) || !slices.Equal(h.auth.invalidated, []string{"lgo_a"}) || h.site.count() != 1 {
 		t.Errorf("%v %v", h.site.attempts, h.auth.invalidated)
 	}
 	h.site.fail = []error{unauthorized, unauthorized}

@@ -15,7 +15,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-var sample = Tokens{Access: "lgb_a", Refresh: "lgbr_r", IssuedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ExpiresIn: time.Hour, Issuer: "https://lagrange.social/api", Scope: []string{"bridge:read"}}
+var sample = Tokens{Access: "lgo_a", Refresh: "lgor_r", IssuedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ExpiresIn: time.Hour, Issuer: "https://lagrange.social/api", Scope: []string{"bridge:read"}}
 
 func saveAndLoad(t *testing.T, s Store) {
 	t.Helper()
@@ -51,7 +51,7 @@ func TestKeyringStore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "token.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("token file next to a working keyring: %v", err)
 	}
-	if v, err := keyring.Get("lagrange-bridge", "default"); err != nil || !contains(v, "lgbr_r") {
+	if v, err := keyring.Get("lagrange-bridge", "default"); err != nil || !contains(v, "lgor_r") {
 		t.Errorf("keyring entry: %v", err)
 	}
 	if users, _ := keyring.ListUsers("lagrange-bridge"); !reflect.DeepEqual(users, []string{"default"}) {
@@ -93,7 +93,7 @@ func TestKeyringFailsOnSave(t *testing.T) {
 	dir := t.TempDir()
 	s := OpenStore(dir).(*store)
 	old := sample
-	old.Refresh = "lgbr_older"
+	old.Refresh = "lgor_older"
 	if err := s.Save(old); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestKeyringFailsOnSave(t *testing.T) {
 	if err := s.Save(sample); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.Load(); err != nil || got.Refresh != "lgbr_r" {
+	if got, err := s.Load(); err != nil || got.Refresh != "lgor_r" {
 		t.Fatalf("%q %v", got.Refresh, err)
 	}
 	keyring.MockInit()
@@ -116,11 +116,11 @@ func TestKeyringFailsOnSave(t *testing.T) {
 func TestDamagedFile(t *testing.T) {
 	keyring.MockInitWithError(errors.New("no secret service"))
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "token.json"), []byte("lgbr_secret"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "token.json"), []byte("lgor_secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err := OpenStore(dir).Load()
-	if err == nil || errors.Is(err, ErrNoTokens) || contains(err.Error(), "lgbr_secret") {
+	if err == nil || errors.Is(err, ErrNoTokens) || contains(err.Error(), "lgor_secret") {
 		t.Fatalf("%v", err)
 	}
 }
@@ -155,9 +155,9 @@ func TestConfigDir(t *testing.T) {
 
 func TestTokensAreRedactedWhenPrinted(t *testing.T) {
 	secret := sample
-	secret.Access, secret.Refresh = "lgb_AAAsecret", "lgbr_BBBsecret"
+	secret.Access, secret.Refresh = "lgo_AAAsecret", "lgor_BBBsecret"
 	printed := fmt.Sprintf("%v %+v %#v %s %v %+v", secret, secret, secret, secret, &secret, []Tokens{secret})
-	if contains(printed, "AAAsecret") || contains(printed, "BBBsecret") || !contains(printed, "redacted") || !contains(printed, sample.Issuer) {
+	if contains(printed, "AAAsecret") || contains(printed, "BBBsecret") || !contains(printed, "redacted") || !contains(printed, sample.Issuer) || contains(printed, "lgo") {
 		t.Errorf("%s", printed)
 	}
 	data, err := json.Marshal(secret)

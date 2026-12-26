@@ -23,8 +23,8 @@ type reply struct {
 }
 
 const (
-	pairBody    = `{"access_token":"lgb_new","refresh_token":"lgbr_new","token_type":"Bearer","expires_in":3600,"scope":"bridge:read"}`
-	startBody   = `{"device_code":"dev","user_code":"BCDF-GHJK","verification_uri":"{site}/link","verification_uri_complete":"{site}/link?code=BCDF-GHJK","expires_in":900,"interval":5}`
+	pairBody    = `{"access_token":"lgo_new","refresh_token":"lgor_new","token_type":"Bearer","expires_in":3600,"scope":"bridge:read"}`
+	startBody   = `{"device_code":"dev","user_code":"BCDF-GHJK","verification_uri":"{site}/oauth/link","verification_uri_complete":"{site}/oauth/link?code=BCDF-GHJK","expires_in":900,"interval":5}`
 	pendingBody = `{"error":"authorization_pending","message":"authorization_pending"}`
 )
 
@@ -71,10 +71,10 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var next reply
 	switch r.URL.Path {
-	case "/bridge/oauth/device":
+	case "/oauth/device":
 		f.device = append(f.device, body)
 		next = f.start
-	case "/bridge/oauth/token":
+	case "/oauth/token":
 		f.asked = append(f.asked, body)
 		if len(f.tokens) == 0 {
 			f.t.Error("unexpected token request")
@@ -141,11 +141,11 @@ func TestLinkPollsUntilApproved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Tokens{Access: "lgb_new", Refresh: "lgbr_new", IssuedAt: start.Add(15 * time.Second), ExpiresIn: time.Hour, Issuer: f.client.Issuer(), Scope: []string{"bridge:read"}}
+	want := Tokens{Access: "lgo_new", Refresh: "lgor_new", IssuedAt: start.Add(15 * time.Second), ExpiresIn: time.Hour, Issuer: f.client.Issuer(), Scope: []string{"bridge:read"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("tokens %+v", got)
 	}
-	if !reflect.DeepEqual(shown, []string{"BCDF-GHJK", f.client.Base + "/link?code=BCDF-GHJK"}) {
+	if !reflect.DeepEqual(shown, []string{"BCDF-GHJK", f.client.Base + "/oauth/link?code=BCDF-GHJK"}) {
 		t.Errorf("shown %v", shown)
 	}
 	if !reflect.DeepEqual(c.waits, seconds(5, 5, 5)) {
@@ -201,7 +201,7 @@ func TestLinkStops(t *testing.T) {
 		want  error
 		text  string
 	}{
-		{failure(400, "access_denied"), ErrDenied, "the request was rejected on the site"},
+		{failure(400, "access_denied"), ErrDenied, "5 programs are already linked"},
 		{failure(400, "expired_token"), ErrCodeExpired, "the code expired, run link again"},
 		{failure(400, "invalid_request"), nil, "invalid_request"},
 	} {
@@ -259,17 +259,17 @@ func TestLinkRefusesAStrangeReply(t *testing.T) {
 		}
 		return string(data)
 	}
-	good := "{site}/link"
+	good := "{site}/oauth/link"
 	for _, body := range []string{
 		start("bcdf-ghjk", good),
 		start("BCDF-GHJK\x1b[2J", good),
 		start("BCDF-GHJK\nX", good),
-		start("BCDF-GHJK", "https://evil.example/link"),
-		start("BCDF-GHJK", "http://127.0.0.1.evil.example/link"),
-		start("BCDF-GHJK", "{site}@evil.example/link"),
-		start("BCDF-GHJK", "ftp://127.0.0.1/link"),
-		start("BCDF-GHJK", "{site}/link?a=\u202e"),
-		start("BCDF-GHJK", "{site}/link?a=\x1b[2J"),
+		start("BCDF-GHJK", "https://evil.example/oauth/link"),
+		start("BCDF-GHJK", "http://127.0.0.1.evil.example/oauth/link"),
+		start("BCDF-GHJK", "{site}@evil.example/oauth/link"),
+		start("BCDF-GHJK", "ftp://127.0.0.1/oauth/link"),
+		start("BCDF-GHJK", "{site}/oauth/link?a=\u202e"),
+		start("BCDF-GHJK", "{site}/oauth/link?a=\x1b[2J"),
 		start("BCDF-GHJK", ""),
 	} {
 		fakeTime(t)
@@ -285,11 +285,11 @@ func TestLinkRefusesAStrangeReply(t *testing.T) {
 
 func TestVerificationAddress(t *testing.T) {
 	for uri, ok := range map[string]bool{
-		"https://lagrange.social/production/link?code=BCDF-GHJK": true,
-		"https://LAGRANGE.social/production/link":                true,
-		"http://lagrange.social/production/link":                 false,
-		"https://lagrange.social.evil.example/link":              false,
-		"https://user@lagrange.social/link":                      false,
+		"https://lagrange.social/oauth/link?code=BCDF-GHJK": true,
+		"https://LAGRANGE.social/oauth/link":                true,
+		"http://lagrange.social/oauth/link":                 false,
+		"https://lagrange.social.evil.example/oauth/link":   false,
+		"https://user@lagrange.social/oauth/link":           false,
 	} {
 		if got := trustedURI(uri, "https://lagrange.social/api"); got != ok {
 			t.Errorf("%q: %v", uri, got)

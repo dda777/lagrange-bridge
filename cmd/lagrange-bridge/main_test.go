@@ -39,11 +39,11 @@ func environment(t *testing.T, h http.HandlerFunc) auth.Store {
 }
 
 func approving(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/bridge/oauth/device" {
-		io.WriteString(w, `{"device_code":"secret-device","user_code":"BCDF-GHJK","verification_uri":"http://`+r.Host+`/link","verification_uri_complete":"http://`+r.Host+`/link?code=BCDF-GHJK","expires_in":900,"interval":1}`)
+	if r.URL.Path == "/oauth/device" {
+		io.WriteString(w, `{"device_code":"secret-device","user_code":"BCDF-GHJK","verification_uri":"http://`+r.Host+`/oauth/link","verification_uri_complete":"http://`+r.Host+`/oauth/link?code=BCDF-GHJK","expires_in":900,"interval":1}`)
 		return
 	}
-	io.WriteString(w, `{"access_token":"lgb_secret","refresh_token":"lgbr_secret","token_type":"Bearer","expires_in":3600,"scope":"bridge:read"}`)
+	io.WriteString(w, `{"access_token":"lgo_secret","refresh_token":"lgor_secret","token_type":"Bearer","expires_in":3600,"scope":"bridge:read"}`)
 }
 
 func TestLink(t *testing.T) {
@@ -52,7 +52,7 @@ func TestLink(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	for _, want := range []string{"BCDF-GHJK", "/link?code=BCDF-GHJK", "linked"} {
+	for _, want := range []string{"BCDF-GHJK", "/oauth/link?code=BCDF-GHJK", "linked"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q: %s", want, out)
 		}
@@ -60,7 +60,7 @@ func TestLink(t *testing.T) {
 	if strings.Contains(out+errOut, "secret") {
 		t.Errorf("secret printed: %s%s", out, errOut)
 	}
-	if got, err := store.Load(); err != nil || got.Refresh != "lgbr_secret" {
+	if got, err := store.Load(); err != nil || got.Refresh != "lgor_secret" {
 		t.Fatalf("stored: %v", err)
 	}
 
@@ -163,7 +163,7 @@ func TestLinkSavesTheTokensWithoutTheLock(t *testing.T) {
 	if code != 0 || strings.Count(errOut, "warning:") != 1 {
 		t.Fatalf("exit %d: %q", code, errOut)
 	}
-	if got, err := store.Load(); err != nil || got.Refresh != "lgbr_secret" {
+	if got, err := store.Load(); err != nil || got.Refresh != "lgor_secret" {
 		t.Fatalf("stored: %v", err)
 	}
 }

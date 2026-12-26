@@ -26,13 +26,13 @@ func fakeSite(t *testing.T, h http.HandlerFunc) *Client {
 func TestPostStateSendsTheSnapshot(t *testing.T) {
 	var body map[string]any
 	c := fakeSite(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || r.URL.Path != "/bridge/state" || r.Header.Get("Authorization") != "Bearer lgb_x" {
+		if r.Method != "POST" || r.URL.Path != "/bridge/state" || r.Header.Get("Authorization") != "Bearer lgo_x" {
 			t.Errorf("%s %s", r.Method, r.URL.Path)
 		}
 		json.NewDecoder(r.Body).Decode(&body)
 		io.WriteString(w, `{"ok":true,"pollMs":15000}`)
 	})
-	poll, err := c.PostState(context.Background(), "lgb_x", Snapshot{V: 1, At: 5, Bridge: Bridge{Version: "1", Platform: "linux/amd64", Engine: "none"}, Game: "closed", Events: []Event{}})
+	poll, err := c.PostState(context.Background(), "lgo_x", Snapshot{V: 1, At: 5, Bridge: Bridge{Version: "1", Platform: "linux/amd64", Engine: "none"}, Game: "closed", Events: []Event{}})
 	if err != nil || poll != 15000 {
 		t.Fatalf("%d %v", poll, err)
 	}
@@ -59,14 +59,14 @@ func TestPostStateTooLarge(t *testing.T) {
 
 func TestStreamReadsEventsAndPings(t *testing.T) {
 	c := fakeSite(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/bridge/stream" || r.Header.Get("Authorization") != "Bearer lgb_x" {
+		if r.URL.Path != "/bridge/stream" || r.Header.Get("Authorization") != "Bearer lgo_x" {
 			t.Errorf("%s", r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(w, "event: hello\ndata: {\"pollMs\":15000}\n\n: ping\n\nevent: poll\r\nid: 4\r\ndata: {}\r\n\r\ndata: a\ndata: b\n\nevent: cut\ndata: {}")
 	})
 	var got []ServerEvent
-	if err := c.Stream(context.Background(), "lgb_x", func(e ServerEvent) { got = append(got, e) }); err != nil {
+	if err := c.Stream(context.Background(), "lgo_x", func(e ServerEvent) { got = append(got, e) }); err != nil {
 		t.Fatal(err)
 	}
 	want := []ServerEvent{

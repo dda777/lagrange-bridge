@@ -377,7 +377,7 @@ func newHarness(t *testing.T) *harness {
 			"get_ship_state": fixture("get_ship_state"),
 		}},
 		site:   &fakeSite{pollMs: 15000, conns: make(chan conn)},
-		auth:   &fakeAuth{token: "lgb_a"},
+		auth:   &fakeAuth{token: "lgo_a"},
 		events: &fakeEvents{},
 	}
 	h.loop = &Loop{

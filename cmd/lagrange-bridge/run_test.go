@@ -71,7 +71,7 @@ func linked(t *testing.T, stream http.HandlerFunc) (posted chan []byte) {
 			w.WriteHeader(404)
 		}
 	})
-	err := store.Save(auth.Tokens{Access: "lgb_a", Refresh: "lgbr_a", IssuedAt: time.Now(), ExpiresIn: time.Hour, Issuer: os.Getenv("LAGRANGE_API"), Scope: []string{"bridge:read"}})
+	err := store.Save(auth.Tokens{Access: "lgo_a", Refresh: "lgor_a", IssuedAt: time.Now(), ExpiresIn: time.Hour, Issuer: os.Getenv("LAGRANGE_API"), Scope: []string{"bridge:read"}})
 	if err != nil {
 		t.Fatal(err)
 	}
