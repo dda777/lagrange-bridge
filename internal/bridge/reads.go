@@ -80,6 +80,7 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 	// closed: `ghostprotocol list` is not started. After a game that did not
 	// answer it is asked again.
 	if l.game != gameOpen || l.backoff > 0 {
+		l.keepStatusFresh()
 		clients, err := l.Clients(ctx)
 		if err != nil {
 			l.stopEvents()

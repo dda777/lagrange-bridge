@@ -94,6 +94,9 @@ is sent again every 15 s with the time it was made at, and the game is not
 called more often for it. While the game is closed, only the version, platform,
 "closed" and queued events are sent.
 
+Events are delivered at least once: if the reply to a snapshot is lost, a few
+lines of the feed may appear twice.
+
 The bridge also holds a stream open on which the site asks for a fresh snapshot
 or tells that the link was removed.
 

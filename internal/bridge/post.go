@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/auth"
@@ -28,25 +29,30 @@ func status(err error) int {
 // them. The error is one the loop cannot go on after.
 func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 	l.fit(&s)
-	var poll int
+	l.keepStatusFresh()
 	token, err := l.Auth.Token(ctx)
-	if err == nil {
-		l.lastPost = l.now()
-		poll, err = l.Site.PostState(ctx, token, s)
-		if status(err) == http.StatusUnauthorized {
-			l.Auth.Invalidate(token)
-			if token, err = l.Auth.Token(ctx); err == nil {
-				poll, err = l.Site.PostState(ctx, token, s)
-			}
+	if err != nil {
+		return l.noToken(ctx, err)
+	}
+	// The link may have ended meanwhile: nothing is sent then.
+	if ctx.Err() != nil {
+		return nil
+	}
+	l.lastPost = l.now()
+	poll, err := l.Site.PostState(ctx, token, s)
+	if status(err) == http.StatusUnauthorized {
+		l.Auth.Invalidate(token)
+		if token, err = l.Auth.Token(ctx); err != nil {
+			return l.noToken(ctx, err)
 		}
+		poll, err = l.Site.PostState(ctx, token, s)
 	}
 	switch {
 	case ctx.Err() != nil:
 		return nil
-	case fatalAuth(err):
-		return err
 	case err == nil:
 		l.sent(s)
+		l.refusedNoted = false
 		l.poll = min(max(time.Duration(poll)*time.Millisecond, minPoll), maxPoll)
 		at := l.now()
 		l.status.LastPostAt = &at
@@ -64,6 +70,23 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 	case status(err) == http.StatusBadRequest:
 		// An event the site will never take must not block the ones after it.
 		l.sent(s)
+		if len(s.Events) > 0 && !l.refusedNoted {
+			l.note("site", "refused a snapshot, "+strconv.Itoa(len(s.Events))+" events dropped", err.Error())
+			l.refusedNoted = true
+		}
+	}
+	l.setSite("offline", err.Error())
+	return nil
+}
+
+// noToken handles a failure to get a token. It says nothing about the snapshot,
+// so the events stay queued, whatever the site answered to a refresh.
+func (l *Loop) noToken(ctx context.Context, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		return nil
+	case fatalAuth(err):
+		return err
 	}
 	l.setSite("offline", err.Error())
 	return nil

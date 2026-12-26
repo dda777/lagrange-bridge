@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 )
@@ -66,5 +67,31 @@ func TestEventsKillsTheChildrenToo(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEventsDiesWithItsParent(t *testing.T) {
+	pidFile := t.TempDir() + "/pid"
+	newFake(t, map[string]string{"GP_EVENTS_PARENT": "1", "GP_OWN_PID": pidFile})
+	parent := exec.Command(os.Args[0])
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Process.Kill()
+	var pid []byte
+	for deadline := time.Now().Add(5 * time.Second); len(pid) == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no events process")
+		}
+		pid, _ = os.ReadFile(pidFile)
+	}
+	if err := parent.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = parent.Wait()
+	for deadline := time.Now().Add(3 * time.Second); running(string(pid)); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("events process %s outlived the bridge", pid)
+		}
 	}
 }

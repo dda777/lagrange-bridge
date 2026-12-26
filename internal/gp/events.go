@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -37,22 +38,14 @@ func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 	cmd, err := e.command(ctx, "--groups", groups, "events", "--events", strings.Join(allow.Events(), ","))
 	if err == nil {
 		cmd.Stdout = write
-		if startErr := cmd.Start(); startErr != nil {
-			err = fmt.Errorf("%w: %w", ErrNotStarted, startErr)
-		}
+		dieWithParent(cmd)
+		err = runToEnd(cmd, write)
 	}
 	e.record("events", err)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	go func() {
-		// The exit status tells nothing the caller would act on.
-		_ = cmd.Wait()
-		// It may have left children behind.
-		_ = cmd.Cancel()
-		_ = write.Close()
-	}()
 	events := make(chan Event)
 	go func() {
 		defer close(events)
@@ -76,6 +69,29 @@ func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 		_, _ = io.Copy(io.Discard, read)
 	}()
 	return events, nil
+}
+
+// runToEnd starts cmd and, once it has ended, kills what it left behind and
+// closes its output.
+func runToEnd(cmd *exec.Cmd, output io.Closer) error {
+	started := make(chan error)
+	go func() {
+		// Linux sends the parent death signal when the thread that started the
+		// child ends, so this one is kept until the child is gone.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		if err := cmd.Start(); err != nil {
+			started <- fmt.Errorf("%w: %w", ErrNotStarted, err)
+			return
+		}
+		started <- nil
+		// The exit status tells nothing the caller would act on.
+		_ = cmd.Wait()
+		// It may have left children behind.
+		_ = cmd.Cancel()
+		_ = output.Close()
+	}()
+	return <-started
 }
 
 // parseEvent reads the envelope of one line. The envelope has not been verified

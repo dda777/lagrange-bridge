@@ -133,6 +133,8 @@ type Loop struct {
 
 	status        Status
 	statusWritten time.Time
+	// refusedNoted keeps the log from repeating that events were dropped.
+	refusedNoted bool
 }
 
 func (l *Loop) clock() Clock {
@@ -152,38 +154,44 @@ func (l *Loop) logf(format string, args ...any) {
 
 // Run works until ctx is done, which gives nil, or until it cannot go on:
 // ErrRevoked, ErrReplaced or an error of Auth.
-func (l *Loop) Run(ctx context.Context) (err error) {
-	ctx, cancel := context.WithCancel(ctx)
+func (l *Loop) Run(parent context.Context) (err error) {
+	// The end of the link cancels the cycle that is under way.
+	ctx, stop := context.WithCancelCause(parent)
+	ended := func() error {
+		if parent.Err() != nil {
+			return nil
+		}
+		return context.Cause(ctx)
+	}
 	wake := make(chan struct{}, 1)
-	fatal := make(chan error, 1)
 	streamDone := make(chan struct{})
+	l.writeStatus(true)
 	go func() {
 		defer close(streamDone)
-		l.follow(ctx, wake, fatal)
+		l.follow(ctx, wake, stop)
 	}()
 	defer func() {
-		cancel()
+		stop(nil)
 		l.stopEvents()
 		<-streamDone
 		l.stopped(err)
 	}()
 
-	for {
+	for first := true; ; {
 		if !l.now().Before(l.nextTick) {
-			if err := l.tick(ctx); err != nil {
+			if err := l.tick(ctx); err != nil && ctx.Err() == nil {
 				return err
 			}
 		}
 		if ctx.Err() != nil {
-			return nil
+			return ended()
 		}
-		l.writeStatus(false)
+		// The result of the first cycle is not held back by the write at start.
+		l.writeStatus(first)
+		first = false
 		timer := l.clock().NewTimer(min(l.nextTick.Sub(l.now()), wakeAtLeast))
 		select {
 		case <-ctx.Done():
-		case err := <-fatal:
-			timer.Stop()
-			return err
 		case <-wake:
 			l.cargoRead = time.Time{}
 			l.hurry()
@@ -197,10 +205,13 @@ func (l *Loop) Run(ctx context.Context) (err error) {
 		}
 		timer.Stop()
 		if ctx.Err() != nil {
-			return nil
+			return ended()
 		}
 	}
 }
+
+// Abort records in status.json why the loop was not run at all.
+func (l *Loop) Abort(err error) { l.stopped(err) }
 
 // hurry brings the next cycle forward. It does not shorten a pause in the game
 // calls, and the gap between two cycles still holds.

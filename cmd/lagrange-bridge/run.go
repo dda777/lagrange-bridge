@@ -10,7 +10,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dda777/lagrange-bridge/internal/auth"
 	"github.com/dda777/lagrange-bridge/internal/bridge"
@@ -65,12 +67,19 @@ func game(dir string) (gp.Exec, *journal.Journal, error) {
 	return gp.Exec{Command: command, OnCall: j.Record}, j, nil
 }
 
-func runBridge(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+// printable replaces control and format characters: the text may come from the
+// game, the site or a program's error output.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cc, unicode.Cf) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+func runBridge(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	if err := noArgs(flag.NewFlagSet("run", flag.ContinueOnError), args, stderr); err != nil {
-		return err
-	}
-	client, err := site.FromEnv(version.Version)
-	if err != nil {
 		return err
 	}
 	dir, err := auth.ConfigDir()
@@ -88,6 +97,22 @@ func runBridge(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return errors.New("lagrange-bridge run is already running on this computer")
 	}
 	defer unlock()
+	logger := log.New(stdout, "", 0)
+	loop := &bridge.Loop{
+		StateDir: dir, Version: version.Version,
+		Log: func(format string, args ...any) { logger.Print(printable(fmt.Sprintf(format, args...))) },
+	}
+	// What keeps the bridge from starting replaces the status of the last run.
+	started := false
+	defer func() {
+		if err != nil && !started {
+			loop.Abort(err)
+		}
+	}()
+	client, err := site.FromEnv(version.Version)
+	if err != nil {
+		return err
+	}
 	store := auth.OpenStore(dir)
 	if _, err := store.Load(); err != nil {
 		return err
@@ -96,13 +121,10 @@ func runBridge(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if err != nil {
 		return err
 	}
-	logger := log.New(stdout, "", 0)
-	loop := &bridge.Loop{
-		GP: exec, Clients: gp.Clients, Events: exec, Site: client,
-		Auth:    &auth.Source{Store: store, Client: client},
-		Journal: j, Log: logger.Printf, StateDir: dir, Version: version.Version,
-	}
+	loop.GP, loop.Clients, loop.Events, loop.Site = exec, gp.Clients, exec, client
+	loop.Auth, loop.Journal = &auth.Source{Store: store, Client: client}, j
 	logger.Printf("lagrange-bridge %s is running, stop it with Ctrl+C", version.Version)
+	started = true
 	return loop.Run(ctx)
 }
 
@@ -143,7 +165,7 @@ func showStatus(args []string, stdout, stderr io.Writer) error {
 	if s.Stopped || time.Since(s.At) > staleAfter {
 		fmt.Fprintln(stdout, "bridge is not running")
 		if s.LastError != "" {
-			fmt.Fprintf(stdout, "last error: %s\n", s.LastError)
+			fmt.Fprintf(stdout, "last error: %s\n", printable(s.LastError))
 		}
 		return nil
 	}
@@ -151,9 +173,9 @@ func showStatus(args []string, stdout, stderr io.Writer) error {
 	if s.LastPostAt != nil {
 		sent = s.LastPostAt.Local().Format(time.DateTime)
 	}
-	fmt.Fprintf(stdout, "site: %s\ngame: %s\nlast sent: %s\nversion: %s\n", s.Site, s.Game, sent, s.Version)
+	fmt.Fprintf(stdout, "site: %s\ngame: %s\nlast sent: %s\nversion: %s\n", printable(s.Site), printable(s.Game), sent, printable(s.Version))
 	if s.LastError != "" {
-		fmt.Fprintf(stdout, "last error: %s\n", s.LastError)
+		fmt.Fprintf(stdout, "last error: %s\n", printable(s.LastError))
 	}
 	return nil
 }

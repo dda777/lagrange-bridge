@@ -576,3 +576,46 @@ func TestClientsIsNotAskedWhileTheGameIsOpen(t *testing.T) {
 		t.Error("a closed game is not noticed")
 	}
 }
+
+func TestTokenFailureKeepsTheEvents(t *testing.T) {
+	h := newHarness(t)
+	h.loop.push(site.Event{Kind: "job_ready", Data: map[string]any{}})
+	// A refresh that the site refuses with 400 says nothing about the snapshot.
+	h.auth.err = fmt.Errorf("refreshing the token: %w", &site.APIError{Status: 400, Code: "invalid_request"})
+	h.tick()
+	if len(h.loop.queue) != 1 || h.loop.status.Site != "offline" || len(h.site.attempts) != 0 {
+		t.Errorf("%d queued, %+v", len(h.loop.queue), h.loop.status)
+	}
+}
+
+func TestRefusedSnapshotIsLoggedOnce(t *testing.T) {
+	h := newHarness(t)
+	refused := &site.APIError{Status: 400, Code: "bad_request"}
+	h.site.fail = []error{refused, refused, refused}
+	for range 3 {
+		h.loop.push(site.Event{Kind: "job_ready", Data: map[string]any{}})
+		h.wait()
+	}
+	if n := strings.Count(h.log.String(), "dropped"); n != 1 || len(h.loop.queue) != 0 {
+		t.Errorf("%d lines: %s", n, h.log.String())
+	}
+}
+
+func TestStatusIsFreshAroundSlowCalls(t *testing.T) {
+	h := newHarness(t)
+	h.loop.writeStatus(true)
+	var seen []time.Duration
+	age := func() {
+		s, err := ReadStatus(h.loop.StateDir)
+		if err != nil {
+			t.Error(err)
+		}
+		seen = append(seen, h.clock.Now().Sub(s.At))
+	}
+	h.game.onList, h.site.onPost = age, age
+	h.clock.advance(40 * second)
+	h.tick()
+	if !slices.Equal(seen, []time.Duration{0, 0}) {
+		t.Errorf("age of the status at `list` and at the post: %v", seen)
+	}
+}

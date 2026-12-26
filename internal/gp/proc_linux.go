@@ -19,3 +19,7 @@ func killTree(cmd *exec.Cmd) {
 		return err
 	}
 }
+
+// dieWithParent has the system kill the child if this program dies without
+// cancelling it. It is called after killTree.
+func dieWithParent(cmd *exec.Cmd) { cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL }

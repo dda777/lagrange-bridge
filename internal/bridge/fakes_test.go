@@ -119,11 +119,21 @@ type game struct {
 	clients int
 	replies map[string]string
 	calls   []string
+	// hung is closed by a call that then waits for its context, if not nil.
+	hung chan struct{}
+	// onList runs in running.
+	onList func()
 }
 
 func (g *game) Call(ctx context.Context, command string, args map[string]json.RawMessage) (gp.Reply, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if hung := g.hung; hung != nil {
+		g.hung = nil
+		close(hung)
+		<-ctx.Done()
+		return gp.Reply{}, ctx.Err()
+	}
 	if args != nil {
 		return gp.Reply{}, errors.New("the reads take no arguments")
 	}
@@ -152,6 +162,9 @@ func (g *game) running(context.Context) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.calls = append(g.calls, "list")
+	if g.onList != nil {
+		g.onList()
+	}
 	return g.clients, nil
 }
 
@@ -183,11 +196,23 @@ type fakeSite struct {
 	down     bool
 	pollMs   int
 	conns    chan conn
+	// hung is closed by a post that then waits for its context, if not nil.
+	hung   chan struct{}
+	onPost func()
 }
 
-func (s *fakeSite) PostState(_ context.Context, token string, snap site.Snapshot) (int, error) {
+func (s *fakeSite) PostState(ctx context.Context, token string, snap site.Snapshot) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.onPost != nil {
+		s.onPost()
+	}
+	if hung := s.hung; hung != nil {
+		s.hung = nil
+		close(hung)
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
 	s.attempts = append(s.attempts, token)
 	if s.down {
 		return 0, &site.NetworkError{Host: "test", Err: errors.New("refused")}

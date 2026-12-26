@@ -22,7 +22,7 @@ func (h *harness) follow() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		h.loop.follow(ctx, make(chan struct{}, 1), make(chan error, 1))
+		h.loop.follow(ctx, make(chan struct{}, 1), func(error) {})
 	}()
 	h.t.Cleanup(func() {
 		cancel()
@@ -98,6 +98,7 @@ func TestReconnectBackoffIsResetByHello(t *testing.T) {
 		c = reconnect(d * second)
 	}
 	c.send("hello")
+	h.clock.advance(5 * second)
 	fail(c)
 	reconnect(second)
 }
@@ -107,12 +108,75 @@ func TestByeReconnectsAtOnce(t *testing.T) {
 	h.follow()
 	c := h.conn()
 	c.send("hello")
+	h.clock.advance(5 * second)
 	c.send("bye")
 	c = h.conn()
 	// Without hello it is not to be trusted: wait.
 	c.send("bye")
 	h.noConn()
 	h.clock.await(t, second)
+}
+
+func TestShortLivedStreamsAreReconnectedSlowerAndSlower(t *testing.T) {
+	h := newHarness(t)
+	h.follow()
+	c := h.conn()
+	for i, d := range []time.Duration{second, 2 * second, 4 * second, 8 * second} {
+		c.send("hello")
+		if i%2 == 0 {
+			c.send("bye")
+		} else {
+			c.end <- nil
+		}
+		h.noConn()
+		h.clock.await(t, d)
+		h.clock.advance(d)
+		c = h.conn()
+	}
+}
+
+func TestTheEndOfTheLinkCancelsTheCycle(t *testing.T) {
+	for name, want := range map[string]error{"replaced": ErrReplaced, "revoked": ErrRevoked} {
+		for _, where := range []string{"game", "post"} {
+			t.Run(name+" during a hung "+where, func(t *testing.T) {
+				h := newHarness(t)
+				hung := make(chan struct{})
+				if where == "game" {
+					h.game.hung = hung
+				} else {
+					h.site.hung = hung
+				}
+				_, done := h.start()
+				c := h.conn()
+				<-hung
+				c.send("hello")
+				c.send(name)
+				select {
+				case err := <-done:
+					if !errors.Is(err, want) {
+						t.Errorf("%v", err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("the loop waits for the cycle")
+				}
+				if h.site.count() != 0 {
+					t.Error("posted after the end")
+				}
+			})
+		}
+	}
+}
+
+func TestAHungGameCallDoesNotHoldTheShutdown(t *testing.T) {
+	h := newHarness(t)
+	hung := make(chan struct{})
+	h.game.hung = hung
+	stop, _ := h.start()
+	<-hung
+	// stop fails the test after 5 s.
+	if err := stop(); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestUnknownStreamEventIsIgnored(t *testing.T) {

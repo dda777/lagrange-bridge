@@ -87,11 +87,11 @@ func (l *Loop) writeStatus(force bool) {
 	l.statusWritten = now
 }
 
-// keepStatusFresh rewrites an old status in the middle of a slow cycle, so that
+// keepStatusFresh rewrites the status before a call that may be slow, so that
 // the bridge does not look stopped.
 func (l *Loop) keepStatusFresh() {
-	if !l.statusWritten.IsZero() && l.now().Sub(l.statusWritten) >= wakeAtLeast {
-		l.writeStatus(true)
+	if !l.statusWritten.IsZero() {
+		l.writeStatus(false)
 	}
 }
 

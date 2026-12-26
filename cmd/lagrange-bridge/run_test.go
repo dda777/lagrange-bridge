@@ -141,7 +141,7 @@ func TestRunEndsCleanlyOnAnInterrupt(t *testing.T) {
 	if code := run(ctx, []string{"run"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
-	if time.Since(start) > 10*time.Second {
+	if time.Since(start) > 5*time.Second {
 		t.Error("slow to stop")
 	}
 }
@@ -213,5 +213,29 @@ func TestRunIsRetriedWithoutTheKeyring(t *testing.T) {
 	code, _, errOut := cli(t, "run")
 	if code != 1 || !strings.Contains(errOut, "the system keyring is not available yet; retrying") {
 		t.Errorf("%d %s", code, errOut)
+	}
+}
+
+func TestStartupErrorReplacesTheStatus(t *testing.T) {
+	environment(t, approving)
+	file := os.Getenv("LAGRANGE_BRIDGE_HOME") + "/status.json"
+	old, _ := json.Marshal(map[string]any{"at": time.Now(), "site": "ok", "game": "running"})
+	os.WriteFile(file, old, 0o600)
+	cli(t, "run")
+	if _, out, _ := cli(t, "status"); !strings.Contains(out, "bridge is not running") || !strings.Contains(out, "not linked") {
+		t.Errorf("%q", out)
+	}
+}
+
+func TestControlCharactersAreNotPrinted(t *testing.T) {
+	environment(t, approving)
+	data, _ := json.Marshal(map[string]any{"at": time.Now(), "site": "ok", "game": "cannot read the game: \x1b[2Jboom\r\n\u202e", "lastError": "\x1b]0;x\x07", "version": "1"})
+	os.WriteFile(os.Getenv("LAGRANGE_BRIDGE_HOME")+"/status.json", data, 0o600)
+	_, out, _ := cli(t, "status")
+	if strings.ContainsAny(out, "\x1b\r\x07\u202e") || !strings.Contains(out, "boom") {
+		t.Errorf("%q", out)
+	}
+	if got := printable("a\x1b[31mb\nc\td"); got != "a [31mb c d" {
+		t.Errorf("%q", got)
 	}
 }

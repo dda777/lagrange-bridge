@@ -1,6 +1,7 @@
 package gp
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -21,6 +22,19 @@ func TestMain(m *testing.M) {
 }
 
 func fakeGP() {
+	// A bridge of its own that subscribes to the events and waits to be killed.
+	if os.Getenv("GP_EVENTS_PARENT") == "1" {
+		os.Unsetenv("GP_EVENTS_PARENT")
+		os.Setenv("GP_SLEEP", "30s")
+		if _, err := (Exec{Command: []string{os.Args[0]}}).Events(context.Background()); err != nil {
+			os.Exit(1)
+		}
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	}
+	if p := os.Getenv("GP_OWN_PID"); p != "" {
+		os.WriteFile(p, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	}
 	appendLine(os.Getenv("GP_LAUNCHES"), strings.Join(os.Args[1:], " "))
 	stdin, _ := io.ReadAll(os.Stdin)
 	if p := os.Getenv("GP_STDIN"); p != "" {
