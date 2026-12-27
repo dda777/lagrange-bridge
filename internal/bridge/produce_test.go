@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +27,10 @@ type factory struct {
 	args  []string
 	jobs  map[string]*factoryJob
 	next  int
+	// modules are the printers; recipes from short on lack input, 0 means none
+	// does.
+	modules []string
+	short   int
 	// ship is added to the ids of the modules: another one is another ship.
 	ship int
 	// takes is how long a run lasts.
@@ -49,7 +54,7 @@ const (
 )
 
 func newFactory(c *clock) *factory {
-	return &factory{clock: c, jobs: map[string]*factoryJob{}, takes: 10 * second}
+	return &factory{clock: c, modules: []string{printerA, printerB}, jobs: map[string]*factoryJob{}, takes: 10 * second}
 }
 
 func (f *factory) Call(_ context.Context, command string, args map[string]json.RawMessage) (gp.Reply, error) {
@@ -86,7 +91,7 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 	switch command {
 	case "list_industry":
 		var modules []string
-		for _, id := range []string{printerA, printerB} {
+		for _, id := range f.modules {
 			text := "null"
 			if j := f.jobs[id]; j != nil {
 				state, left := "ready", 0.0
@@ -103,7 +108,11 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 		}
 		return `{"modules":[` + strings.Join(modules, ",") + `]}`
 	case "list_recipes":
-		return fmt.Sprintf(`{"recipes":[{"recipe_id":%s,"name":"R%s","max_runs":1000,"runs_covered":1000,"run_seconds":%g,"outputs_per_run":[{"type_id":95325,"per_run":1}],"inputs_per_run":[]}]}`, args["recipe_id"], args["recipe_id"], f.takes.Seconds())
+		covered := 1000
+		if recipe, _ := strconv.Atoi(string(args["recipe_id"])); f.short != 0 && recipe >= f.short {
+			covered = 0
+		}
+		return fmt.Sprintf(`{"recipes":[{"recipe_id":%s,"name":"R%s","max_runs":%d,"runs_covered":%d,"run_seconds":%g,"outputs_per_run":[{"type_id":95325,"per_run":1}],"inputs_per_run":[]}]}`, args["recipe_id"], args["recipe_id"], covered, covered, f.takes.Seconds())
 	case "start_job":
 		if job != nil {
 			return refuse("busy")
@@ -520,40 +529,70 @@ func TestOnlyOneModule(t *testing.T) {
 	}
 }
 
-// Ten minutes of work, a minute of each run: the busy one always has two short
-// jobs to start and collect, the quiet one waits for two long jobs.
+// planFor gives each module one step it can start and waiting ones it cannot:
+// recipes from 1000 on lack input.
+func planFor(modules []string, startable bool, waiting int) string {
+	var rows []string
+	for i, id := range modules {
+		if startable {
+			rows = append(rows, fmt.Sprintf(`{"module":"P #%s","item":"A","recipeId":%d,"runs":6}`, id, 10+i))
+		}
+		for n := range waiting {
+			rows = append(rows, fmt.Sprintf(`{"module":"P #%s","item":"B","recipeId":%d,"runs":6}`, id, 1000+i*waiting+n))
+		}
+	}
+	return `{"printOrder":[` + strings.Join(rows, ",") + `],"goal":"1700000000000"}`
+}
+
+// What the README says about the load: ten simulated minutes of each case.
 func TestLocalEngineCallBudget(t *testing.T) {
-	const plan = `{"printOrder":[{"module":"P #700000000002","item":"A","recipeId":66,"runs":6},{"module":"P #700000000003","item":"B","recipeId":69,"runs":6}],"goal":"1700000000000"}`
-	for name, c := range map[string]struct {
-		takes time.Duration
-		most  map[string]int
+	printers := func(n int) (ids []string) {
+		for i := range n {
+			ids = append(ids, fmt.Sprintf("7000000000%02d", i+2))
+		}
+		return ids
+	}
+	for _, c := range []struct {
+		name      string
+		modules   int
+		takes     time.Duration
+		startable bool
+		waiting   int // recipes without input, per module
+		most      int // calls in ten minutes
 	}{
-		"busy":  {10 * second, map[string]int{"list_industry": 120, "list_cargo": 45, "get_ship_state": 32, "list_recipes": 20, "start_job": 20, "collect_output": 20, "stack_all": 1, "control status": 40}},
-		"quiet": {time.Hour, map[string]int{"list_industry": 87, "list_cargo": 12, "get_ship_state": 10, "stack_all": 1, "control status": 2}},
+		{"two modules, long jobs", 2, time.Hour, true, 0, 120},
+		{"two modules, short jobs, recipes waiting", 2, 10 * second, true, 3, 400},
+		{"twelve modules", 12, 10 * second, true, 0, 450},
+		{"nothing can start, 60 recipes waiting", 12, time.Hour, false, 5, 450},
 	} {
-		r := newProdRig(t, "local")
-		r.site.plan, r.factory.takes = plan, c.takes
+		r := newProdRig(t, "local", func(r *prodRig) {
+			r.factory.modules, r.factory.takes, r.factory.short = printers(c.modules), c.takes, 1000
+			r.site.plan = planFor(r.factory.modules, c.startable, c.waiting)
+		})
 		r.pass(3 * time.Minute)
+		used, worst := map[string]int{}, 0
 		r.factory.calls = nil
-		plans, posts := r.site.plans, r.harness.site.count()
 		for range 10 {
-			if name == "busy" {
+			if c.takes < time.Minute {
 				r.site.set(func(p *site.Production) { p.Resume++ }) // A budget without end.
 			}
+			before := len(r.factory.calls)
 			r.pass(time.Minute)
+			worst = max(worst, len(r.factory.calls)-before)
 		}
-		used := map[string]int{}
 		for _, call := range r.factory.calls {
 			used[call]++
 		}
-		t.Logf("%s: %d calls in 10 min %v, %d plans, %d snapshots", name, len(r.factory.calls), used, r.site.plans-plans, r.harness.site.count()-posts)
-		for command, n := range used {
-			if n > c.most[command] {
-				t.Errorf("%s: %d %s, at most %d", name, n, command, c.most[command])
-			}
+		t.Logf("%s: %d calls in 10 min, at most %d in one, %v", c.name, len(r.factory.calls), worst, used)
+		if len(r.factory.calls) > c.most {
+			t.Errorf("%s: %d calls, at most %d", c.name, len(r.factory.calls), c.most)
 		}
-		if name == "busy" && used["start_job"] < 8 {
-			t.Errorf("only %d jobs", used["start_job"])
+		// 9 readings and 4 checks in each, the rest is what 4 actions take.
+		if worst > 60 {
+			t.Errorf("%s: %d calls in a minute", c.name, worst)
+		}
+		if c.startable && c.takes < time.Minute && used["start_job"] < 8 {
+			t.Errorf("%s: only %d jobs", c.name, used["start_job"])
 		}
 	}
 }

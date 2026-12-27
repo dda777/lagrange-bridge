@@ -77,12 +77,24 @@ bridge has to be started for the same one the site is set to:
 - `run --produce --engine local`: the engine runs in the bridge, on your
   computer. It asks the site for the plan.
 
-If the two differ, the bridge does not produce and says so in `status` and in the
-journal. Two engines for one character could start the same work twice.
+The site is set to `local` until you choose otherwise, and a plain
+`run --produce` expects the engine on the site. When the two differ, the bridge
+does not produce. It prints one line that says whether to add `--engine local`
+or to remove it, and `status` shows the same. Two engines for one character
+could start the same work twice.
 
-`--only 700000000002` limits the bridge to one module, `--only` with several ids
-separated by commas to those modules. No job is started or collected anywhere
-else. `stack_all` still works on the whole cargo.
+### Only some modules
+
+`--only 700000000002` limits the bridge to one module. Several ids separated by
+commas limit it to those modules.
+
+- Jobs are started, collected, paused and resumed in these modules only,
+  whether the engine in the bridge or the site asks for it.
+- `stack_all` is never sent. It would change the whole cargo, not only what
+  these modules use. A call of the site for it is refused.
+- If none of the ids is a module the game lists (a typo, or you are in another
+  ship), the bridge says so in `status`, in the journal and in the terminal, and
+  produces nothing.
 
 ### What it does in the game
 
@@ -90,7 +102,7 @@ else. `stack_all` still works on the whole cargo.
 | ------- | ---- |
 | `start_job` | a module is free, the plan has a job for it and the input for at least one run is in the cargo |
 | `collect_output` | a job the bridge started is ready |
-| `stack_all` | at most every 10 minutes, to merge split stacks in your cargo |
+| `stack_all` | at most every 10 minutes, to merge split stacks in your cargo; never with `--only` |
 | `pause_job`, `resume_job` | never by the engine in the bridge; the site may send them |
 
 The engine in the bridge leaves at least 15 seconds between two actions, because
@@ -98,16 +110,46 @@ the client freezes for a moment on each. It does not touch jobs you started by
 hand, nor modules you excluded on the site.
 
 Each recipe has a budget for the current goal: 1.5 times the runs of the first
-complete plan, plus one. When it is used up, the bridge starts no more of that
-recipe until you press continue on the site or change the goal.
+complete plan, plus one.
 
-After you board another ship, the bridge waits. It produces there only once you
-press continue on the site, or when the modules of the old ship are back.
+### When it waits for you
+
+Two things stop the engine until you say that it may go on:
+
+- A budget is used up. The bridge starts no more of that recipe. The other
+  recipes go on. `status` shows `budget for` and the recipe.
+- You boarded another ship. The engine sees other modules than before and does
+  nothing in them. `status` calls this another ship.
+
+To continue, press Continue on the production page of the site. After a used up
+budget, the runs of that recipe in the next complete plan may be started once
+more. In another ship, the bridge starts to produce there. A new goal in the
+planner does both. When the modules of the old ship are back, the engine goes on
+by itself.
+
+The site can also pause production on its own: when the plan was changed by an
+agent, from a link or from a sign-in added less than a day ago. `status` says
+which. Look at the plan on the site, then press Continue.
+
+### What it will never do
+
+- Jettison cargo, fly, warp or jump the ship, move money or sign anything. The
+  [allow list](internal/allow/allow.go) has no command for any of it, and no
+  answer of the site can add one.
+- Start production on the site, or press Continue for you. The bridge only reads
+  what you set there.
+- Take a connection from the site. The bridge opens every connection itself.
 
 ### How to stop it
 
-- Press Pause on the site. The bridge hears of it with its next snapshot, within
-  about 15 seconds.
+- Press Pause on the site. The site asks the bridge for a snapshot right away,
+  and the engine does nothing until the answer to it is here, so as a rule the
+  pause holds at once. Without the event stream it takes up to the next snapshot,
+  about 15 seconds. After the site has answered "too many requests" it can take
+  about a minute. While the site cannot be reached, the bridge does not learn of
+  the pause: it may start jobs for up to 2 minutes, and after that it only
+  collects its own. With the engine on the site, the site itself stops sending
+  actions.
 - Press Ctrl+C in the terminal, or stop the service.
 - Start the bridge without `--produce`.
 
@@ -121,13 +163,21 @@ The bridge also stops by itself:
 - Three calls of one command in a row brought no answer. That command rests for
   10 minutes.
 - The planner on the site is empty. Ready jobs are still collected.
+- Reading the link from the system keyring took more than 10 seconds, for
+  example because the keyring is locked. The action of that moment is dropped
+  and decided anew.
 - `engine.json` cannot be read. It holds which jobs are the bridge's and what the
   budget has left. Without it the bridge would do work twice, so it does not
   produce until you delete the file yourself. Jobs started before then count as
   yours: collect them by hand.
+- `calls.jsonl` cannot be read. It holds which calls of the site were already
+  executed, so no call of the site is executed. Delete the file, wait a minute
+  (a call is good for 30 seconds) and start the bridge again.
 
-Every stop is printed, written to the journal and shown in `status`. The feed on
-the site gets it too, as soon as the site can be reached.
+Stops are printed, written to the journal and shown in `status`. The feed on the
+site gets the ones the engine reports and the ones that need you, such as a
+damaged `engine.json`, only if the link has `bridge:produce` and once the site
+can be reached. A pause you pressed yourself is not a line in the feed.
 
 ### What can go wrong
 
@@ -138,6 +188,8 @@ the site gets it too, as soon as the site can be reached.
   the bridge is killed at that moment, it tells the site that the outcome is
   unknown and does not run the call again.
 - A pause cannot take back a call that is already on its way to the game.
+- An action of the site is given 45 seconds in the game. After that the program
+  is stopped and the site is told that the outcome is unknown.
 - I have tested all of this against a stand-in for `ghostprotocol`, not against
   the live game. That goes for the `control` commands above all.
 
@@ -178,10 +230,13 @@ With `--produce` more is sent:
 
 - decisions of the engine for the feed on the site: the time, what was done or
   why not, the module id, the recipe and the number of runs;
-- with `--engine local`, a request for a plan. It carries the replies to
-  `list_cargo` and `list_industry` as the game gave them: every stack with its
-  item id, its container, the containers with their names, and the materials of
-  running jobs. The site needs the item ids to say which stacks a job should use;
+- with `--engine local`, a request for a plan. It carries the reply to
+  `list_cargo` as the game gave it: every stack with its item id, its container
+  and the containers with their names. The site needs the item ids to say which
+  stacks a job should use. It also carries the reply to `list_industry`, with the
+  materials of running jobs, after the engine has edited it: free modules you
+  excluded or left out of `--only` are removed, busy ones among them lose their
+  name, and jobs of the bridge that this reading does not show are added;
 - with the engine on the site, the game's replies to the calls the site sends,
   as the game gave them. Among them are the raw cargo and industry too.
 
@@ -292,7 +347,8 @@ The unit restarts the bridge after 10 seconds, except on exit codes 2 and 3:
 
 - `lagrange-bridge status` shows whether the site and the game are reached, when
   the last snapshot was sent and the last error. It also shows the four things
-  that let the bridge produce, what the engine does and its last decision.
+  that let the bridge produce, what the engine does, what the site says waits
+  for you and the engine's last decision.
 - `lagrange-bridge log [-n 50]` prints the latest lines of the journal.
 - `lagrange-bridge version` prints the version (`dev` for a build from source).
 
@@ -313,6 +369,11 @@ it:
 - `run.lock` and `refresh.lock`: keep two copies of the program from getting in
   each other's way.
 
+One more lock sits outside the config folder, in `/run/user/<your id>` on Linux
+(`/tmp` if there is none) and in the temporary folder on Windows. It is named
+after the path in `LAGRANGE_GP`, so two bridges for one game refuse to start even
+with different config folders.
+
 ## Load on the game
 
 The bridge makes one game call at a time, whoever asks for it. Without
@@ -328,18 +389,23 @@ changes can add more cargo and ship reads within the same 5 second limit.
 
 With `--produce --engine local` the engine reads the modules every 7 seconds, and
 the snapshots use that reading instead of one of their own. I counted the calls
-of ten simulated minutes with two modules
-(`TestLocalEngineCallBudget`), here per minute:
+of ten simulated minutes in four cases (`TestLocalEngineCallBudget`), here per
+minute:
 
-| | waiting for long jobs | 13 short jobs in the 10 minutes |
-| - | - | - |
-| `list_industry` | 9 | 11 |
-| `list_cargo` | 1 | 3.5 |
-| `get_ship_state` | 1 | 2.5 |
-| `list_recipes` | 0 | 1.5 |
-| `control status` | 0.1 | 2.5 |
-| actions | 0.1 | 2.5 |
-| all | 11 | 23 |
+| | 2 modules, long jobs | 2 modules, short jobs, recipes waiting | 12 modules, short jobs | 12 modules, nothing can start, 60 recipes waiting |
+| - | - | - | - | - |
+| `list_industry` | 9 | 11 | 13 | 9 |
+| `list_cargo` | 1 | 3.5 | 5 | 1 |
+| `get_ship_state` | 1 | 2.5 | 4 | 1 |
+| `list_recipes` | 0 | 4 | 1.5 | 33 |
+| `control status` | 0.1 | 2.5 | 4 | 0.1 |
+| actions | 0.1 | 2.5 | 4 | 0.1 |
+| all, on average | 11 | 26 | 31 | 44 |
+| all, busiest minute | 14 | 29 | 33 | 47 |
+
+The last case is close to the ceiling. The engine asks `list_recipes` at most 4
+times in one of its 7 second steps, however many recipes wait, and they take
+turns. It makes at most one action every 15 seconds.
 
 With the engine on the site, the calls it sends come on top of the bridge's own
 6 a minute. The site sends one at a time.
@@ -406,7 +472,7 @@ more uncompressed and stops compressing until you restart it.
 The simulation of the engine runs a small part of its cases by default. All of
 them take half a minute or more:
 
-    ENGINE_SIM=full go test ./internal/engine -run TestSimulation
+    ENGINE_SIM_FULL=1 go test ./internal/engine -run TestSimulation
 
 ## License
 
