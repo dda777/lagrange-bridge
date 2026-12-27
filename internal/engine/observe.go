@@ -92,6 +92,7 @@ func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(reply["modules"], &modules); err != nil {
 		return nil, err
 	}
+	clear(e.uncounted)
 	noName := json.RawMessage(`""`)
 	listed := map[string]bool{}
 	kept := []map[string]json.RawMessage{}
@@ -110,9 +111,9 @@ func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 		}
 		kept = append(kept, m)
 	}
-	for _, entry := range e.outOfSight(func(id string) bool { return listed[id] }) {
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(entry, &m); err != nil {
+	for _, id := range e.outOfSight(func(id string) bool { return listed[id] }) {
+		m, err := e.kept(id)
+		if err != nil {
 			return nil, err
 		}
 		m["name"] = noName
@@ -136,6 +137,7 @@ func (e *Engine) account(modules []module, now time.Time) {
 			continue
 		}
 		delete(e.lacking, m.ID)
+		e.correct(m.ID)
 		if was, ok := e.seen[m.ID]; ok && (m.Job == nil || m.Job.ID != was.ID) {
 			e.gone(m.ID, was, now)
 		}

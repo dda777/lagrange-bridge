@@ -83,3 +83,18 @@ func TestOnlyShortensTheWindowOfALostStart(t *testing.T) {
 	r.wantKind(Started, 0)
 	r.wantKind(ForeignJob, 1)
 }
+
+func TestChangeOfOnlyRequestsAPlan(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.game.recipes["7"] = recipe{covered: 0, maxRuns: 5}
+	r.tick()
+	for _, only := range [][]string{{"2"}, {"1"}, nil} {
+		r.asked, r.replanDue = r.clock.now, false
+		r.control.Only = only
+		r.next(Tick)
+		if !r.replanDue {
+			t.Errorf("no plan is due with %v", only)
+		}
+	}
+}

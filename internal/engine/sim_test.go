@@ -146,6 +146,7 @@ type sim struct {
 	backAt   time.Time // when the clock was last set back
 	lagUntil time.Time // list_cargo does not know of the last collect before
 	lagged   simLate
+	heldAt   time.Time            // the last check of held
 	held     map[string]time.Time // recipe and module -> since when the one waits and the other is free
 
 	// Ships. home is where the pilot let the engine work, as the readings and the
@@ -275,6 +276,10 @@ func (s *sim) lacks(m *simModule) bool {
 // pilot is not told.
 func (s *sim) checkHeld() {
 	e, now := s.engine, s.Now()
+	if s.time.Sub(s.heldAt) > 2*time.Minute {
+		s.held = nil // Nobody was there to tell.
+	}
+	s.heldAt = s.time
 	waiting := map[string]time.Time{}
 	if s.control.State == StateRunning && s.control.Goal != "" && !e.away && !e.gaveUp && e.fresh(now) && !e.stopped("start_job", now) {
 		for _, step := range e.steps {

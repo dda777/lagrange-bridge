@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/gp"
+	"github.com/dda777/lagrange-bridge/internal/observe"
 )
 
 const (
@@ -188,16 +189,17 @@ type Engine struct {
 	unconfirmed  map[string][]Attempt
 	jobs         map[string]KnownJob // ours, not collected yet
 	missingSince map[string]time.Time
-	lacking      map[string]int  // readings in a row without our job in its module
-	unlisted     map[string]int  // readings in a row without the module, for one in missingSince
-	lastRead     time.Time       // the last good reading
-	gaveUp       bool            // something out of sight was given up in this tick
-	restored     bool            // no reading since Restore
-	wasIdle      bool            // not running all the time since the last good reading
-	wasExcluded  map[string]bool // at some moment since then, for modules with attempts
-	saved        State           // as Config.Persist last took it
-	observed     bool            // the industry was read at least once
-	allowed      Control         // Excluded and Only at the last good reading
+	lacking      map[string]int         // readings in a row without our job in its module
+	uncounted    map[string]observe.Job // by module: ours, not in the last plan because their output is not known
+	unlisted     map[string]int         // readings in a row without the module, for one in missingSince
+	lastRead     time.Time              // the last good reading
+	gaveUp       bool                   // something out of sight was given up in this tick
+	restored     bool                   // no reading since Restore
+	wasIdle      bool                   // not running all the time since the last good reading
+	wasExcluded  map[string]bool        // at some moment since then, for modules with attempts
+	saved        State                  // as Config.Persist last took it
+	observed     bool                   // the industry was read at least once
+	allowed      Control                // Excluded and Only at the last good reading
 
 	// Place, see locate.
 	home []string // the modules of the last good reading there, sorted
@@ -283,6 +285,7 @@ func (e *Engine) init() {
 	e.jobs = map[string]KnownJob{}
 	e.missingSince = map[string]time.Time{}
 	e.lacking = map[string]int{}
+	e.uncounted = map[string]observe.Job{}
 	e.unlisted = map[string]int{}
 	e.wasExcluded = map[string]bool{}
 	e.checks = map[checkKey]check{}

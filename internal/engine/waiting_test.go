@@ -32,7 +32,9 @@ func TestSpentBudgetWaitsForThePilot(t *testing.T) {
 	if d := r.wantWaiting(ReasonBudget, 1)[0]; d.Recipe != "R7" || d.Runs != 9 {
 		t.Errorf("%+v", d)
 	}
-	r.wantKind(BudgetSpent, 1)
+	if d := r.wantKind(BudgetSpent, 1)[0]; !d.At.Equal(r.waiting(ReasonBudget)[0].At) {
+		t.Errorf("told later than %v", d.At)
+	}
 
 	// A restarted caller learns it at once, even with no plan.
 	r.restart()
@@ -193,4 +195,17 @@ func TestForeignJobTextSaysNoMoreThanItKnows(t *testing.T) {
 	if d := r.wantKind(ForeignJob, 1)[0]; !strings.Contains(d.Text, "not started by this engine") {
 		t.Errorf("%+v", d)
 	}
+}
+
+// The first complete plan ends such a stop, and no resume does.
+func TestProvisionalBudgetDoesNotWaitForThePilot(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.planner.plan.Incomplete = true
+	r.tick()
+	r.produce(time.Hour)
+	r.wantKind(BudgetSpent, 1)
+	r.wantKind(WaitingPilot, 0)
+	r.planner.plan.Incomplete = false
+	r.produce(time.Hour)
+	r.wantWaiting(ReasonBudget, 1)
 }

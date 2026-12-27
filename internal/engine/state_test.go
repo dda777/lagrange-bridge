@@ -221,7 +221,7 @@ func TestLongAttemptAgeDoesNotOutlastTheFirstReading(t *testing.T) {
 	r.put("1", "")()
 	r.restart()
 	r.game.on("start_job", lost(nil))
-	r.run(TAct + Tick)
+	r.run(replanSoon + 2*Tick)
 	r.wantKind(StartUnconfirmed, 1)
 	r.control.State = StateIdle
 	r.after(time.Hour)

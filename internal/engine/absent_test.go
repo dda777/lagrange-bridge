@@ -232,3 +232,46 @@ func TestAnotherReadyJobIsNotCollected(t *testing.T) {
 		t.Errorf("%+v", d)
 	}
 }
+
+// The time a job takes is only an estimate until it was read: that it is over
+// says nothing about a job that no reading has shown.
+func TestJobNotReadYetIsNotFinished(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.on("list_recipes", answer{raw: `{"recipes":[{"recipe_id":7,"max_runs":9,"runs_covered":9,"run_seconds":1.0}]}`})
+	r.tick()
+	r.game.module("1").job = ""
+	r.restart()
+	r.next(2 * time.Minute)
+	if len(r.Snapshot().Jobs) != 1 {
+		t.Error("forgotten")
+	}
+}
+
+func TestJobThatIsBackRequestsAPlan(t *testing.T) {
+	r := twoOf10(t)
+	r.game.module("3").online = false
+	m := r.game.module("2")
+	real := m.job
+	m.job, m.online = "", false
+	r.run(3 * Tick)
+	m.job = real
+	r.asked, r.replanDue = r.clock.now, false
+	r.next(Tick)
+	if !r.replanDue {
+		t.Error("no plan is due")
+	}
+}
+
+// Readings before and after a gap do not add up.
+func TestGapBetweenReadingsWithoutOurJob(t *testing.T) {
+	for _, gap := range []time.Duration{30 * time.Minute, -30 * time.Minute} {
+		r := twoOf10(t)
+		r.game.module("2").job = ""
+		r.next(Tick)
+		r.next(Tick)
+		r.next(gap)
+		if r.Snapshot().Jobs["2"].JobID == "" {
+			t.Errorf("forgotten at the first reading after %v", gap)
+		}
+	}
+}

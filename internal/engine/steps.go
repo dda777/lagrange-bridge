@@ -176,9 +176,6 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 		if idle := now.Sub(since(e.startable, m.ID, now)); idle > TIdle {
 			e.alert("idle:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: best.Name, Runs: runs, Text: fmt.Sprintf("the module has been free for %d min although there is work for it", int(idle.Minutes()))})
 		}
-		if e.gaveUp { // By the checks above.
-			return false
-		}
 		return e.start(ctx, m, best, runs, now)
 	}
 	delete(e.startable, m.ID)
