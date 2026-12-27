@@ -326,6 +326,8 @@ func (e *Engine) resetTimers() {
 
 // follow takes over what the pilot changed since the last tick.
 func (e *Engine) follow(c Control) {
+	pressed := c.Resume > e.resumed
+	e.resumed = c.Resume // First: the decisions below name it.
 	if c.Goal != "" && c.Goal != e.goal {
 		e.goal = c.Goal
 		e.dropPlan()
@@ -333,8 +335,6 @@ func (e *Engine) follow(c Control) {
 		e.clearBudget()
 		e.goOn = e.away
 	}
-	pressed := c.Resume > e.resumed
-	e.resumed = c.Resume
 	if pressed {
 		e.endStops()
 		e.rearm()

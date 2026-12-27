@@ -188,3 +188,15 @@ func TestDecisionsNameTheResume(t *testing.T) {
 		t.Errorf("%+v", r.feed[from:])
 	}
 }
+
+func TestGoalAndResumeChangeTogether(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.tick()
+	r.produce(time.Hour)
+	r.control.Goal, r.control.Resume = "new", 4
+	r.next(Tick)
+	r.wantOpen(1)
+	if d := r.kinds(WaitingOver)[0]; d.Resume != 4 {
+		t.Errorf("%+v", d)
+	}
+}
