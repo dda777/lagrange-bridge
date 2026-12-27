@@ -40,6 +40,10 @@ const (
 
 	// replanSoon replaces TReplan when the plan is known to be out of date.
 	replanSoon = 30 * time.Second
+	// planLife is the age from which a plan starts no more jobs.
+	planLife = 2 * TReplan
+	// maxGap between two ticks: the clock was changed or the computer slept.
+	maxGap = 10 * time.Minute
 	// maxErrors failures of a command in a row are reported.
 	maxErrors = 3
 )
@@ -56,6 +60,8 @@ const (
 	Replanned        = "replanned"
 	Stuck            = "stuck"
 	Errors           = "errors"
+	DroppedStep      = "dropped_step"
+	NoPlan           = "no_plan"
 )
 
 // Decision is one entry of the feed shown to the pilot. Text holds no error
@@ -125,7 +131,7 @@ type Engine struct {
 
 	// Plan.
 	steps      []*step
-	plannedAt  time.Time
+	asked      time.Time // when a plan was last asked for; zero asks at once
 	made       time.Time // when the plan now in use was asked for
 	planned    bool
 	replanDue  bool
@@ -150,10 +156,11 @@ type Engine struct {
 	lostInRow     int
 	readCalmUntil time.Time // no call at all before
 	readCalm      time.Duration
-	releaseOwed   bool   // a claim of ours may be left
-	idle          bool   // no more actions in this tick
-	halted        bool   // no more calls in this tick
-	state         string // of the last Control
+	releaseOwed   bool      // a claim of ours may be left
+	idle          bool      // no more actions in this tick
+	halted        bool      // no more calls in this tick
+	state         string    // of the last Control
+	lastTick      time.Time // when it ended
 	failures      map[string]int
 	alerted       map[string]time.Time
 }
@@ -185,8 +192,29 @@ func (e *Engine) resetTimers() {
 
 // GoalChanged drops the steps of the old goal; the next tick asks for a plan.
 func (e *Engine) GoalChanged() {
-	e.steps, e.planned, e.plannedAt = nil, false, time.Time{}
+	e.dropPlan()
 	e.resume()
+}
+
+// dropPlan makes the engine plan before the next start.
+func (e *Engine) dropPlan() {
+	e.steps, e.planned, e.asked = nil, false, time.Time{}
+}
+
+// fresh reports whether there is a plan young enough to start jobs from.
+func (e *Engine) fresh(now time.Time) bool {
+	return e.planned && now.Sub(e.made) < planLife
+}
+
+func (e *Engine) readControl() Control {
+	control := Control{State: StateIdle}
+	if e.Control != nil {
+		control = e.Control()
+	}
+	if control.State != StateRunning && control.State != StatePaused {
+		control.State = StateIdle
+	}
+	return control
 }
 
 // Tick reads the production once and does at most one action. It never waits: an action whose time has not come is left to a later
@@ -195,15 +223,15 @@ func (e *Engine) GoalChanged() {
 // may tick less often while it lasts.
 func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	e.init()
-	control := Control{State: StateIdle}
-	if e.Control != nil {
-		control = e.Control()
-	}
-	if control.State != StateRunning && control.State != StatePaused {
-		control.State = StateIdle
-	}
+	now := e.Clock.Now()
+	jumped := e.clockJumped(now)
+	defer func() { e.lastTick = e.Clock.Now() }()
+	control := e.readControl()
 	if e.state != "" && e.state != control.State {
 		e.resume()
+		if e.state != StateRunning {
+			e.dropPlan()
+		}
 	}
 	e.state = control.State
 	running := control.State == StateRunning
@@ -213,7 +241,6 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 			return false, ctx.Err()
 		}
 	}
-	now := e.Clock.Now()
 	if now.Before(e.readCalmUntil) {
 		return false, ctx.Err()
 	}
@@ -227,8 +254,8 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 		e.excluded, e.replanDue = maps.Clone(control.Excluded), true
 	}
 	e.account(modules, now)
-	if running {
-		e.stack(ctx, now)
+	if running && !jumped && e.stack(ctx, now) {
+		return false, ctx.Err()
 	}
 	e.dropUnknown(modules, true)
 	asked := e.replan(ctx, industry, modules, now)
@@ -242,7 +269,47 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	return e.finished(modules), nil
+	return e.fresh(now) && e.finished(modules), nil
+}
+
+// clockJumped asks for a new plan after a jump of the clock. After a jump back,
+// times that are now in the future must not stop the engine until they come.
+func (e *Engine) clockJumped(now time.Time) bool {
+	if e.lastTick.IsZero() || !now.Before(e.lastTick) && now.Sub(e.lastTick) <= maxGap {
+		return false
+	}
+	e.asked = time.Time{}
+	if now.Before(e.lastTick) {
+		e.turnBack(now)
+	}
+	return true
+}
+
+func (e *Engine) turnBack(now time.Time) {
+	limit := func(at *time.Time, latest time.Time) {
+		if at.After(latest) {
+			*at = latest
+		}
+	}
+	limit(&e.acted, now)
+	limit(&e.stacked, now)
+	limit(&e.calmUntil, now.Add(max(TCalmMax, e.lostActionsPause())))
+	limit(&e.readCalmUntil, now.Add(TCalmMax))
+	for _, list := range e.unconfirmed {
+		for i := range list {
+			limit(&list[i].At, now)
+		}
+	}
+	for _, m := range e.memos {
+		limit(&m.rest, now.Add(TRecheck))
+	}
+	if e.made.After(now) {
+		e.planned = false
+	}
+	clear(e.checks)
+	clear(e.collectAfter)
+	clear(e.alerted)
+	e.resetTimers()
 }
 
 // finished trusts only an empty plan that was made while no job was there: the
@@ -284,10 +351,10 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 	if e.replanDue {
 		wait = replanSoon
 	}
-	if e.halted || !e.plannedAt.IsZero() && now.Sub(e.plannedAt) < wait {
+	if e.halted || !e.asked.IsZero() && now.Sub(e.asked) < wait {
 		return false
 	}
-	e.plannedAt = now
+	e.asked = now
 	plan, ok := e.askPlanner(ctx, industry)
 	if !ok {
 		e.replanDue = true
@@ -297,8 +364,16 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 		return true
 	}
 	e.steps = nil
+	for _, m := range e.memos {
+		m.noItems = false
+	}
 	for _, s := range plan.Steps {
-		if s.Runs > 0 {
+		if s.Name == "" {
+			s.Name = s.RecipeID
+		}
+		if s.Runs < 1 {
+			plan.Incomplete = true
+		} else {
 			e.steps = append(e.steps, &step{Step: s, left: s.Runs})
 		}
 	}

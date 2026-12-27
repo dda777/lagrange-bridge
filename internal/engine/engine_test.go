@@ -149,13 +149,14 @@ func TestNotAnInput(t *testing.T) {
 	}
 	r.run(TRecheck - Tick)
 	r.wantCalls("start_job", 1)
-	if r.planner.calls != 2 {
-		t.Errorf("%d plans", r.planner.calls)
-	}
 	r.run(2 * Tick)
 	c := r.wantCalls("start_job", 2)[1]
 	if _, ok := c.args["item_ids"]; ok || c.at.Sub(began) < TRecheck {
 		t.Errorf("%v after %v", c, c.at.Sub(began))
+	}
+	r.run(replanSoon)
+	if r.planner.calls != 2 {
+		t.Errorf("%d plans", r.planner.calls)
 	}
 }
 
@@ -612,7 +613,7 @@ func TestUnknownModuleStepIsDropped(t *testing.T) {
 	if len(r.game.actions()) != 0 || len(r.steps) != 0 {
 		t.Error(r.game.calls)
 	}
-	if d := r.wantKind(Errors, 1)[0]; d.ModuleID != "99" || d.Recipe != "Lens" {
+	if d := r.wantKind(DroppedStep, 1)[0]; d.ModuleID != "99" || d.Recipe != "Lens" {
 		t.Errorf("%+v", d)
 	}
 }
@@ -620,7 +621,7 @@ func TestUnknownModuleStepIsDropped(t *testing.T) {
 func TestUnknownRecipeStepIsDropped(t *testing.T) {
 	r := newRig(t, Step{ModuleID: "1", RecipeID: "404", Runs: 1}, step7(5))
 	r.tick()
-	r.wantKind(Errors, 1)
+	r.wantKind(DroppedStep, 1)
 	if c := r.wantCalls("start_job", 1)[0]; string(c.args["recipe_id"]) != "7" {
 		t.Error(c)
 	}

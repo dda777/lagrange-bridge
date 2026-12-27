@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dda777/lagrange-bridge/internal/allow"
 	"github.com/dda777/lagrange-bridge/internal/gp"
 	"github.com/dda777/lagrange-bridge/internal/observe"
 )
@@ -58,7 +59,8 @@ func (e *Engine) dropUnknown(modules []module, stale bool) {
 
 func (e *Engine) drop(s *step, text string) {
 	e.incomplete = true
-	e.alert("dropped:"+s.ModuleID+":"+s.RecipeID, Decision{Kind: Errors, ModuleID: s.ModuleID, Recipe: s.Name, Runs: s.left, Text: text})
+	e.alert("dropped:"+s.ModuleID+":"+s.RecipeID, Decision{Kind: DroppedStep, ModuleID: s.ModuleID, Recipe: s.Name, Runs: s.left, Text: text})
+	s.left = 0
 }
 
 // work goes round the modules, so that short jobs in one of them do not take
@@ -78,7 +80,11 @@ func (e *Engine) work(ctx context.Context, modules []module, now time.Time) {
 				again = e.collect(ctx, m, now)
 			}
 		case m.Online:
-			again = e.fill(ctx, m, now)
+			if e.fresh(now) {
+				again = e.fill(ctx, m, now)
+			} else {
+				e.alert("no_plan", Decision{Kind: NoPlan, Text: "no plan newer than 10 min, no job is started"})
+			}
 		}
 		if e.acted != before {
 			e.next = modules[(at+1)%len(modules)].ID
@@ -184,7 +190,10 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 	r := e.call(ctx, "list_recipes", map[string]json.RawMessage{"module_id": m.raw, "recipe_id": s.recipeArg()})
 	if r.outcome == refused && (r.reason == "unknown_recipe" || r.reason == "unknown_module") {
 		e.drop(s, "the module has no such recipe, the step is dropped")
-		s.left = 0
+		return check{}, true
+	}
+	if r.reason == notSent {
+		e.drop(s, "the plan has an id that is not one, the step is dropped")
 		return check{}, true
 	}
 	if r.outcome != executed {
@@ -240,11 +249,18 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 	if len(s.ItemIDs) > 0 && !known.noItems {
 		args["item_ids"] = s.itemsArg()
 	}
-	r := e.act(ctx, "start_job", args)
+	if allow.Check("start_job", args, true) != nil {
+		e.drop(s, "the plan has an id that is not one, the step is dropped")
+		return false
+	}
+	r := e.act(ctx, m.ID, "start_job", args)
 	if r.outcome == deferred {
 		return false
 	}
 	_, withItems := args["item_ids"]
+	if known.noItems {
+		e.replanDue = true
+	}
 	attempt := Attempt{RecipeID: s.RecipeID, Runs: n, At: e.Clock.Now(), WithItems: withItems, Lost: r.outcome != refused}
 	if r.outcome != notExecuted {
 		e.remember(m.ID, attempt)
@@ -262,10 +278,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 			d.Runs, d.Text = started, fmt.Sprintf("started %d of the %d runs asked for", started, n)
 		}
 		s.left -= d.Runs
-		if known.noItems {
-			s.ItemIDs = nil
-		}
-		delete(e.memos, s.key())
+		*known = memo{noItems: known.noItems}
 		delete(e.unconfirmed, m.ID)
 		delete(e.free, m.ID)
 		delete(e.startable, m.ID)
@@ -280,7 +293,10 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		d.Kind, d.Text = StartUnconfirmed, "no answer to the start, the next reading will tell"
 		e.emit(d)
 		return false
-	case r.outcome == notExecuted && r.reason != gp.NotSent.String(), r.reason == "busy":
+	case r.reason == notSent:
+		e.drop(s, "the call was not permitted, the step is dropped")
+		return true
+	case r.outcome == notExecuted, r.reason == "busy":
 		e.settleBusy(m.ID, r.reply)
 		return false
 	}
@@ -289,8 +305,14 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		known.maxRuns = limit
 		return true
 	}
-	*known = memo{rest: now.Add(TRecheck), noItems: true}
-	e.replanDue = true
+	*known = memo{rest: now.Add(TRecheck), noItems: known.noItems}
+	if r.reason == "not_an_input" && withItems {
+		// The plan would name the same stacks again, so a new one is asked for
+		// only after a start without them.
+		known.noItems = true
+	} else {
+		e.replanDue = true
+	}
 	d.Kind, d.Text = Errors, "the game refused to start the job: "+r.reason
 	if r.reason == "missing_input" || r.reason == "no_run" {
 		d.Kind = WaitingInput

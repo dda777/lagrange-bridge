@@ -44,6 +44,9 @@ const (
 	deferred
 )
 
+// notSent is the reason of a call the allow list refused.
+var notSent = gp.NotSent.String()
+
 type result struct {
 	reply   gp.Reply
 	outcome outcome
@@ -80,7 +83,7 @@ func (e *Engine) call(ctx context.Context, command string, args map[string]json.
 	default:
 		r.outcome, e.readCalm = notExecuted, 0
 	}
-	e.halted = e.halted || r.outcome == unknown || r.outcome == notExecuted
+	e.halted = e.halted || r.outcome == unknown || r.outcome == notExecuted && r.reason != notSent
 	// Lost actions are counted by lost.
 	if class, _ := allow.ClassOf(command); class != allow.Produce || r.outcome != unknown {
 		e.count(command, r)
@@ -118,14 +121,18 @@ func (e *Engine) mayAct() bool {
 	return !e.halted && !e.idle && !e.Clock.Now().Before(e.NotBefore())
 }
 
-// act makes one call that changes the game. The caller has asked mayAct.
-func (e *Engine) act(ctx context.Context, command string, args map[string]json.RawMessage) result {
+// act makes one call that changes the game. The caller has asked mayAct. The
+// pilot may have paused the engine or excluded the module since the tick began.
+func (e *Engine) act(ctx context.Context, moduleID, command string, args map[string]json.RawMessage) result {
 	e.idle = true
 	release, ok := e.claim(ctx)
 	if !ok {
 		return result{outcome: deferred}
 	}
 	defer release()
+	if c := e.readControl(); c.State != StateRunning || c.Excluded[moduleID] {
+		return result{outcome: deferred}
+	}
 	r := e.call(ctx, command, args)
 	e.acted = e.Clock.Now()
 	switch r.outcome {
@@ -178,16 +185,18 @@ func (e *Engine) release(ctx context.Context) {
 
 // stack merges the stacks in the cargo. The time is taken before the answer, so
 // that a lost answer is not followed by another try.
-func (e *Engine) stack(ctx context.Context, now time.Time) {
+func (e *Engine) stack(ctx context.Context, now time.Time) (acted bool) {
 	if !e.mayAct() || !e.stacked.IsZero() && now.Sub(e.stacked) <= TStack {
-		return
+		return false
 	}
-	r := e.act(ctx, "stack_all", nil)
+	r := e.act(ctx, "", "stack_all", nil)
 	if r.outcome == deferred || r.outcome == notExecuted {
-		return
+		return false
 	}
-	e.stacked = now
+	// Merged stacks have other ids than the plan knows.
+	e.stacked, e.asked = now, time.Time{}
 	if r.outcome == refused {
 		e.emit(Decision{Kind: StackRefused, Text: "the game refused to stack the cargo: " + r.reason})
 	}
+	return true
 }

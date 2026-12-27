@@ -192,7 +192,7 @@ func (e *Engine) reportCollected(moduleID string, job seenJob, text string) {
 // collect takes the output of a finished job of the engine. It reports whether
 // the module is free now.
 func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
-	r := e.act(ctx, "collect_output", map[string]json.RawMessage{"module_id": m.raw})
+	r := e.act(ctx, m.ID, "collect_output", map[string]json.RawMessage{"module_id": m.raw})
 	if r.outcome == unknown {
 		e.lostCollect[m.ID] = m.Job.ID
 	}
