@@ -126,7 +126,8 @@ func (e *Engine) mayAct() bool {
 // pilot may have paused the engine, excluded the module or changed the goal of a
 // start since the tick began.
 // The attempt of a start is remembered, and saved, before the call: the program
-// may end before the answer.
+// may end before the answer. The clock is read last: the computer may have slept
+// since the reading of this tick, and then nothing it showed is certain.
 func (e *Engine) act(ctx context.Context, moduleID, command string, args map[string]json.RawMessage, attempt *Attempt) result {
 	e.idle = true
 	release, ok := e.claim(ctx)
@@ -142,12 +143,17 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 		e.acted = e.now()
 		attempt.At, attempt.Lost = e.acted, true
 		e.remember(moduleID, *attempt)
-		if !e.save() {
+		saved := e.save()
+		if !saved || e.outdated(true) {
 			e.acted = before
 			e.forget(moduleID)
-			e.reportUnsaved()
+			if !saved {
+				e.reportUnsaved()
+			}
 			return result{outcome: deferred}
 		}
+	} else if e.outdated(false) {
+		return result{outcome: deferred}
 	}
 	r := e.call(ctx, command, args)
 	e.acted = e.now()
@@ -172,6 +178,13 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 		}
 	}
 	return r
+}
+
+// outdated reports whether so much time has passed since the tick began that its
+// reading, or for a start the plan, says nothing any more.
+func (e *Engine) outdated(start bool) bool {
+	now := e.now()
+	return now.Before(e.tickAt) || now.Sub(e.tickAt) > maxGap || start && !e.fresh(now)
 }
 
 func (e *Engine) claim(ctx context.Context) (release func(), ok bool) {

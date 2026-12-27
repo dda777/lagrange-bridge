@@ -212,6 +212,7 @@ type Engine struct {
 	goal          string    // of the last Control
 	resumed       uint64    // the highest Control.Resume seen
 	lastTick      time.Time // when it ended
+	tickAt        time.Time // when this one began
 	failures      map[string]int
 	alerted       map[string]time.Time
 }
@@ -304,6 +305,7 @@ func (e *Engine) readControl() Control {
 func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	e.init()
 	now := e.now()
+	e.tickAt = now
 	jumped := e.clockJumped(now)
 	defer func() {
 		e.saveAfterTick()
