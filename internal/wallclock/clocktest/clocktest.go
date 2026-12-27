@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/dda777/lagrange-bridge/internal/wallclock"
 )
@@ -22,6 +23,31 @@ type timer struct {
 }
 
 func New() *Clock { return &Clock{now: time.UnixMilli(1_700_000_000_000)} }
+
+// NewSystemLike has both readings of the computer's clock, the time of day and the
+// monotonic one, which JumpWall moves apart.
+func NewSystemLike() *Clock { return &Clock{now: time.Now()} }
+
+// JumpWall sets the time of day only, as the user or a time server does.
+func (c *Clock) JumpWall(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = JumpWall(c.now, d)
+}
+
+// JumpWall moves the time of day of t, which has a monotonic reading, and leaves
+// that reading.
+func JumpWall(t time.Time, d time.Duration) time.Time {
+	// The layout of time.Time with a monotonic reading, which is ext.
+	type parts struct {
+		wall uint64
+		ext  int64
+		loc  *time.Location
+	}
+	jumped := t.Add(d)
+	(*parts)(unsafe.Pointer(&jumped)).ext -= int64(d)
+	return jumped
+}
 
 func (c *Clock) Now() time.Time {
 	c.mu.Lock()

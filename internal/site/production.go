@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // Values of Production. Any other State or Mode allows nothing.
@@ -34,6 +35,33 @@ type Production struct {
 	PausedSource string `json:"pausedSource"`
 	// Waiting holds the stops that only the pilot can end.
 	Waiting []Waiting `json:"waiting"`
+	// HoldStartsMs is for how long from the moment of the reply no job may be
+	// started: the engine has just been moved, or the outcome of an action is not
+	// known yet. See HoldFor.
+	HoldStartsMs int64 `json:"holdStartsMs"`
+}
+
+// maxHoldStarts bounds what one reply may hold. The site repeats a hold that goes
+// on in every reply.
+const maxHoldStarts = time.Hour
+
+// HoldFor gives a holdStartsMs as a duration.
+func HoldFor(ms int64) time.Duration {
+	return time.Duration(min(max(ms, 0), maxHoldStarts.Milliseconds())) * time.Millisecond
+}
+
+// ParseProduction reads the settings out of raw into p, which is them or has them
+// embedded. A site that does not say for how long starts are held is not
+// understood.
+func ParseProduction(raw []byte, into any, p *Production) error {
+	p.HoldStartsMs = -1
+	if err := json.Unmarshal(raw, into); err != nil {
+		return err
+	}
+	if p.HoldStartsMs < 0 {
+		return errors.New("no usable holdStartsMs")
+	}
+	return nil
 }
 
 // Waiting is one stop of an engine that waits for the pilot to go on.
@@ -45,11 +73,11 @@ type Waiting struct {
 // parseProduction gives nil for anything it cannot read: what is not understood
 // allows nothing, and it must not stop the snapshots.
 func parseProduction(raw json.RawMessage) *Production {
-	var p *Production
-	if len(raw) == 0 || json.Unmarshal(raw, &p) != nil {
+	var p Production
+	if len(raw) == 0 || ParseProduction(raw, &p, &p) != nil {
 		return nil
 	}
-	return p
+	return &p
 }
 
 // Decision is one line of the feed about what the engine did or could not do.

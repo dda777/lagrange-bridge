@@ -38,7 +38,9 @@ type factory struct {
 	// lose has the answers of one command lost after it was carried out, deny has
 	// it refused for lack of a scope.
 	lose, deny string
-	busy       int // calls under way
+	// shows: jobs are not listed before.
+	shows time.Time
+	busy  int // calls under way
 	// hold, if set, runs while a call is under way, before it takes effect.
 	hold func(command string)
 }
@@ -93,7 +95,7 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 		var modules []string
 		for _, id := range f.modules {
 			text := "null"
-			if j := f.jobs[id]; j != nil {
+			if j := f.jobs[id]; j != nil && !f.clock.Now().Before(f.shows) {
 				state, left := "ready", 0.0
 				if d := j.end.Sub(f.clock.Now()); d > 0 {
 					state, left = "running", d.Seconds()
@@ -159,12 +161,15 @@ type prodSite struct {
 	*fakeSite
 	mu         sync.Mutex
 	production *site.Production
-	plan       string
-	planErr    error
-	plans      int
-	planned    []string
-	decisions  []site.Decision
-	results    []string
+	// holdTo: the site says that no job may be started before.
+	holdTo    time.Time
+	clock     *clock
+	plan      string
+	planErr   error
+	plans     int
+	planned   []string
+	decisions []site.Decision
+	results   []string
 }
 
 func (s *prodSite) PostState(ctx context.Context, token string, snap site.Snapshot) (site.Reply, error) {
@@ -173,6 +178,7 @@ func (s *prodSite) PostState(ctx context.Context, token string, snap site.Snapsh
 	defer s.mu.Unlock()
 	if err == nil && s.production != nil {
 		p := *s.production
+		p.HoldStartsMs = max(0, s.holdTo.Sub(s.clock.Now()).Milliseconds())
 		reply.Production = &p
 	}
 	return reply, err
@@ -216,7 +222,7 @@ const doneFor = `{"summary":"Nothing left to make","remaining":[],"printOrder":[
 func newProdRig(t *testing.T, mode string, change ...func(*prodRig)) *prodRig {
 	h := newHarness(t)
 	r := &prodRig{harness: h, factory: newFactory(h.clock), dir: h.loop.StateDir}
-	r.site = &prodSite{fakeSite: h.site, plan: golden(), production: &site.Production{State: "running", Mode: mode, Goal: "1700000000000"}}
+	r.site = &prodSite{fakeSite: h.site, clock: h.clock, plan: golden(), production: &site.Production{State: "running", Mode: mode, Goal: "1700000000000"}}
 	r.gate = &produce.Gate{Local: true, Engine: mode, Clock: h.clock, Scope: func() ([]string, error) { return []string{"bridge:read", "bridge:produce"}, nil }}
 	h.loop.GP, h.loop.Site = r.factory, r.site
 	for _, f := range change {

@@ -8,6 +8,7 @@ package produce
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -64,13 +65,38 @@ type Gate struct {
 	heardAt        time.Time
 	// halted: the site said in between that production does not run.
 	halted bool
+	// startsAt: no job is started before. It goes by the monotonic clock, which
+	// nobody can set.
+	startsAt time.Time
 }
+
+// HoldStarts keeps jobs from being started for d from now, whoever asks for them.
+// Collects and readings go on.
+func (g *Gate) HoldStarts(d time.Duration) {
+	if d > 0 {
+		g.HoldStartsUntil(g.Clock.Now().Add(d))
+	}
+}
+
+// HoldStartsUntil is HoldStarts for a time taken from Clock earlier. Nothing ends
+// a hold sooner: an earlier end than the known one does not count.
+func (g *Gate) HoldStartsUntil(at time.Time) {
+	if at.After(g.startsAt) {
+		g.startsAt = at
+	}
+}
+
+// holding is for how long no job is started yet, or 0.
+func (g *Gate) holding() time.Duration { return max(0, g.startsAt.Sub(g.Clock.Now())) }
 
 // Heard takes the site's answer to a snapshot; nil if it said nothing about
 // production. It reports whether anything changed.
 func (g *Gate) Heard(p *site.Production) (changed bool) {
 	was, halted := g.site, g.halted
 	g.site, g.heardAt, g.halted = p, g.Clock.Now(), false
+	if p != nil {
+		g.HoldStarts(site.HoldFor(p.HoldStartsMs))
+	}
 	if p == nil || was == nil {
 		return p != was
 	}
@@ -144,10 +170,12 @@ type verdict struct {
 	// stop is the kind of the decision that tells the pilot, or empty if the
 	// pilot has chosen it so.
 	stop string
+	// held: only starts are kept back, and that ends by itself.
+	held bool
 }
 
 func (g *Gate) verdict() verdict {
-	idle := func(why, stop string) verdict { return verdict{engine.StateIdle, "", why, stop} }
+	idle := func(why, stop string) verdict { return verdict{state: engine.StateIdle, why: why, stop: stop} }
 	switch {
 	case !g.Local:
 		return idle("off on this computer, start with `lagrange-bridge run --produce`", "")
@@ -168,15 +196,20 @@ func (g *Gate) verdict() verdict {
 		}
 		return idle("the site asks for an engine this bridge does not know", engine.Errors)
 	case g.site.State == site.StatePaused, g.halted:
-		return verdict{engine.StatePaused, "", pausedWhy(g.site), ""}
+		return verdict{state: engine.StatePaused, why: pausedWhy(g.site)}
 	case g.denied:
-		return verdict{engine.StatePaused, "", "the game did not permit an action: run `lagrange-bridge pair --produce`, click Allow in the game, then press continue on the site", engine.Errors}
+		return verdict{state: engine.StatePaused, why: "the game did not permit an action: run `lagrange-bridge pair --produce`, click Allow in the game, then press continue on the site", stop: engine.Errors}
 	case wallclock.Since(g.Clock.Now(), g.heardAt) >= SiteSilence:
-		return verdict{engine.StateRunning, "", "the site has not answered for 2 minutes, no new jobs until it does", engine.NoPlan}
+		return verdict{state: engine.StateRunning, why: "the site has not answered for 2 minutes, no new jobs until it does", stop: engine.NoPlan}
 	case g.site.Goal == "" && g.Engine == site.ModeLocal:
-		return verdict{engine.StateRunning, "", "there is no goal in the planner on the site, no new jobs", engine.NoPlan}
+		return verdict{state: engine.StateRunning, why: "there is no goal in the planner on the site, no new jobs", stop: engine.NoPlan}
 	}
-	return verdict{engine.StateRunning, g.site.Goal, "", ""}
+	if left := g.holding(); left > 0 {
+		// Without a goal the engine collects and starts nothing.
+		why := fmt.Sprintf("no new jobs for %d s: the engine has just been moved, or the outcome of the last action is not known yet", int(math.Ceil(left.Seconds())))
+		return verdict{state: engine.StateRunning, why: why, held: true}
+	}
+	return verdict{state: engine.StateRunning, goal: g.site.Goal}
 }
 
 // pausedWhy tells why the site has paused production.
@@ -227,7 +260,9 @@ func (g *Gate) may(command, moduleID string) error {
 	switch {
 	case v.state != engine.StateRunning:
 		return off(v.why)
-	case v.why != "" && (command != "collect_output" || g.Engine != site.ModeLocal):
+	case v.held && command == "start_job":
+		return off(v.why)
+	case v.why != "" && !v.held && (command != "collect_output" || g.Engine != site.ModeLocal):
 		return off(v.why)
 	case g.Engine == site.ModeLocal && g.Held():
 		return off("the site has a change this bridge has not heard yet")

@@ -49,6 +49,8 @@ type remoteCaller struct {
 	stopping context.Context
 	// halted is told that production does not run on the site.
 	halted func()
+	// holdStarts is told for how long the api takes no start_job.
+	holdStarts func(time.Duration)
 	// large, if set, runs before the one reading whose reply is large, the cargo
 	// for a plan, and reports whether there is room for it.
 	large func(ctx context.Context) bool
@@ -101,6 +103,8 @@ func (c *remoteCaller) Call(ctx context.Context, command string, args map[string
 	}
 	now := c.clock.Now()
 	switch {
+	case o.holdStarts > 0:
+		c.holdStarts(o.holdStarts) // The other actions go on.
 	case errors.Is(o.err, gp.ErrNotStarted):
 		c.hold(o.settle)
 		c.hold(now.Add(backoff(refusedFirst, refusedMax, c.refusals)))
@@ -125,7 +129,9 @@ type outcome struct {
 	err error
 	// settle is the time of the api before which no action makes sense.
 	settle time.Time
-	halted bool
+	// holdStarts, if set, is for how long the api refuses starts, and only them.
+	holdStarts time.Duration
+	halted     bool
 }
 
 // notSent holds the refusals after which the api has certainly not passed the
@@ -155,6 +161,10 @@ func outcomeOf(r callReply, err error) outcome {
 		o := outcome{settle: api.SettleAt, halted: api.Code == "not_running"}
 		if status, ok := notSent[api.Code]; ok && status == api.Status {
 			o.err = fmt.Errorf("%w: %w", gp.ErrNotStarted, err)
+			if api.Code == "hold" && api.HoldStarts > 0 {
+				o.holdStarts = api.HoldStarts
+				return o
+			}
 			if api.Until.After(o.settle) {
 				o.settle = api.Until
 			}

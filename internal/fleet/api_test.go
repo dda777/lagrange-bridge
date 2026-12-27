@@ -77,8 +77,11 @@ type fakePilot struct {
 	jobs    map[string]*fakeJob
 	cargo   map[string]int
 	holdTo  time.Time
-	late    []func()
-	lateAt  []time.Time
+	// holdStarts: the api says that no job may be started before, and refuses one.
+	holdStarts time.Time
+	heldStarts int
+	late       []func()
+	lateAt     []time.Time
 	// fault, if set, picks what goes wrong with a call.
 	fault func(command string) string
 	// inCall runs while the api waits for the game, without any lock.
@@ -221,7 +224,7 @@ func (a *fakeAPI) accounts(w http.ResponseWriter) {
 			excluded = []string{}
 		}
 		rows = append(rows, map[string]any{"accountId": p.id, "state": p.row.State, "excluded": excluded, "updatedAt": 1, "resume": p.row.Resume,
-			"resumedAt": nil, "goal": goal, "pausedBy": nil, "pausedSource": nil, "waiting": []any{}})
+			"resumedAt": nil, "goal": goal, "pausedBy": nil, "pausedSource": nil, "waiting": []any{}, "holdStartsMs": p.holdStartsFor(a.clock.Now())})
 	}
 	a.mu.Unlock()
 	answer(w, 200, map[string]any{"accounts": rows})
@@ -250,6 +253,11 @@ func (a *fakeAPI) call(w http.ResponseWriter, p *fakePilot, command string, args
 	if until := maxTime(p.holdTo, a.holdAll); isAction(command) && until.After(now) {
 		p.held++
 		fail(w, 409, "hold", "until", until.UnixMilli())
+		return
+	}
+	if hold := p.holdStartsFor(now); hold > 0 && command == "start_job" {
+		p.heldStarts++
+		fail(w, 409, "hold", "until", p.holdStarts.UnixMilli(), "holdStartsMs", hold)
 		return
 	}
 	if p.hidden {
@@ -313,6 +321,10 @@ func (a *fakeAPI) call(w http.ResponseWriter, p *fakePilot, command string, args
 	default:
 		a.t.Errorf("no fault %q", fault)
 	}
+}
+
+func (p *fakePilot) holdStartsFor(now time.Time) int64 {
+	return max(0, p.holdStarts.Sub(now).Milliseconds())
 }
 
 func maxTime(a, b time.Time) time.Time {
@@ -446,7 +458,7 @@ func (a *fakeAPI) plan(w http.ResponseWriter, p *fakePilot, cargo, industry json
 			rows = append(rows, map[string]any{"module": "Printer #" + modules[len(rows)%len(modules)], "item": "R" + recipe, "recipeId": json.Number(recipe), "runs": need})
 		}
 	}
-	answer(w, 200, map[string]any{"summary": "x", "goal": p.row.Goal, "printOrder": rows, "missing": map[string]any{}, "blocked": []any{}, "remaining": []any{}})
+	answer(w, 200, map[string]any{"summary": "x", "goal": p.row.Goal, "printOrder": rows, "missing": map[string]any{}, "blocked": []any{}, "remaining": []any{}, "holdStartsMs": p.holdStartsFor(a.clock.Now())})
 }
 
 // reached reports whether the pilot has all of the goal and nothing runs.

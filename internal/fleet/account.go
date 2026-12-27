@@ -67,7 +67,9 @@ type account struct {
 	news    bool // row was not taken over yet
 	listed  bool
 	lostAt  time.Time // since when it is not listed
-	ended   bool
+	// startsAt: no job is started before, as the lists have said.
+	startsAt time.Time
+	ended    bool
 
 	// The rest belongs to the goroutine.
 	gate   *produce.Gate
@@ -99,8 +101,14 @@ func (a *account) update(row *Account, askedAt time.Time) bool {
 		}
 		return true
 	}
-	urgent := !a.listed || !reflect.DeepEqual(*row, a.row)
-	a.row, a.askedAt, a.news, a.listed = *row, askedAt, true, true
+	// The hold counts from now, not from when the goroutine takes the row over.
+	now, taken := a.fleet.Clock.Now(), *row
+	if at := now.Add(site.HoldFor(taken.HoldStartsMs)); at.After(now) && at.After(a.startsAt) {
+		a.startsAt = at
+	}
+	taken.HoldStartsMs = 0
+	urgent := !a.listed || !reflect.DeepEqual(taken, a.row)
+	a.row, a.askedAt, a.news, a.listed = taken, askedAt, true, true
 	if urgent {
 		select {
 		case a.wake <- struct{}{}:
@@ -114,9 +122,10 @@ func (a *account) update(row *Account, askedAt time.Time) bool {
 // the engine asks what it may do, so a change stops an action in the last moment.
 func (a *account) sync() {
 	a.mu.Lock()
-	row, askedAt, news, listed := a.row, a.askedAt, a.news, a.listed
+	row, askedAt, news, listed, startsAt := a.row, a.askedAt, a.news, a.listed, a.startsAt
 	a.news = false
 	a.mu.Unlock()
+	a.gate.HoldStartsUntil(startsAt)
 	// A list asked for before the last plan came may name an older goal than the
 	// plan, and the engine would take the way back for a change of the goal.
 	if news && (askedAt.After(a.plannedAt) || row.Goal == a.gate.Control().Goal) {
@@ -169,7 +178,7 @@ func (a *account) setUp() {
 	scope := func() ([]string, error) { return []string{produce.ScopeProduce}, nil }
 	a.gate = &produce.Gate{Local: true, Engine: site.ModeServer, Scope: scope, Clock: clock}
 	a.gate.CheckLink(0) // The list holds only bridges that may produce.
-	a.remote = &remoteCaller{client: a.fleet.Client, account: a.id, clock: clock, stopping: a.fleet.stopping, halted: a.gate.Halt, large: a.takePlanSlot}
+	a.remote = &remoteCaller{client: a.fleet.Client, account: a.id, clock: clock, stopping: a.fleet.stopping, halted: a.gate.Halt, holdStarts: a.gate.HoldStarts, large: a.takePlanSlot}
 	a.caller = &produce.Caller{Game: a.remote, Gate: a.gate, Clock: clock, Before: a.sync}
 	a.unit = &produce.Unit{Gate: a.gate, Caller: a.caller, Feed: &produce.Feed{
 		Clock: clock,
@@ -318,7 +327,8 @@ func (a *account) askPlan(ctx context.Context, cargo, industry json.RawMessage) 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(a.fleet.stopping, cancel)()
-	plan, err := a.fleet.Client.plan(ctx, a.id, cargo, industry)
+	plan, hold, err := a.fleet.Client.plan(ctx, a.id, cargo, industry)
+	a.gate.HoldStarts(hold)
 	a.plannedAt = a.fleet.Clock.Now()
 	switch status := site.StatusOf(err); {
 	case err == nil:

@@ -74,7 +74,7 @@ func newProducing(t *testing.T, mode string, scope []string, stream http.Handler
 			if p.afterState {
 				time.AfterFunc(time.Second, p.done)
 			}
-			fmt.Fprintf(w, `{"ok":true,"pollMs":15000,"production":{"state":"running","mode":%q,"excluded":[],"resume":0,"goal":"17"}}`, mode)
+			fmt.Fprintf(w, `{"ok":true,"pollMs":15000,"production":{"state":"running","mode":%q,"excluded":[],"resume":0,"goal":"17","holdStartsMs":0}}`, mode)
 		case r.URL.Path == "/bridge/plan":
 			if !strings.Contains(body, `"item_id"`) || !strings.Contains(body, `"industry":{"modules"`) {
 				t.Errorf("plan request %.200s", body)

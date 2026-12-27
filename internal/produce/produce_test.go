@@ -556,3 +556,66 @@ func TestAWaitingPilotCarriesResume(t *testing.T) {
 		}
 	}
 }
+
+// The site says for how long jobs may not be started. Whoever asks for them, in
+// whatever place the engine runs, only starts are refused.
+func TestAHoldOfTheSite(t *testing.T) {
+	for _, mode := range []string{site.ModeLocal, site.ModeServer} {
+		held := running()
+		held.Mode, held.HoldStartsMs = mode, 180_000
+		free := running()
+		free.Mode = mode
+		r := newRig(nil)
+		r.gate.Engine = mode
+		if r.gate.may("start_job", "7") == nil {
+			t.Error("a start before the site has said anything")
+		}
+		r.gate.Heard(held)
+		check := func(when string, start bool) {
+			t.Helper()
+			c := r.gate.Control()
+			if (r.gate.may("start_job", "7") == nil) != start || (c.Goal != "") != start || c.State != engine.StateRunning {
+				t.Errorf("%s, %s: %+v", mode, when, c)
+			}
+			for _, command := range []string{"collect_output", "stack_all"} {
+				if err := r.gate.may(command, ""); err != nil {
+					t.Errorf("%s, %s: %v", mode, when, err)
+				}
+			}
+			if text := r.gate.status().Engine; strings.Contains(text, "no new jobs for") == start {
+				t.Errorf("%s, %s: %s", mode, when, text)
+			}
+		}
+		check("held", false)
+		r.clock.Advance(100 * time.Second)
+		// A reply that no longer names the hold does not shorten it.
+		r.gate.Heard(free)
+		check("after 100 s", false)
+		if text := r.gate.status().Engine; !strings.HasPrefix(text, "collecting only: no new jobs for 80 s: ") {
+			t.Error(text)
+		}
+		// The next one is longer.
+		r.gate.HoldStarts(90 * time.Second)
+		r.clock.Advance(80 * time.Second)
+		r.gate.Heard(free)
+		check("after 180 s", false)
+		r.clock.Advance(10 * time.Second)
+		check("over", true)
+	}
+}
+
+func TestAHoldGoesByTheMonotonicClock(t *testing.T) {
+	for _, jump := range []time.Duration{24 * time.Hour, -24 * time.Hour} {
+		clock := clocktest.NewSystemLike()
+		g := &Gate{Clock: clock}
+		g.HoldStarts(3 * time.Minute)
+		clock.JumpWall(jump)
+		if left := g.holding(); left != 3*time.Minute {
+			t.Errorf("%v: %v left", jump, left)
+		}
+		clock.Advance(3 * time.Minute)
+		if left := g.holding(); left != 0 {
+			t.Errorf("%v: %v left at the end", jump, left)
+		}
+	}
+}

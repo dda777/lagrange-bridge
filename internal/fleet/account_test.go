@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ import (
 func newTestAccount() (*account, *clocktest.Clock, context.CancelFunc) {
 	clock := clocktest.New()
 	stopping, stop := context.WithCancel(context.Background())
-	a := &account{id: "a", fleet: &Fleet{Clock: clock, stopping: stopping}, wake: make(chan struct{}, 1)}
+	a := &account{id: "a", fleet: &Fleet{Clock: clock, stopping: stopping}, wake: make(chan struct{}, 1), log: slog.New(slog.DiscardHandler)}
 	a.setUp()
 	return a, clock, stop
 }
@@ -69,6 +70,81 @@ func TestNothingBeginsOffTheListOrWhileStopping(t *testing.T) {
 	stop()
 	if state() == engine.StateRunning {
 		t.Error("it may act while the program stops")
+	}
+}
+
+// The hold counts from the moment the list came, also if the row is taken over
+// later, or not at all because a plan is newer.
+func TestTheHoldOfAList(t *testing.T) {
+	a, clock, stop := newTestAccount()
+	defer stop()
+	row := rowWith("1")
+	row.HoldStartsMs = 60_000
+	a.plannedAt = clock.Now()
+	a.update(row, clock.Now().Add(-time.Second))
+	clock.Advance(20 * time.Second)
+	a.update(rowWith("1"), clock.Now())
+	goal := func() string { a.sync(); return a.gate.Control().Goal }
+	if goal() != "" {
+		t.Error("it may start jobs")
+	}
+	clock.Advance(39 * time.Second)
+	if goal() != "" {
+		t.Error("it may start jobs too early")
+	}
+	clock.Advance(time.Second)
+	if goal() != "1" {
+		t.Error("the hold does not end")
+	}
+	// A countdown is no news that the goroutine is woken for.
+	<-a.wake
+	row.HoldStartsMs = 1
+	a.update(row, clock.Now())
+	if len(a.wake) != 0 {
+		t.Error("woken")
+	}
+}
+
+// The api names the hold in the refusal of a start and in a plan too.
+func TestTheHoldOfAReply(t *testing.T) {
+	hold := map[string]func(a *account){
+		"refusal": func(a *account) {
+			if _, err := a.remote.Call(context.Background(), "start_job", startArgs()); !errors.Is(err, gp.ErrNotStarted) {
+				t.Error(err)
+			}
+			if !a.remote.holdUntil.IsZero() {
+				t.Error("collects are held too")
+			}
+		},
+		"plan": func(a *account) {
+			if _, err := a.askPlan(context.Background(), json.RawMessage(`{}`), json.RawMessage(`{}`)); err != nil {
+				t.Error(err)
+			}
+		},
+	}
+	for name, f := range hold {
+		a, clock, stop := newTestAccount()
+		r, _ := serverFor(t, func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/bridge/engine/plan" {
+				answer(w, 200, map[string]any{"printOrder": []any{}, "holdStartsMs": 60_000})
+				return
+			}
+			fail(w, 409, "hold", "until", clock.Now().Add(time.Minute).UnixMilli(), "holdStartsMs", 60_000)
+		})
+		a.remote.client, a.fleet.Client = r.client, r.client
+		a.update(rowWith("1"), clock.Now())
+		a.sync()
+		if a.gate.Control().Goal != "1" {
+			t.Fatal(a.gate.Control())
+		}
+		f(a)
+		if clock.Advance(59 * time.Second); a.gate.Control().Goal != "" {
+			t.Errorf("%s: no hold", name)
+		}
+		if clock.Advance(time.Second); a.gate.Control().Goal != "1" {
+			t.Errorf("%s: the hold does not end", name)
+		}
+		stop()
 	}
 }
 

@@ -472,3 +472,53 @@ func TestHealth(t *testing.T) {
 		t.Errorf("%+v", h)
 	}
 }
+
+// The engine has just been moved to the site, and the last start of the bridge's
+// own engine shows only after a while. Nothing is started before the hold ends,
+// not after a restart either, and then only what is still to be done.
+func TestMovedHereWithALostStart(t *testing.T) {
+	r := newRig(t)
+	p := r.api.pilot("acc_1", map[string]int{"7": 5, "8": 3}, "1", "2")
+	now := r.clock.Now()
+	r.api.with(func() {
+		p.holdStarts = now.Add(3 * time.Minute)
+		start := map[string]json.RawMessage{"module_id": json.RawMessage(`2`), "recipe_id": json.RawMessage(`7`), "runs": json.RawMessage(`5`)}
+		p.late, p.lateAt = []func(){func() { r.api.play(p, "start_job", start, now.Add(100*time.Second)) }}, []time.Time{now.Add(100 * time.Second)}
+	})
+	dir := t.TempDir()
+	r.start(dir)
+	r.pass(50 * time.Second)
+	r.stop()
+	r.start(dir)
+	r.until("the other work", func() bool { return p.started["8"] == 3 })
+	r.pass(2 * time.Minute)
+	r.wantStarted(p)
+	r.api.with(func() {
+		if p.heldStarts != 0 {
+			t.Errorf("%d starts were tried during the hold", p.heldStarts)
+		}
+	})
+}
+
+// A hold in the middle of the work: what is ready is collected.
+func TestAHoldOfTheAPIStopsStartsOnly(t *testing.T) {
+	r := newRig(t)
+	p := r.api.pilot("acc_1", map[string]int{"7": 10}, "1")
+	r.start(t.TempDir())
+	r.until("a start", func() bool { return p.starts == 1 })
+	var until time.Time
+	r.api.with(func() { until = r.clock.Now().Add(4 * time.Minute); p.holdStarts = until })
+	r.until("a collect", func() bool { return p.cargo["7"] == 5 })
+	r.api.with(func() {
+		if !r.clock.Now().Before(until) || p.starts != 1 {
+			t.Errorf("the collect was held too, %d starts", p.starts)
+		}
+	})
+	r.until("the goal", p.reached)
+	r.wantStarted(p)
+	r.api.with(func() {
+		if p.heldStarts > 1 { // One if the hold is younger than the last list.
+			t.Errorf("%d starts were tried during the hold", p.heldStarts)
+		}
+	})
+}

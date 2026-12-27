@@ -88,6 +88,8 @@ type apiError struct {
 	site.APIError
 	// Until and SettleAt are times of the api: no action before either.
 	Until, SettleAt time.Time
+	// HoldStarts, if set, says that only starts are refused, and for how long.
+	HoldStarts time.Duration
 }
 
 func (e *apiError) Error() string { return "the api: " + e.APIError.Error() }
@@ -166,11 +168,13 @@ func refusal(status int, data []byte) error {
 		Error    string  `json:"error"`
 		Until    float64 `json:"until"`
 		SettleAt float64 `json:"settleAt"`
+		HoldMs   float64 `json:"holdStartsMs"`
 	}
 	if json.Unmarshal(data, &reply) != nil {
 		reply.Error = ""
 	}
-	return &apiError{APIError: site.APIError{Status: status, Code: reply.Error}, Until: millis(reply.Until), SettleAt: millis(reply.SettleAt)}
+	hold := site.HoldFor(int64(min(reply.HoldMs, 1e12)))
+	return &apiError{APIError: site.APIError{Status: status, Code: reply.Error}, Until: millis(reply.Until), SettleAt: millis(reply.SettleAt), HoldStarts: hold}
 }
 
 func millis(ms float64) time.Time {
@@ -200,7 +204,7 @@ func (c *Client) Accounts(ctx context.Context) (accounts []Account, unread int, 
 	}
 	for _, row := range reply.Accounts {
 		var a Account
-		if json.Unmarshal(row, &a) != nil || a.ID == "" {
+		if site.ParseProduction(row, &a, &a.Production) != nil || a.ID == "" {
 			unread++
 			continue
 		}
@@ -226,9 +230,19 @@ func (c *Client) call(ctx context.Context, account, command string, args map[str
 	return reply, err
 }
 
-func (c *Client) plan(ctx context.Context, account string, cargo, industry json.RawMessage) (plan json.RawMessage, err error) {
+// plan also gives for how long no job may be started from now.
+func (c *Client) plan(ctx context.Context, account string, cargo, industry json.RawMessage) (plan json.RawMessage, hold time.Duration, err error) {
 	err = c.send(ctx, planTimeout, http.MethodPost, "/plan", map[string]any{"accountId": account, "cargo": cargo, "industry": industry}, &plan)
-	return plan, err
+	if err != nil {
+		return nil, 0, err
+	}
+	var says struct {
+		HoldMs *int64 `json:"holdStartsMs"`
+	}
+	if json.Unmarshal(plan, &says) != nil || says.HoldMs == nil || *says.HoldMs < 0 {
+		return nil, 0, &lostError{err: errShape}
+	}
+	return plan, site.HoldFor(*says.HoldMs), nil
 }
 
 func (c *Client) decisions(ctx context.Context, account string, decisions []site.Decision) (skipped int, err error) {

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func body(t *testing.T, r *http.Request) string {
@@ -34,13 +35,18 @@ func TestPostStateReadsProduction(t *testing.T) {
 	full := &Production{State: "running", Mode: "local", Excluded: []string{"7"}, Resume: 3, Goal: "1700"}
 	for reply, want := range map[string]*Production{
 		`{"pollMs":15000}`: nil,
-		`{"pollMs":15000,"production":{"state":"running","mode":"local","excluded":["7"],"resume":3,"goal":"1700"}}`: full,
-		`{"pollMs":15000,"production":{"state":"paused","mode":"server","excluded":[]}}`:                             {State: "paused", Mode: "server", Excluded: []string{}},
-		`{"pollMs":15000,"production":{"state":"idle","mode":"local","excluded":[],"resume":0,"goal":null}}`:         {State: "idle", Mode: "local", Excluded: []string{}},
+		`{"pollMs":15000,"production":{"state":"running","mode":"local","excluded":["7"],"resume":3,"goal":"1700","holdStartsMs":0}}`: full,
+		`{"pollMs":15000,"production":{"state":"paused","mode":"server","excluded":[],"holdStartsMs":179250}}`:                        {HoldStartsMs: 179250, State: "paused", Mode: "server", Excluded: []string{}},
+		`{"pollMs":15000,"production":{"state":"idle","mode":"local","excluded":[],"resume":0,"goal":null,"holdStartsMs":0}}`:         {State: "idle", Mode: "local", Excluded: []string{}},
 		// Not understood: nothing is allowed, and the snapshot was taken all the same.
-		`{"pollMs":15000,"production":{"state":"running","mode":"local","resume":-1}}`: nil,
-		`{"pollMs":15000,"production":{"state":5}}`:                                    nil,
-		`{"pollMs":15000,"production":null}`:                                           nil,
+		`{"pollMs":15000,"production":{"state":"running","mode":"local","resume":-1,"holdStartsMs":0}}`: nil,
+		// Whether jobs may be started is not said, or not in a form that is known.
+		`{"pollMs":15000,"production":{"state":"running","mode":"local","excluded":[],"resume":0}}`:                       nil,
+		`{"pollMs":15000,"production":{"state":"running","mode":"local","excluded":[],"resume":0,"holdStartsMs":null}}`:   nil,
+		`{"pollMs":15000,"production":{"state":"running","mode":"local","excluded":[],"resume":0,"holdStartsMs":-5}}`:     nil,
+		`{"pollMs":15000,"production":{"state":"running","mode":"local","excluded":[],"resume":0,"holdStartsMs":"soon"}}`: nil,
+		`{"pollMs":15000,"production":{"state":5,"holdStartsMs":0}}`:                                                      nil,
+		`{"pollMs":15000,"production":null}`: nil,
 	} {
 		c := fakeSite(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, reply) })
 		got, err := c.PostState(context.Background(), "t", Snapshot{})
@@ -163,11 +169,19 @@ func TestWithTokenRefreshesOnce(t *testing.T) {
 }
 
 func TestProductionSaysWhyItStopped(t *testing.T) {
-	p := parseProduction(json.RawMessage(`{"state":"paused","mode":"local","excluded":[],"resume":1,"resumedAt":5,"goal":"17","pausedBy":"goal","pausedSource":"link","waiting":[{"reason":"budget","recipe":"Capacitor","at":1700000000000}]}`))
+	p := parseProduction(json.RawMessage(`{"state":"paused","mode":"local","excluded":[],"resume":1,"resumedAt":5,"goal":"17","pausedBy":"goal","pausedSource":"link","waiting":[{"reason":"budget","recipe":"Capacitor","at":1700000000000}],"holdStartsMs":0}`))
 	if p == nil || p.PausedBy != "goal" || p.PausedSource != "link" || len(p.Waiting) != 1 || p.Waiting[0] != (Waiting{Reason: "budget", Recipe: "Capacitor"}) {
 		t.Errorf("%+v", p)
 	}
-	if p := parseProduction(json.RawMessage(`{"state":"running","mode":"local","pausedBy":null,"pausedSource":null,"waiting":[]}`)); p == nil || p.PausedBy != "" {
+	if p := parseProduction(json.RawMessage(`{"state":"running","mode":"local","pausedBy":null,"pausedSource":null,"waiting":[],"holdStartsMs":0}`)); p == nil || p.PausedBy != "" {
 		t.Errorf("%+v", p)
+	}
+}
+
+func TestHoldForNeverRunsOver(t *testing.T) {
+	for ms, want := range map[int64]time.Duration{-1: 0, 0: 0, 180_000: 3 * time.Minute, 1 << 62: maxHoldStarts} {
+		if got := HoldFor(ms); got != want {
+			t.Errorf("%d: %v", ms, got)
+		}
 	}
 }

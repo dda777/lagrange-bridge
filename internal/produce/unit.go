@@ -27,6 +27,7 @@ type Unit struct {
 	// hinted and strayed: what was said last about the flags of this run.
 	hinted  string
 	strayed bool
+	held    bool // and that starts are held
 }
 
 // Report tells the pilot, once, why production has stopped although it is on.
@@ -37,6 +38,10 @@ func (u *Unit) Report() {
 		u.Feed.Note(strayText + " (" + strings.Join(u.Gate.Only, ", ") + "), nothing is produced")
 	}
 	u.strayed = u.Gate.stray
+	if v.held && !u.held {
+		u.Feed.Note(v.why)
+	}
+	u.held = v.held
 	// A stop that is told below names the flag by itself.
 	if hint := u.Gate.hint(); hint != u.hinted {
 		if u.hinted = hint; hint != "" && v.stop == "" {
