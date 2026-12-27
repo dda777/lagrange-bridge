@@ -27,7 +27,7 @@ func TestPlanThatNeverShrinksIsBounded(t *testing.T) {
 	if n := r.game.runs(); n != 18 {
 		t.Errorf("%d runs after a reset", n)
 	}
-	r.GoalChanged()
+	r.control.Goal = "new"
 	r.produce(time.Hour)
 	if n := r.game.runs(); n != 27 {
 		t.Errorf("%d runs after a new goal", n)

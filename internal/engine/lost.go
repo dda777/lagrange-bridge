@@ -56,8 +56,8 @@ func (e *Engine) stopped(command string, now time.Time) bool {
 	return now.Before(e.stoppedUntil[command])
 }
 
-// resume ends the stops, at the pilot's step.
-func (e *Engine) resume() {
+// endStops lets the stopped commands go on.
+func (e *Engine) endStops() {
 	for command, n := range e.lostInRow {
 		if n >= e.maxLostActions() {
 			e.answered(command)

@@ -123,7 +123,8 @@ func (e *Engine) mayAct() bool {
 }
 
 // act makes one call that changes the game. The caller has asked mayAct. The
-// pilot may have paused the engine or excluded the module since the tick began.
+// pilot may have paused the engine, excluded the module or changed the goal since
+// the tick began.
 // The attempt of a start is remembered, and saved, before the call: the program
 // may end before the answer.
 func (e *Engine) act(ctx context.Context, moduleID, command string, args map[string]json.RawMessage, attempt *Attempt) result {
@@ -133,7 +134,7 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 		return result{outcome: deferred}
 	}
 	defer release()
-	if c := e.readControl(); c.State != StateRunning || c.Excluded[moduleID] {
+	if c := e.readControl(); c.State != StateRunning || c.Excluded[moduleID] || c.Goal != e.goal {
 		return result{outcome: deferred}
 	}
 	if attempt != nil {

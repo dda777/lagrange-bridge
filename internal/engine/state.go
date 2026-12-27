@@ -13,7 +13,7 @@ const StateVersion = 1
 // a job found then may have been started long before.
 const restoredFor = 24 * time.Hour
 
-// State is what must outlive the program: without it a restarted engine would
+// State belongs to one character and not to one goal. It must outlive the program: without it a restarted engine would
 // take its own jobs for foreign ones and forget what it has spent.
 type State struct {
 	Version     int
@@ -31,6 +31,9 @@ type State struct {
 	Budget       map[string]int // recipe id -> runs
 	// BudgetSet: Budget comes from a complete plan.
 	BudgetSet bool
+	// Goal and Resume are the last ones seen in Control.
+	Goal   string
+	Resume uint64
 }
 
 // Snapshot returns a copy of the state.
@@ -49,6 +52,8 @@ func (e *Engine) Snapshot() State {
 		StartedRuns:  maps.Clone(e.started),
 		Budget:       maps.Clone(e.budget),
 		BudgetSet:    e.budgetSet,
+		Goal:         e.goal,
+		Resume:       e.resumed,
 	}
 	for id, list := range e.unconfirmed {
 		if list = lostOnly(list); len(list) > 0 {
@@ -93,6 +98,7 @@ func (e *Engine) Restore(s State) {
 	e.calm, e.budgetSet = s.Calm, s.BudgetSet
 	maps.Copy(e.lostInRow, s.LostInRow)
 	maps.Copy(e.stoppedUntil, s.StoppedUntil)
+	e.goal, e.resumed = s.Goal, s.Resume
 	e.restored = true
 	e.turnBack(e.now())
 	e.saved = e.Snapshot()

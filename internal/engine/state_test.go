@@ -194,8 +194,10 @@ func TestRestoredPaceHolds(t *testing.T) {
 func TestGoalChangeKeepsOwnJobs(t *testing.T) {
 	r := newRig(t, step7(5))
 	r.tick()
-	r.GoalChanged()
-	if s := r.Snapshot(); s.Own["1"] == "" || len(s.StartedRuns) != 0 || len(s.Budget) != 0 {
+	r.control.Goal = "new"
+	r.planner.plan.Steps = nil
+	r.after(Tick)
+	if s := r.Snapshot(); s.Own["1"] == "" || len(s.StartedRuns) != 0 || len(s.Budget) != 0 || s.Goal != "new" {
 		t.Errorf("%+v", s)
 	}
 }

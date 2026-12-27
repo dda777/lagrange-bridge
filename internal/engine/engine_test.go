@@ -433,7 +433,7 @@ func TestChangedGoalReplacesTheSteps(t *testing.T) {
 	r.planner.plan.Steps = []Step{{ModuleID: "1", RecipeID: "8", Runs: 2}}
 	r.after(Tick)
 	r.wantCalls("start_job", 0)
-	r.GoalChanged()
+	r.control.Goal = "new"
 	r.after(Tick)
 	if c := r.wantCalls("start_job", 1); string(c[0].args["recipe_id"]) != "8" || len(r.steps) != 1 {
 		t.Error(c)
@@ -457,7 +457,7 @@ func TestOldStepsStayWhenThePlannerFails(t *testing.T) {
 	if r.planner.calls != calls+1 {
 		t.Errorf("%d more plans", r.planner.calls-calls)
 	}
-	r.GoalChanged()
+	r.control.Goal = "new"
 	r.after(Tick)
 	if len(r.steps) != 0 {
 		t.Error("the steps of the old goal stay")

@@ -91,6 +91,13 @@ type Control struct {
 	State string
 	// Excluded holds the ids of the modules the engine must leave alone.
 	Excluded map[string]bool
+	// Goal names the version of the goal, in every state. When it differs from
+	// the last one, the budget and the plan start anew.
+	Goal string
+	// Resume is a counter: the caller increases it when the pilot asks to go on.
+	// That ends the stops after lost actions and has a spent budget reported
+	// again. A change of State does neither.
+	Resume uint64
 }
 
 type Clock interface{ Now() time.Time }
@@ -107,8 +114,8 @@ type Config struct {
 	HoldFor time.Duration
 	// MaxLostActions is how many calls of one command (start_job, collect_output
 	// or stack_all) in a row may bring no answer before that command stops for
-	// LostActionsPause. The pilot ends the stop sooner by a change of
-	// Control.State or of the goal. The defaults are 3 and 10 min.
+	// LostActionsPause. A change of Control.Goal or Control.Resume ends the stop
+	// sooner. The defaults are 3 and 10 min.
 	MaxLostActions   int
 	LostActionsPause time.Duration
 	// A goal may start at most planned runs * BudgetFactor + BudgetSlack of a
@@ -191,6 +198,8 @@ type Engine struct {
 	idle          bool      // no more actions in this tick
 	halted        bool      // no more calls in this tick
 	state         string    // of the last Control
+	goal          string    // of the last Control
+	resumed       uint64    // the highest Control.Resume seen
 	lastTick      time.Time // when it ended
 	failures      map[string]int
 	alerted       map[string]time.Time
@@ -232,13 +241,24 @@ func (e *Engine) resetTimers() {
 	e.watched = map[string]seenJob{}
 }
 
-// GoalChanged drops the steps of the old goal; the next tick asks for a plan.
-func (e *Engine) GoalChanged() {
-	e.init()
-	e.dropPlan()
-	e.resume()
-	e.clearBudget()
-	e.save()
+// follow takes over what the pilot changed since the last tick.
+func (e *Engine) follow(c Control) {
+	if c.Goal != e.goal {
+		e.goal = c.Goal
+		e.dropPlan()
+		e.endStops()
+		e.clearBudget()
+	}
+	if c.Resume > e.resumed {
+		e.resumed = c.Resume
+		e.endStops()
+		clear(e.spent)
+	}
+	// While nobody watched, the pilot may have done anything.
+	if e.state != StateRunning && c.State != e.state {
+		e.dropPlan()
+	}
+	e.state = c.State
 }
 
 // dropPlan makes the engine plan before the next start.
@@ -252,10 +272,10 @@ func (e *Engine) fresh(now time.Time) bool {
 }
 
 func (e *Engine) readControl() Control {
-	control := Control{State: StateIdle}
-	if e.Control != nil {
-		control = e.Control()
+	if e.Control == nil {
+		return Control{State: StateIdle, Goal: e.goal}
 	}
+	control := e.Control()
 	if control.State != StateRunning && control.State != StatePaused {
 		control.State = StateIdle
 	}
@@ -275,13 +295,7 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 		e.lastTick = e.now()
 	}()
 	control := e.readControl()
-	if e.state != "" && e.state != control.State {
-		e.resume()
-		if e.state != StateRunning {
-			e.dropPlan()
-		}
-	}
-	e.state = control.State
+	e.follow(control)
 	running := control.State == StateRunning
 	e.wasIdle = e.wasIdle || !running
 	for id, excluded := range control.Excluded {

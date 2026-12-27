@@ -24,12 +24,8 @@ func TestClientThatLosesEveryStart(t *testing.T) {
 
 func TestLostActionsStopEndsWhenThePilotSteps(t *testing.T) {
 	for name, act := range map[string]func(*rig){
-		"control": func(r *rig) {
-			r.control.State = StatePaused
-			r.after(Tick)
-			r.control.State = StateRunning
-		},
-		"goal": func(r *rig) { r.GoalChanged() },
+		"resume": func(r *rig) { r.control.Resume++ },
+		"goal":   func(r *rig) { r.control.Goal = "new" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, step7(5))

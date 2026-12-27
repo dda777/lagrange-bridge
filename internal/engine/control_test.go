@@ -1,0 +1,105 @@
+package engine
+
+import (
+	"testing"
+	"time"
+)
+
+func TestFlappingControlDoesNotEndAStop(t *testing.T) {
+	for _, off := range []string{StatePaused, StateIdle} {
+		r := newRig(t, step7(5))
+		for range 1000 {
+			r.game.on("start_job", lost(nil))
+		}
+		for range 30 {
+			r.control.State = off
+			r.next(Tick)
+			r.control.State = StateRunning
+			r.run(2*time.Minute - Tick)
+		}
+		starts := r.game.all("start_job")
+		for i, first := range starts {
+			n := 0
+			for _, c := range starts[i:] {
+				if c.at.Sub(first.at) < 10*time.Minute {
+					n++
+				}
+			}
+			if n > 3 {
+				t.Errorf("%s: %d starts within 10 min", off, n)
+			}
+		}
+	}
+}
+
+func TestResumeEndsTheStopOnce(t *testing.T) {
+	r := newRig(t, step7(5))
+	for range 1000 {
+		r.game.on("start_job", lost(nil))
+	}
+	r.tick()
+	r.run(5 * time.Minute)
+	r.wantCalls("start_job", 3)
+	r.control.Resume = 7
+	r.run(3 * Tick)
+	r.wantCalls("start_job", 4)
+	r.run(4 * time.Minute)
+	r.wantCalls("start_job", 6)
+	r.restart()
+	r.run(4 * time.Minute)
+	r.wantCalls("start_job", 6) // The same press does not count again.
+	if s := r.Snapshot(); s.Resume != 7 {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestResumeReportsASpentBudgetAgain(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.tick()
+	r.produce(time.Hour)
+	r.wantKind(BudgetSpent, 1)
+	r.control.Resume++
+	r.produce(time.Hour)
+	r.wantKind(BudgetSpent, 2)
+	if n := r.game.runs(); n != 9 {
+		t.Errorf("%d runs", n)
+	}
+}
+
+func TestGoal(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.control.Goal = "a"
+	r.tick()
+	r.produce(time.Hour)
+	if n := r.game.runs(); n != 9 {
+		t.Fatalf("%d runs", n)
+	}
+	// Neither a restart nor the same goal resets the budget.
+	r.restart()
+	r.produce(time.Hour)
+	if n := r.game.runs(); n != 9 || r.Snapshot().Goal != "a" {
+		t.Errorf("%d runs after a restart", n)
+	}
+	// A goal changed while the program was off does.
+	r.restart()
+	r.control.Goal = "b"
+	r.produce(time.Hour)
+	if n := r.game.runs(); n != 18 {
+		t.Errorf("%d runs after a new goal", n)
+	}
+	r.control.Goal = ""
+	r.produce(time.Hour)
+	r.control.Goal = "b"
+	r.produce(time.Hour)
+	if n := r.game.runs(); n != 36 {
+		t.Errorf("%d runs after an empty goal", n)
+	}
+}
+
+func TestGoalChangedBeforeAnActionStopsIt(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.on("list_recipes", answer{raw: `{"recipes":[{"recipe_id":7,"max_runs":9,"runs_covered":9}]}`, then: func() { r.control.Goal = "b" }})
+	r.tick()
+	r.wantCalls("list_recipes", 1)
+	r.wantCalls("start_job", 0)
+}
