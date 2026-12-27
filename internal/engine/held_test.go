@@ -169,3 +169,36 @@ func TestPlanThatDidNotCountOnAJobIsCorrected(t *testing.T) {
 		}
 	}
 }
+
+func TestCorrectedPlanIsFollowedByANewOne(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.tick()
+	all := r.game.modules
+	r.game.modules = all[1:]
+	r.planner.plan.Steps = []Step{on("2", 5)}
+	r.asked = time.Time{}
+	r.next(Tick)
+	r.game.modules = all
+	r.asked, r.replanDue = r.clock.now, false
+	r.next(Tick)
+	if !r.replanDue {
+		t.Error("no plan is due")
+	}
+}
+
+// A job that was given up is in the next plan by right.
+func TestPlanAfterAGivenUpJobIsNotCorrected(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.tick()
+	r.game.modules = r.game.modules[1:]
+	r.run(20 * time.Minute)
+	if len(r.uncounted) != 1 {
+		t.Fatalf("%+v", r.uncounted)
+	}
+	r.run(20 * time.Minute)
+	if len(r.givenUp()) != 1 || len(r.uncounted) != 0 {
+		t.Errorf("%+v", r.uncounted)
+	}
+}

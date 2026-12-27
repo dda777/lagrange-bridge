@@ -69,3 +69,14 @@ func TestOtherModulesWorkWhileOneIsUnknown(t *testing.T) {
 		t.Error(c)
 	}
 }
+
+// One recipe could start a few runs, and then the game does not know the module.
+func TestNothingStartsInAModuleTheGameDoesNotKnow(t *testing.T) {
+	r := newRig(t, step7(5), recipe8(1))
+	r.game.recipes["7"] = recipe{covered: 2, maxRuns: 9}
+	r.once()
+	r.game.on("list_recipes", answer{raw: `{"recipes":[{"recipe_id":7,"max_runs":9,"runs_covered":2}]}`}, answer{raw: gameError("unknown_module", "")})
+	r.next(Tick)
+	r.wantCalls("list_recipes", 2)
+	r.wantCalls("start_job", 0)
+}
