@@ -10,7 +10,8 @@ Status: early version, read-only, no binary releases yet (install from source).
 ## What it can do to your game
 
 It only reads. These are the three game commands this version sends, all without
-arguments: `list_industry`, `list_cargo`, `get_ship_state`.
+arguments: `list_industry`, `list_cargo`, `get_ship_state`. It asks for them
+with `--groups industry,cargo,ship,nav,api`.
 
 The allow list compiled into the program
 ([internal/allow/allow.go](internal/allow/allow.go)) also permits these read
@@ -27,7 +28,8 @@ jobs is planned and will need you to opt in.
 The other ways the bridge starts `ghostprotocol`:
 
 - `list`, to see whether a game client is running;
-- `events`, subscribed to `industry_job_ready` and `server_shutdown` only
+- `events`, subscribed to `industry_job_ready` and `server_shutdown` only, with
+  `--groups industry,messages`, the two groups those events belong to
   ([internal/allow/events.go](internal/allow/events.go));
 - `pair --scopes observe`, when you run `lagrange-bridge pair`
   (`observe,industry,cargo` with `--produce`).
@@ -241,9 +243,11 @@ more uncompressed and stops compressing until you restart it.
   exits with code 3.
 - Events are delivered at least once. If the reply to a snapshot is lost, a few
   lines of the feed may appear twice.
-- I have not yet checked the format of the `ghostprotocol events` stream against
-  the live game. Lines the bridge does not understand are skipped and counted in
-  the journal.
+- I checked the `ghostprotocol events` stream against the live game on
+  27 December 2026. An `industry_job_ready` line is one JSON object with
+  `event`, `time` (Unix seconds) and `payload`. I have not seen a live
+  `server_shutdown` line yet. Lines the bridge does not understand are skipped
+  and counted in the journal.
 - A snapshot may be at most 1 MB as JSON and 250 KB as sent. Cargo totals that
   do not fit are left out, then an industry reply that does not fit. The totals
   hold at most 2000 item types, the ones with the largest quantity.
