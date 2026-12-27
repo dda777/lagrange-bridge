@@ -49,7 +49,7 @@ type Decision struct {
 	Runs     int    `json:"runs,omitempty"`
 	// Reason says what a decision of kind waiting_pilot waits for.
 	Reason string `json:"reason,omitempty"`
-	Text     string `json:"text"`
+	Text   string `json:"text"`
 }
 
 // The most the site takes of decisions in one request, and of their texts.
