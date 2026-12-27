@@ -154,9 +154,11 @@ type Config struct {
 	// DefaultOutOfSightFor if not set, and at least UnconfirmedFor.
 	OutOfSightFor time.Duration
 	// GoneAfter is how many good readings in a row must show a module without its
-	// unfinished job before the job counts as cancelled. As many must show the module
-	// of a start without an answer free before its work may start again, and as many without a module are needed to give up what is in it.
-	// DefaultGoneAfter if not set.
+	// job, finished or not, before the job counts as collected or cancelled. As many
+	// must show the module of a start without an answer free before its work may start
+	// again, and as many without a module are needed to give up what is in it. They
+	// are counted and not timed: Tick is not meant to be called much more often than
+	// every Tick. DefaultGoneAfter if not set.
 	GoneAfter int
 	// MaxChecksPerTick is how many calls of list_recipes a tick may make. The steps
 	// of the plan take turns. DefaultMaxChecksPerTick if not set.

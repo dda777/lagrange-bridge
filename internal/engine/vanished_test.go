@@ -111,6 +111,10 @@ func TestVanishedModuleComesBackWithoutTheJob(t *testing.T) {
 	r.run(time.Minute)
 	r.game.modules = all
 	r.put("3", "")()
+	r.run((DefaultGoneAfter - 1) * Tick)
+	if len(r.Snapshot().Jobs) != 1 {
+		t.Error("forgotten too early")
+	}
 	r.after(Tick)
 	r.game.modules = all[:2]
 	stuck := len(r.kinds(Stuck))

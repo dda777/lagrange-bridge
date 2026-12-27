@@ -49,6 +49,9 @@ func TestLostCollectIsConfirmedByState(t *testing.T) {
 	r.after(TAct)
 	r.wantKind(Collected, 0)
 	r.after(TCalm)
+	r.after(Tick)
+	r.wantKind(Collected, 0) // One reading, or two, may lack a job that is there.
+	r.after(Tick)
 	r.wantKind(Collected, 1)
 	r.wantCalls("collect_output", 1)
 }

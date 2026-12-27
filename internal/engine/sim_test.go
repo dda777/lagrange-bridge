@@ -119,7 +119,7 @@ type simStats struct {
 	longForfeited                                                           int // still running when the window from the first missing reading ended
 	handMade, claimed, blanks, lostBlanks, lags, pauses, naps, goals        int
 	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
-	barredLate, foreignAway, foreignBlanks, corrected                       int
+	barredLate, foreignAway, foreignBlanks, corrected, overBlanks           int
 }
 
 type sim struct {
@@ -333,23 +333,20 @@ func (s *sim) sameByHand(m *simModule) {
 }
 
 // lacks decides whether a reading lists the module without its job, whoever started
-// it. Never more than two in a row do, and only while the job runs, by the last reading
-// too: GoneAfter prove that it is not there, or that a lost start has not made it, and
-// a finished job that is lacking was collected.
-func (s *sim) lacks(m *simModule) bool {
+// it, whether the job runs, is paused or finished. Never more than two in a row do:
+// GoneAfter prove that it is not there, or that a lost start has not made it. back:
+// there was no reading of the module just before, and more often then they lack it.
+func (s *sim) lacks(m *simModule, back bool) bool {
 	j := m.job
 	if j == nil {
-		return false
-	}
-	running := !j.paused && j.end.Sub(s.time) > 15*time.Second
-	if j.read {
-		running = running && !j.readPaused && j.end.Sub(j.readEnd).Abs() < time.Second
-	}
-	if !running {
 		m.blank = 0
 		return false
 	}
-	if p := map[bool]float64{true: 0.01, false: 0.1}[j.read]; m.blank == 0 && m.shown && s.chance(p) {
+	p := 0.01
+	if back || !j.read {
+		p = 0.1
+	}
+	if m.blank == 0 && m.shown && s.chance(p) {
 		m.blank, m.shown = 1+s.rnd.Intn(2), false
 	}
 	if m.blank == 0 {
@@ -357,6 +354,9 @@ func (s *sim) lacks(m *simModule) bool {
 	}
 	m.blank--
 	s.stats.blanks++
+	if j.paused || !j.end.After(s.time) {
+		s.stats.overBlanks++
+	}
 	if j.lost && !j.read {
 		s.stats.lostBlanks++
 	}
@@ -660,11 +660,13 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 				if m.missed.IsZero() {
 					m.missed = s.time
 				}
+				m.blank, m.shown = 0, true // The next ones are another row.
 				continue
 			}
+			back := !m.missed.IsZero() || s.gapAt.Equal(s.time)
 			m.missed = time.Time{}
 			job := "null"
-			if m.job != nil && !s.lacks(m) {
+			if m.job != nil && !s.lacks(m, back) {
 				job, m.shown = s.jobJSON(m.job), true
 				m.job.read, m.job.readEnd, m.job.readPaused = true, m.job.end, m.job.paused
 				m.job.told, m.job.once = true, true

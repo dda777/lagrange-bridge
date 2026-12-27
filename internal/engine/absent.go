@@ -1,9 +1,6 @@
 package engine
 
-import (
-	"encoding/json"
-	"time"
-)
+import "encoding/json"
 
 func (e *Engine) goneAfter() int {
 	if e.Config.GoneAfter > 0 {
@@ -13,11 +10,12 @@ func (e *Engine) goneAfter() int {
 }
 
 // absent is called when the module is listed without a job. It reports whether a
-// known job is still counted on in it: a reading may lack an unfinished job
-// that is there in the next one. A finished one was collected by somebody.
-func (e *Engine) absent(moduleID string, now time.Time) bool {
+// known job is still counted on in it: a reading may lack a job that is there in the
+// next one. That it is finished, or should be by now, makes no difference: it may
+// not be collected, or it was paused while nobody looked.
+func (e *Engine) absent(moduleID string) bool {
 	known, ok := e.jobs[moduleID]
-	if !ok || known.GivenUp || e.lacking[moduleID] == 0 && e.over(moduleID, known, now) {
+	if !ok || known.GivenUp {
 		return false
 	}
 	if e.lacking[moduleID]++; e.lacking[moduleID] < e.goneAfter() {
@@ -25,19 +23,6 @@ func (e *Engine) absent(moduleID string, now time.Time) bool {
 	}
 	e.replanDue = true
 	return false
-}
-
-// over reports whether the job is known to be finished. That of a job not read
-// yet, or paused, is not known.
-func (e *Engine) over(moduleID string, known KnownJob, now time.Time) bool {
-	if !known.Read || known.State == jobPaused {
-		return false
-	}
-	due := known.Due.Add(dueDrift)
-	if was, ok := e.seen[moduleID]; ok && was.ID == known.JobID {
-		due = was.due()
-	}
-	return known.State == jobReady || !now.Before(due)
 }
 
 // withJob puts the job we count on into the entry of a module that lacks it.
