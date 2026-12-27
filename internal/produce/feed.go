@@ -20,7 +20,8 @@ const (
 
 // Feed keeps the decisions until the site has them, and tells the pilot here.
 type Feed struct {
-	Post  func(ctx context.Context, decisions []site.Decision) error
+	// Post gives how many of the decisions the site skipped.
+	Post  func(ctx context.Context, decisions []site.Decision) (skipped int, err error)
 	Clock wallclock.Clock
 	// Note writes a line to the journal and the screen.
 	Note func(text string)
@@ -29,6 +30,9 @@ type Feed struct {
 	// next is when the site may be asked again.
 	next time.Time
 	last *Decision
+	// alone is how many of the oldest are sent one by one: the site refused
+	// them together.
+	alone int
 }
 
 // Add queues a decision; the oldest makes way for one too many.
@@ -61,24 +65,46 @@ func cut(s string) string {
 }
 
 // Flush sends one batch if it is time. The rest and what the site could not take
-// now stay queued.
+// now stay queued. A batch with a line the site refuses is sent again line by
+// line, so that only that line is lost.
 func (f *Feed) Flush(ctx context.Context) {
 	now := f.Clock.Now()
 	if len(f.queue) == 0 || now.Before(f.next) {
 		return
 	}
 	f.next = now.Add(flushEvery)
-	batch := slices.Clone(f.queue[:min(len(f.queue), site.MaxDecisions)])
-	err := f.Post(ctx, batch)
-	switch status := site.StatusOf(err); {
-	case status == http.StatusTooManyRequests:
-		f.next = now.Add(busyFor)
-		return
-	case status >= 400 && status < 500 && status != http.StatusUnauthorized:
-		// It will never take them, and the ones after them must not wait.
-		f.Note("the site refused the decisions: " + err.Error())
-	case err != nil:
-		return
+	for len(f.queue) > 0 {
+		n := min(len(f.queue), site.MaxDecisions)
+		if f.alone > 0 {
+			n = 1
+		}
+		batch := slices.Clone(f.queue[:n])
+		skipped, err := f.Post(ctx, batch)
+		switch status := site.StatusOf(err); {
+		case status == http.StatusTooManyRequests:
+			f.next = now.Add(busyFor)
+			return
+		case status == http.StatusBadRequest && n > 1:
+			f.alone = n
+			continue
+		case status == http.StatusBadRequest:
+			f.Note(fmt.Sprintf("the site refused a decision, it is dropped (%s: %s): %v", batch[0].Kind, batch[0].Text, err))
+		case status >= 400 && status < 500 && status != http.StatusUnauthorized:
+			// It will never take them, and the ones after them must not wait.
+			f.Note("the site refused the decisions: " + err.Error())
+		case err != nil:
+			return
+		case skipped > 0:
+			f.Note(fmt.Sprintf("warning: the site skipped %d decisions of a kind it does not know", skipped))
+		}
+		f.queue = slices.Delete(f.queue, 0, n)
+		if f.alone == 0 {
+			return
+		}
+		f.alone--
+		if f.alone == 0 {
+			return
+		}
 	}
-	f.queue = slices.Delete(f.queue, 0, len(batch))
+	f.alone = 0
 }

@@ -29,6 +29,7 @@ func (l *Loop) prepare() {
 	if l.Produce != nil {
 		l.Produce.Feed.Note = func(text string) { l.note("production", text, "") }
 		l.Produce.Caller.Before = l.keepStatusFresh
+		l.Produce.Gate.Stale = l.stale
 	}
 	if l.Calls != nil {
 		l.Calls.Note = func(text string) { l.note("calls", text, "") }
@@ -41,9 +42,10 @@ func (l *Loop) gameReady() bool {
 }
 
 // nextWork is when the engine is due. ok is false while there is none or it has
-// to wait for the bridge to find the game open again.
+// to wait: for the bridge to find the game open again, or for the site's answer
+// to a snapshot it asked for.
 func (l *Loop) nextWork() (at time.Time, ok bool) {
-	if l.Produce == nil || l.Produce.Engine == nil || l.Produce.Engine.Reads() && !l.gameReady() {
+	if l.Produce == nil || l.Produce.Engine == nil || l.Produce.Gate.Held() || l.Produce.Engine.Reads() && !l.gameReady() {
 		return time.Time{}, false
 	}
 	return l.Produce.Engine.Next(), true
@@ -60,7 +62,7 @@ func (l *Loop) work(ctx context.Context) {
 	}
 	if reading != nil {
 		result := l.classify(ctx, "list_industry", reading.Reply, reading.Err)
-		_, _, ok := l.takeIndustry(ctx, reading.Reply, result)
+		_, _, ok := l.takeIndustry(ctx, reading.Reply, result, reading.At)
 		if ok {
 			l.engineRead = reading.At
 		} else {

@@ -24,12 +24,25 @@ type Unit struct {
 	Engine *Local
 
 	stop string // the stop reported last
+	// hinted and strayed: what was said last about the flags of this run.
+	hinted  string
+	strayed bool
 }
 
 // Report tells the pilot, once, why production has stopped although it is on.
 func (u *Unit) Report() {
 	u.Gate.CheckLink(linkFor)
 	v := u.Gate.verdict()
+	if u.Gate.stray && !u.strayed {
+		u.Feed.Note(strayText + " (" + strings.Join(u.Gate.Only, ", ") + "), nothing is produced")
+	}
+	u.strayed = u.Gate.stray
+	// A stop that is told below names the flag by itself.
+	if hint := u.Gate.hint(); hint != u.hinted {
+		if u.hinted = hint; hint != "" && v.stop == "" {
+			u.Feed.Note(hint)
+		}
+	}
 	if v.stop == "" {
 		if u.stop != "" && v.why == "" {
 			u.Feed.Note("goes on")
@@ -54,7 +67,7 @@ func (u *Unit) Name() string {
 func (u *Unit) Status() *Status {
 	s := u.Gate.status()
 	s.Last = u.Feed.last
-	if u.Engine != nil && u.Gate.verdict().why == "" {
+	if u.Engine != nil && u.Gate.verdict().why == "" && !u.Gate.stray {
 		s.Engine = u.Engine.waiting()
 	}
 	return &s
@@ -96,7 +109,10 @@ func NewLocal(caller *Caller, planner *Planner, feed *Feed, saved engine.State, 
 // Tick lets the engine work once. It returns the engine's reading of the
 // industry, or nil if it made none, and whether some call brought no answer.
 func (l *Local) Tick(ctx context.Context) (reading *Reading, silent bool) {
-	l.gate.CheckLink(linkFor)
+	// The link is read before anything is decided, so that a keyring that keeps
+	// the bridge waiting cancels the action.
+	l.gate.fresh()
+	l.gate.CheckLink(0)
 	l.caller.begin()
 	// Its error says no more than the reading does.
 	_, _ = l.engine.Tick(ctx)

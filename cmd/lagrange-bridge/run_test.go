@@ -28,7 +28,15 @@ func TestMain(m *testing.M) {
 		fakeGP(os.Args[1:])
 		return
 	}
-	os.Exit(m.Run())
+	// The locks of the games of the tests stay out of the real folder.
+	dir, err := os.MkdirTemp("", "locks")
+	if err != nil {
+		panic(err)
+	}
+	gameLocks = dir
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 func fakeGP(args []string) {

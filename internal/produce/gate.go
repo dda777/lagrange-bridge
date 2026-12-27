@@ -23,6 +23,9 @@ const (
 	SiteSilence = 2 * time.Minute
 	// linkFor is how long a look at the link holds between two actions.
 	linkFor = 15 * time.Second
+	// slowLink is how long the stored link may take to read before what was
+	// decided ahead of it is too old to be acted on.
+	slowLink = 10 * time.Second
 	// ScopeProduce is what the link needs to act.
 	ScopeProduce = "bridge:produce"
 )
@@ -43,6 +46,14 @@ type Gate struct {
 	// Scope is what the stored link may do.
 	Scope func() ([]string, error)
 	Clock wallclock.Clock
+	// Stale, if set, tells that the site has said something changed and the new
+	// state has not arrived yet.
+	Stale func() bool
+
+	// stalled: the link took too long to read since the last call of fresh.
+	stalled bool
+	// stray: none of the ids of Only is a module the game lists.
+	stray bool
 
 	linked   bool
 	linkedAt time.Time
@@ -75,7 +86,37 @@ func (g *Gate) CheckLink(maxAge time.Duration) {
 	if now := g.Clock.Now(); g.linkedAt.IsZero() || wallclock.Since(now, g.linkedAt) >= maxAge {
 		scope, err := g.Scope()
 		g.linked, g.linkedAt = err == nil && slices.Contains(scope, ScopeProduce), now
+		// A locked keyring can hold this up for as long as the pilot is away.
+		g.stalled = g.stalled || wallclock.Since(g.Clock.Now(), now) > slowLink
 	}
+}
+
+// fresh starts a new decision: what was slow before it does not count.
+func (g *Gate) fresh() { g.stalled = false }
+
+// Held tells that nothing is to be done until the site has been asked again. A
+// site that stays silent is another matter: see SiteSilence.
+func (g *Gate) Held() bool {
+	return g.Stale != nil && g.Stale() && wallclock.Since(g.Clock.Now(), g.heardAt) < SiteSilence
+}
+
+// Listed takes the ids of the modules of a reading.
+func (g *Gate) Listed(ids []string) {
+	g.stray = len(g.Only) > 0 && !slices.ContainsFunc(g.Only, func(id string) bool { return slices.Contains(ids, id) })
+}
+
+// hint names the flag to change if this bridge was started for another engine
+// than the site is set to.
+func (g *Gate) hint() string {
+	switch {
+	case !g.Local || g.site == nil || g.site.Mode == g.Engine:
+		return ""
+	case g.site.Mode == site.ModeLocal:
+		return "the site is set to run the engine in the bridge: add --engine local to `lagrange-bridge run --produce`"
+	case g.site.Mode == site.ModeServer:
+		return "the site is set to run the engine itself: remove --engine local from `lagrange-bridge run --produce`"
+	}
+	return ""
 }
 
 // deny remembers that the game refused an action for lack of a scope.
@@ -117,11 +158,17 @@ func (g *Gate) verdict() verdict {
 	case g.site == nil:
 		return idle("the site has not said whether to produce", "")
 	case g.site.State != site.StateRunning && g.site.State != site.StatePaused:
+		if hint := g.hint(); hint != "" {
+			return idle("off on the site; "+hint, "")
+		}
 		return idle("off on the site", "")
 	case g.site.Mode != g.Engine:
-		return idle(mismatch(g.site.Mode, g.Engine), engine.Errors)
+		if hint := g.hint(); hint != "" {
+			return idle(hint, engine.Errors)
+		}
+		return idle("the site asks for an engine this bridge does not know", engine.Errors)
 	case g.site.State == site.StatePaused, g.halted:
-		return verdict{engine.StatePaused, "", "paused on the site", ""}
+		return verdict{engine.StatePaused, "", pausedWhy(g.site), ""}
 	case g.denied:
 		return verdict{engine.StatePaused, "", "the game did not permit an action: run `lagrange-bridge pair --produce`, click Allow in the game, then press continue on the site", engine.Errors}
 	case wallclock.Since(g.Clock.Now(), g.heardAt) >= SiteSilence:
@@ -132,16 +179,31 @@ func (g *Gate) verdict() verdict {
 	return verdict{engine.StateRunning, g.site.Goal, "", ""}
 }
 
-func mismatch(onSite, here string) string {
-	if here == site.ModeLocal {
-		return fmt.Sprintf("the site is set to run the engine itself (mode %.20q), this bridge was started with --engine local: only one of them may produce", onSite)
+// pausedWhy tells why the site has paused production.
+func pausedWhy(p *site.Production) string {
+	if p.State != site.StatePaused || p.PausedBy != "goal" {
+		return "paused on the site"
 	}
-	return fmt.Sprintf("the site expects the engine in the bridge (mode %.20q), this bridge was started without --engine local", onSite)
+	const next = ", look at it and press continue on the site"
+	switch p.PausedSource {
+	case "agent":
+		return "paused: the plan was changed by an agent" + next
+	case "link":
+		return "paused: the plan was changed from a link, an import or an old tab" + next
+	case "quarantine":
+		return "paused: the plan was changed from a sign-in added less than a day ago, check that it was you before you press continue on the site"
+	}
+	return "paused: the plan was changed" + next
 }
 
 // Control is what the engine may do now.
 func (g *Gate) Control() engine.Control {
 	v := g.verdict()
+	// The engine asks again right before an action: a poll that came during its
+	// tick stops it there.
+	if v.state == engine.StateRunning && g.Held() {
+		v.state, v.goal = engine.StatePaused, ""
+	}
 	c := engine.Control{State: v.state, Goal: v.goal, Excluded: map[string]bool{}, Only: g.Only}
 	if g.site != nil {
 		c.Resume = g.site.Resume
@@ -167,6 +229,13 @@ func (g *Gate) may(command, moduleID string) error {
 		return off(v.why)
 	case v.why != "" && (command != "collect_output" || g.Engine != site.ModeLocal):
 		return off(v.why)
+	case g.Engine == site.ModeLocal && g.Held():
+		return off("the site has a change this bridge has not heard yet")
+	case g.stalled:
+		return off("the stored link took too long to read")
+	// Stacking has no module: it would change the whole cargo.
+	case len(g.Only) > 0 && command == "stack_all":
+		return off("--only: the cargo is not stacked")
 	case moduleID != "" && len(g.Only) > 0 && !slices.Contains(g.Only, moduleID):
 		return off("the module is not among those of --only")
 	}
@@ -176,6 +245,7 @@ func (g *Gate) may(command, moduleID string) error {
 // Serve gives a reason not to execute a call of the site's server. Readings need
 // all but the site's state: it reaches the bridge later than the first call.
 func (g *Gate) Serve(_ context.Context, command string) error {
+	g.fresh()
 	if class, _ := allow.ClassOf(command); class == allow.Produce {
 		if g.Engine != site.ModeServer {
 			return off("this bridge runs the engine itself")
@@ -200,9 +270,11 @@ type Status struct {
 	Local   string `json:"local"`
 	Site    string `json:"site"`
 	// Engine is what is done now, or why nothing is.
-	Engine string    `json:"engine"`
-	Only   []string  `json:"only,omitempty"`
-	Last   *Decision `json:"last,omitempty"`
+	Engine string   `json:"engine"`
+	Only   []string `json:"only,omitempty"`
+	// Waiting holds the stops the site knows of that only the pilot can end.
+	Waiting []string  `json:"waiting,omitempty"`
+	Last    *Decision `json:"last,omitempty"`
 }
 
 // Decision is the latest line of the feed.
@@ -230,6 +302,9 @@ func (g *Gate) status() Status {
 	}
 	if g.site != nil {
 		s.Site = fmt.Sprintf("%.20s, mode %.20s", g.site.State, g.site.Mode)
+		for _, w := range g.site.Waiting {
+			s.Waiting = append(s.Waiting, waitingText(w))
+		}
 	}
 	v := g.verdict()
 	switch {
@@ -237,10 +312,24 @@ func (g *Gate) status() Status {
 		s.Engine = "collecting only: " + v.why
 	case v.why != "":
 		s.Engine = "not producing: " + v.why
+	case g.stray:
+		s.Engine = "not producing: " + strayText
 	default:
 		s.Engine = "producing"
 	}
 	return s
+}
+
+const strayText = "none of the ids of --only is a module the game lists"
+
+func waitingText(w site.Waiting) string {
+	switch {
+	case w.Reason == engine.ReasonBudget && w.Recipe != "":
+		return fmt.Sprintf("waiting for you: budget for %.100s", w.Recipe)
+	case w.Reason == engine.ReasonAway:
+		return "waiting for you: another ship"
+	}
+	return "waiting for you"
 }
 
 func (g *Gate) where() string {

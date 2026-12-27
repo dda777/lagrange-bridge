@@ -64,8 +64,13 @@ func TestProductionRequests(t *testing.T) {
 			t.Errorf("%v %s %s", err, path, got)
 		}
 	}
-	check(c.PostDecisions(ctx, "tok", []Decision{{At: 5, Kind: "started", ModuleID: "7", Recipe: "Lens", Runs: 2, Text: "started"}, {At: 6, Kind: "no_plan", Text: "x"}}),
-		"/bridge/decisions", `{"decisions":[{"at":5,"kind":"started","moduleId":"7","recipe":"Lens","runs":2,"text":"started"},{"at":6,"kind":"no_plan","text":"x"}]}`)
+	answer = `{"ok":true,"stored":1,"skipped":1}`
+	reply, err := c.PostDecisions(ctx, "tok", []Decision{{At: 5, Kind: "started", ModuleID: "7", Recipe: "Lens", Runs: 2, Text: "started"}, {At: 6, Kind: "no_plan", Text: "x"}})
+	check(err, "/bridge/decisions", `{"decisions":[{"at":5,"kind":"started","moduleId":"7","recipe":"Lens","runs":2,"text":"started"},{"at":6,"kind":"no_plan","text":"x"}]}`)
+	if reply.Stored != 1 || reply.Skipped != 1 {
+		t.Errorf("%+v", reply)
+	}
+	answer = `{"ok":true}`
 	check(c.PostResult(ctx, "tok", "AAAAAAAAAAAAAAAAAAAAAA", CallResult{Reply: json.RawMessage(`{}`), Kind: "expired"}),
 		"/bridge/calls/AAAAAAAAAAAAAAAAAAAAAA/result", `{"reply":{},"kind":"expired"}`)
 	answer = `{"printOrder":[]}`
@@ -154,5 +159,15 @@ func TestWithTokenRefreshesOnce(t *testing.T) {
 		if StatusOf(err) != c.status || !slices.Equal(used, c.used) {
 			t.Errorf("%s: %v %q", name, err, used)
 		}
+	}
+}
+
+func TestProductionSaysWhyItStopped(t *testing.T) {
+	p := parseProduction(json.RawMessage(`{"state":"paused","mode":"local","excluded":[],"resume":1,"resumedAt":5,"goal":"17","pausedBy":"goal","pausedSource":"link","waiting":[{"reason":"budget","recipe":"Capacitor","at":1700000000000}]}`))
+	if p == nil || p.PausedBy != "goal" || p.PausedSource != "link" || len(p.Waiting) != 1 || p.Waiting[0] != (Waiting{Reason: "budget", Recipe: "Capacitor"}) {
+		t.Errorf("%+v", p)
+	}
+	if p := parseProduction(json.RawMessage(`{"state":"running","mode":"local","pausedBy":null,"pausedSource":null,"waiting":[]}`)); p == nil || p.PausedBy != "" {
+		t.Errorf("%+v", p)
 	}
 }

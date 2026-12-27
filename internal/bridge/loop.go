@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/gp"
@@ -102,7 +103,12 @@ type Loop struct {
 	// Calls takes the calls the site's server sends; nil means they are ignored.
 	Calls *remote.Calls
 
+	// polls counts the `poll` events of the stream; the stream adds to it.
+	polls atomic.Uint64
+
 	// The state below belongs to the goroutine of Run.
+	// answered is what polls was when the last post the site took was begun.
+	answered uint64
 	nextTick time.Time
 	poll     time.Duration
 	lastPost time.Time
@@ -198,6 +204,8 @@ func (l *Loop) Run(parent context.Context) (err error) {
 	l.writeStatus(true)
 	if l.Calls != nil {
 		l.Calls.Start(ctx)
+		l.status.Calls = l.Calls.Broken()
+		l.writeStatus(true)
 	}
 	go func() {
 		defer close(streamDone)
@@ -264,6 +272,10 @@ func (l *Loop) polled() {
 	}
 	l.hurry()
 }
+
+// stale tells that the site asked for a snapshot and has not answered one since:
+// what it last said about production may be out of date.
+func (l *Loop) stale() bool { return l.polls.Load() != l.answered }
 
 // hurry brings the next cycle forward. It does not shorten a pause in the game
 // calls, and the gap between two cycles still holds.

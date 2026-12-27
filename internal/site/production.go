@@ -28,6 +28,18 @@ type Production struct {
 	Resume uint64 `json:"resume"`
 	// Goal names the version of the planner's draft, or is empty without one.
 	Goal string `json:"goal"`
+	// PausedBy is "goal" while production is paused because the plan was changed
+	// by someone else than the pilot on the site; PausedSource says by whom.
+	PausedBy     string `json:"pausedBy"`
+	PausedSource string `json:"pausedSource"`
+	// Waiting holds the stops that only the pilot can end.
+	Waiting []Waiting `json:"waiting"`
+}
+
+// Waiting is one stop of an engine that waits for the pilot to go on.
+type Waiting struct {
+	Reason string `json:"reason"`
+	Recipe string `json:"recipe"`
 }
 
 // parseProduction gives nil for anything it cannot read: what is not understood
@@ -58,10 +70,18 @@ const (
 	MaxDecisionText = 200
 )
 
+// DecisionsReply is what the site did with the decisions: Skipped are those of a
+// kind it does not know.
+type DecisionsReply struct {
+	Stored  int `json:"stored"`
+	Skipped int `json:"skipped"`
+}
+
 // PostDecisions sends at most MaxDecisions lines.
-func (c *Client) PostDecisions(ctx context.Context, token string, decisions []Decision) error {
-	_, err := c.postPacked(ctx, "/bridge/decisions", token, map[string]any{"decisions": decisions}, MaxWire, nil)
-	return err
+func (c *Client) PostDecisions(ctx context.Context, token string, decisions []Decision) (DecisionsReply, error) {
+	var reply DecisionsReply
+	_, err := c.postPacked(ctx, "/bridge/decisions", token, map[string]any{"decisions": decisions}, MaxWire, &reply)
+	return reply, err
 }
 
 // Plan asks the site what is still to be made. cargo and industry are the

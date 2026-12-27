@@ -63,8 +63,13 @@ func setUpProduction(loop *bridge.Loop, o runOptions, dir string, exec gp.Exec, 
 	loop.Clock = clock
 	gate := &produce.Gate{Local: o.produce, Engine: o.engine, Only: o.only, Scope: source.Scope, Clock: clock}
 	caller := &produce.Caller{Game: exec, Gate: gate, Clock: clock}
-	feed := &produce.Feed{Clock: clock, Post: func(ctx context.Context, decisions []site.Decision) error {
-		return site.WithToken(ctx, source, func(token string) error { return client.PostDecisions(ctx, token, decisions) })
+	feed := &produce.Feed{Clock: clock, Post: func(ctx context.Context, decisions []site.Decision) (int, error) {
+		var reply site.DecisionsReply
+		err := site.WithToken(ctx, source, func(token string) (err error) {
+			reply, err = client.PostDecisions(ctx, token, decisions)
+			return err
+		})
+		return reply.Skipped, err
 	}}
 	loop.Produce = &produce.Unit{Gate: gate, Feed: feed, Caller: caller}
 	loop.Calls = &remote.Calls{
@@ -113,6 +118,9 @@ func showProduction(stdout io.Writer, s *produce.Status) {
 	line("on the site", s.Site)
 	if len(s.Only) > 0 {
 		line("only in modules", strings.Join(s.Only, ", "))
+	}
+	for _, waiting := range s.Waiting {
+		line("the site says", waiting)
 	}
 	if s.Last != nil {
 		line("last decision", s.Last.At.Local().Format(time.DateTime)+" "+s.Last.Text)

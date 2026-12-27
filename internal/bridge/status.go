@@ -29,6 +29,8 @@ type Status struct {
 	Version    string     `json:"version"`
 	// Events says whether game events are flowing; nil means not subscribed.
 	Events *EventsStatus `json:"events,omitempty"`
+	// Calls says why no call of the site is executed, or is empty.
+	Calls string `json:"calls,omitempty"`
 	// Production says what the bridge may do in the game; nil means only read.
 	Production *produce.Status `json:"production,omitempty"`
 	// Stopped is set by the last write of a bridge that ends.

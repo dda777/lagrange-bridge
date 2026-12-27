@@ -108,7 +108,7 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 
 	if !l.engineReads() {
 		reply, result := l.read(ctx, "list_industry")
-		if s, wait, ok := l.takeIndustry(ctx, reply, result); !ok {
+		if s, wait, ok := l.takeIndustry(ctx, reply, result, l.now()); !ok {
 			return s, wait
 		}
 	}
@@ -140,8 +140,9 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 }
 
 // takeIndustry takes over a reading of the industry, the bridge's own or the
-// engine's. Unless it is a good one, ok is false and the rest is for this cycle.
-func (l *Loop) takeIndustry(ctx context.Context, reply gp.Reply, result outcome) (s *site.Snapshot, wait time.Duration, ok bool) {
+// engine's, made at read. Unless it is a good one, ok is false and the rest is for
+// this cycle.
+func (l *Loop) takeIndustry(ctx context.Context, reply gp.Reply, result outcome, read time.Time) (s *site.Snapshot, wait time.Duration, ok bool) {
 	var modules []observe.Module
 	var normalized []byte
 	if result == readOK {
@@ -170,13 +171,19 @@ func (l *Loop) takeIndustry(ctx context.Context, reply gp.Reply, result outcome)
 		return l.lastReading(), closedEvery, false
 	}
 
-	now := l.now()
 	if l.game == gameClosed {
-		l.pushEvent(now, "game_opened", nil)
+		l.pushEvent(read, "game_opened", nil)
 	}
 	l.game = gameOpen
-	events := observe.Diff(l.modules, modules, now)
+	events := observe.Diff(l.modules, modules, read)
 	l.modules = modules
+	if l.Produce != nil {
+		ids := make([]string, len(modules))
+		for i, m := range modules {
+			ids[i] = m.ID
+		}
+		l.Produce.Gate.Listed(ids)
+	}
 	for _, e := range events {
 		l.pushEvent(e.At, e.Kind, e.Data)
 		if e.Kind != observe.ModuleOffline {
@@ -185,7 +192,7 @@ func (l *Loop) takeIndustry(ctx context.Context, reply gp.Reply, result outcome)
 	}
 	l.eventsCount()
 	l.startEvents(ctx)
-	at := now.UnixMilli()
+	at := read.UnixMilli()
 	l.industry, l.industryAt = normalized, &at
 	return nil, 0, true
 }

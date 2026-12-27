@@ -34,6 +34,8 @@ type factory struct {
 	// it refused for lack of a scope.
 	lose, deny string
 	busy       int // calls under way
+	// hold, if set, runs while a call is under way, before it takes effect.
+	hold func(command string)
 }
 
 type factoryJob struct {
@@ -55,8 +57,12 @@ func (f *factory) Call(_ context.Context, command string, args map[string]json.R
 	if f.busy++; f.busy > 1 {
 		panic("two game calls at once")
 	}
+	hold := f.hold
 	f.mu.Unlock()
 	defer func() { f.mu.Lock(); f.busy--; f.mu.Unlock() }()
+	if hold != nil {
+		hold(command)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	text, _ := json.Marshal(args)
@@ -217,11 +223,11 @@ func (r *prodRig) connect() {
 	caller.Writer = &produce.Writer{ID: "lagrange-bridge-0", Control: func(ctx context.Context, subcommand, _ string) (gp.Reply, error) {
 		return r.factory.Call(ctx, "control "+subcommand, nil)
 	}}
-	feed := &produce.Feed{Clock: r.clock, Post: func(_ context.Context, d []site.Decision) error {
+	feed := &produce.Feed{Clock: r.clock, Post: func(_ context.Context, d []site.Decision) (int, error) {
 		r.site.mu.Lock()
 		defer r.site.mu.Unlock()
 		r.site.decisions = append(r.site.decisions, d...)
-		return nil
+		return 0, nil
 	}}
 	r.loop.Produce = &produce.Unit{Gate: r.gate, Feed: feed, Caller: caller}
 	if r.gate.Engine == site.ModeLocal && r.gate.Local {

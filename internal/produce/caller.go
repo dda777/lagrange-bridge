@@ -52,6 +52,9 @@ func (c *Caller) Call(ctx context.Context, command string, args map[string]json.
 			ctx = c.Writer.carry(ctx)
 		}
 	}
+	if err := gp.Check(ctx); err != nil {
+		return gp.Reply{}, err
+	}
 	reply, err := c.Game.Call(ctx, command, args)
 	kind := gp.Kind(reply, err)
 	c.silent = c.silent || kind == gp.Pipe

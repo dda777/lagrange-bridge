@@ -139,6 +139,8 @@ func (l *Loop) connect(ctx context.Context, token string, wake chan<- struct{}) 
 					l.Calls.Accept(e)
 				}
 			case "poll":
+				// Counted here, as the loop may be in the middle of a tick.
+				l.polls.Add(1)
 				select {
 				case wake <- struct{}{}:
 				default:

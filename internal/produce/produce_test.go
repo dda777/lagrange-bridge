@@ -264,9 +264,9 @@ func TestFeed(t *testing.T) {
 	var batches [][]site.Decision
 	var fail error
 	var notes []string
-	f := &Feed{Clock: clock, Note: func(s string) { notes = append(notes, s) }, Post: func(_ context.Context, d []site.Decision) error {
+	f := &Feed{Clock: clock, Note: func(s string) { notes = append(notes, s) }, Post: func(_ context.Context, d []site.Decision) (int, error) {
 		batches = append(batches, d)
-		return fail
+		return 0, fail
 	}}
 	flush := func() { f.Flush(context.Background()) }
 	flush()
@@ -309,7 +309,7 @@ func TestFeed(t *testing.T) {
 		t.Error("asked again within a minute after 429")
 	}
 	clock.Advance(busyFor)
-	fail = &site.APIError{Status: 400}
+	fail = &site.APIError{Status: 403}
 	flush()
 	fail = nil
 	clock.Advance(flushEvery)
@@ -425,5 +425,114 @@ func TestStopsAreToldOnce(t *testing.T) {
 	}
 	if len(u.Feed.queue) != 2 || u.Status().Last == nil {
 		t.Errorf("%+v", u.Feed.queue)
+	}
+}
+
+func TestOnlyRefusesStacking(t *testing.T) {
+	r := newRig(running())
+	r.gate.Only = []string{"7"}
+	if err := r.gate.may("stack_all", ""); !errors.Is(err, allow.ErrProduceOff) {
+		t.Errorf("%v", err)
+	}
+	r.gate.Engine, r.gate.site.Mode = site.ModeServer, site.ModeServer
+	if r.gate.Serve(context.Background(), "stack_all") == nil {
+		t.Error("the site may stack")
+	}
+	if err := r.gate.Serve(context.Background(), "start_job"); err != nil {
+		t.Error(err) // Which module is checked with the call itself.
+	}
+}
+
+func TestAPollHoldsTheEngine(t *testing.T) {
+	r := newRig(running())
+	r.gate.Stale = func() bool { return true }
+	if c := r.gate.Control(); c.State == engine.StateRunning || r.gate.may("start_job", "7") == nil || r.gate.may("collect_output", "7") == nil {
+		t.Errorf("%+v", c)
+	}
+	r.clock.Advance(SiteSilence)
+	if c := r.gate.Control(); c.State != engine.StateRunning || r.gate.may("collect_output", "7") != nil || r.gate.may("start_job", "7") == nil {
+		t.Errorf("the rule for a silent site: %+v", c)
+	}
+}
+
+func TestSlowKeyring(t *testing.T) {
+	r := newRig(running())
+	took := 11 * time.Second
+	r.gate.Scope = func() ([]string, error) {
+		r.clock.Advance(took)
+		return r.scope, nil
+	}
+	if err := r.gate.may("start_job", "7"); !errors.Is(err, allow.ErrProduceOff) {
+		t.Errorf("%v", err)
+	}
+	took = 0
+	if r.gate.may("start_job", "7") == nil {
+		t.Error("the decision was taken before the wait")
+	}
+	r.gate.fresh()
+	if err := r.gate.may("start_job", "7"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestStatusTellsWhyTheSiteStopped(t *testing.T) {
+	for source, want := range map[string]string{
+		"agent": "an agent", "link": "a link", "quarantine": "less than a day", "": "the plan was changed",
+	} {
+		p := running()
+		p.State, p.PausedBy, p.PausedSource = "paused", "goal", source
+		if got := newRig(p).gate.status().Engine; !strings.Contains(got, "paused: ") || !strings.Contains(got, want) {
+			t.Errorf("%q: %s", source, got)
+		}
+	}
+	p := running()
+	p.Waiting = []site.Waiting{{Reason: "budget", Recipe: "Capacitor"}, {Reason: "away"}, {Reason: "other"}}
+	want := []string{"waiting for you: budget for Capacitor", "waiting for you: another ship", "waiting for you"}
+	if got := newRig(p).gate.status().Waiting; !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestARefusedDecisionDoesNotTakeTheOthers(t *testing.T) {
+	clock := clocktest.New()
+	var sent, notes []string
+	var limited bool
+	f := &Feed{Clock: clock, Note: func(s string) { notes = append(notes, s) }, Post: func(_ context.Context, d []site.Decision) (int, error) {
+		if limited {
+			return 0, &site.APIError{Status: 429}
+		}
+		if slices.ContainsFunc(d, func(x site.Decision) bool { return x.Text == "bad" }) {
+			return 0, &site.APIError{Status: 400}
+		}
+		for _, x := range d {
+			sent = append(sent, x.Text)
+		}
+		limited = len(sent) == 1
+		return 0, nil
+	}}
+	for _, text := range []string{"a", "bad", "waiting"} {
+		f.Add(engine.Decision{Kind: "waiting_pilot", Text: text})
+	}
+	notes = nil
+	for range 6 {
+		f.Flush(context.Background())
+		limited = false
+		clock.Advance(busyFor)
+	}
+	if !slices.Equal(sent, []string{"a", "waiting"}) || len(f.queue) != 0 {
+		t.Errorf("%q, %d left", sent, len(f.queue))
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "refused") || !strings.Contains(notes[0], "bad") {
+		t.Errorf("%q", notes)
+	}
+}
+
+func TestSkippedDecisionsAreNoted(t *testing.T) {
+	var notes []string
+	f := &Feed{Clock: clocktest.New(), Note: func(s string) { notes = append(notes, s) }, Post: func(context.Context, []site.Decision) (int, error) { return 2, nil }}
+	f.Add(engine.Decision{Kind: "started", Text: "a"})
+	f.Flush(context.Background())
+	if len(f.queue) != 0 || !strings.Contains(notes[len(notes)-1], "skipped 2") {
+		t.Errorf("%q", notes)
 	}
 }
