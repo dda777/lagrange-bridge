@@ -146,7 +146,7 @@ func TestStepsThatCannotStartTakeNoTurn(t *testing.T) {
 	for name, block := range map[string]func(r *rig){
 		"not allowed": func(r *rig) { r.control.Excluded = map[string]bool{"1": true} },
 		"offline":     func(r *rig) { r.game.module("1").online = false },
-		"busy":        func(r *rig) { r.game.module("1").job = job("50", "8", "running", 1, false) },
+		"busy":        func(r *rig) { r.game.module("1").job = job("50", "9", "running", 1, false) },
 		"resting":     func(r *rig) { r.memos[stepKey{"1", "7"}] = &memo{rest: r.clock.now.Add(time.Hour)} },
 		"held": func(r *rig) {
 			r.Config.HoldFor = time.Hour

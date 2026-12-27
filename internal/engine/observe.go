@@ -193,6 +193,12 @@ func (e *Engine) meet(m module, now time.Time) {
 		e.own[m.ID] = job.ID
 		return
 	}
+	if was, ok := e.seen[m.ID]; !ok || was.ID != job.ID {
+		// The plan in use was made without it, whoever has started it, and has the
+		// same work in it: also if only the last reading lacked the job.
+		e.take(m.ID, job.RecipeID, job.Runs)
+		e.replanDue = true
+	}
 	if e.allowed.bars(m.ID) {
 		return
 	}

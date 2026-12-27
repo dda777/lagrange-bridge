@@ -109,6 +109,7 @@ type simStats struct {
 	longForfeited                                                           int // still running when the window from the first missing reading ended
 	handMade, claimed, blanks, lostBlanks, lags, pauses, naps, goals        int
 	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
+	barredLate                                                              int
 }
 
 type sim struct {
@@ -835,6 +836,13 @@ func (s *sim) disturb() {
 		s.stats.outages++
 		s.outage = s.time.Add(s.between(60, 600))
 	}
+	for _, l := range s.late { // The call is on its way: nobody sees its job until it is too old.
+		if s.chance(0.05) {
+			s.stats.barredLate++
+			s.control.Excluded = map[string]bool{l.module: true}
+			s.outage = s.time.Add(s.between(60, 300))
+		}
+	}
 	if s.chance(0.0005) { // Nobody is there for days, or almost.
 		s.stats.naps++
 		s.control.State = StateIdle
@@ -1068,6 +1076,14 @@ func (s *sim) goal(n int) {
 	s.fatalf("goal %d is not reached: cargo %v of %v", n, s.cargo, s.want)
 }
 
+// simFound holds the seeds that have found a defect, by mode. They are tried on top
+// of the others. What a seed does changes with the engine and the simulation.
+var simFound = map[string][]int64{
+	// The late job of a lost start, in an excluded module, did not touch the plan.
+	"server":                {547},
+	"server with two ships": {50102},
+}
+
 func TestSimulation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("long")
@@ -1088,7 +1104,11 @@ func TestSimulation(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()
 			stats := &simStats{}
+			tried := slices.Clone(simFound[mode.name])
 			for seed := range int64(seeds) {
+				tried = append(tried, seed)
+			}
+			for _, seed := range tried {
 				s := &sim{t: t, seed: seed, mode: mode, rnd: rand.New(rand.NewSource(seed)), stats: stats,
 					time: time.Unix(1_700_000_000, 0), control: Control{State: StateRunning, Goal: "goal"},
 					modules: []*simModule{{id: "1"}, {id: "2"}, {id: "3"}, {id: "4"}},
@@ -1102,7 +1122,7 @@ func TestSimulation(t *testing.T) {
 					s.goal(n)
 				}
 			}
-			t.Logf("%d goals: %+v", seeds*simGoals, *stats)
+			t.Logf("%d goals: %+v", len(tried)*simGoals, *stats)
 		})
 	}
 }
