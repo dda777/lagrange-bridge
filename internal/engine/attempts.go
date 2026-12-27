@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"math"
 	"slices"
 	"time"
 )
@@ -38,14 +37,11 @@ func (e *Engine) unconfirmedFor() time.Duration {
 }
 
 // settleFor is how old a lost attempt may be to have started a job that is seen
-// now. An attempt too old at a good reading is dropped there, so one still here
-// was young at the last good reading, or its module was missing there: if the
-// engine was off or got no reading since, nobody could see the job earlier. While
-// it was idle, or the module excluded, the pilot may have started one by hand.
+// now, if its module was there at the last good reading. An attempt too old at a
+// good reading is dropped there, so one still here was young then: if the engine
+// was off or got no reading since, nobody could see the job earlier. While it was
+// idle, or the module excluded, the pilot may have started one by hand.
 func (e *Engine) settleFor(moduleID string) time.Duration {
-	if _, missing := e.missingSince[moduleID]; missing {
-		return math.MaxInt64 // It is dropped when it is too old, see away.
-	}
 	if e.restored || !e.wasIdle && !e.wasExcluded[moduleID] {
 		return max(restoredFor, e.unconfirmedFor())
 	}
@@ -83,12 +79,15 @@ func (e *Engine) forget(moduleID string) {
 }
 
 // match finds the attempt that may have started a job. Only a lost one may be
-// as old as limit.
+// as old as limit, or older if its module went away: then as old as it could get
+// before away gives it up.
 func (e *Engine) match(moduleID, recipeID string, runs int, limit time.Duration, now time.Time) (Attempt, bool) {
 	for _, a := range e.unconfirmed[moduleID] {
 		allowed := limit
 		if !a.Lost {
 			allowed = min(limit, e.unconfirmedFor())
+		} else if first, missing := e.missingSince[moduleID]; missing {
+			allowed = max(limit, first.Sub(a.At)+e.outOfSightFor()+a.Takes)
 		}
 		if a.RecipeID == recipeID && runs <= a.Runs && now.Sub(a.At) <= allowed {
 			return a, true
