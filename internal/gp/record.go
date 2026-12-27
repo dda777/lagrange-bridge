@@ -1,6 +1,7 @@
 package gp
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 	"unicode/utf8"
@@ -25,12 +26,28 @@ type Record struct {
 	// program wrote to stderr, so it must not be sent to a server unfiltered.
 	Reason  string
 	Refused bool
+	// Source is who asked for the call: "server", or empty for the bridge itself.
+	Source string
 	// ExitCode is -1 if no process exited by itself.
 	ExitCode int
 	// Ended marks the record of a program that has ended: its exit status is
 	// written even when it is 0.
 	Ended    bool
 	Duration time.Duration
+}
+
+// Refusal is the record of a call that was refused before it came to Call.
+func Refusal(ctx context.Context, at time.Time, command string, args map[string]json.RawMessage, reason string) Record {
+	r := Record{At: at, Command: command, Kind: NotSent, Refused: true, Source: sourceOf(ctx), Reason: truncate(reason, maxReason), ExitCode: -1}
+	r.Args, _ = json.Marshal(args)
+	r.cut()
+	return r
+}
+
+// cut bounds what a refused call puts into the journal.
+func (r *Record) cut() {
+	r.Command = truncate(r.Command, maxCommand)
+	r.Args = truncateArgs(r.Args)
 }
 
 // truncate cuts s to at most limit bytes, the mark included.

@@ -382,11 +382,7 @@ func (e Exec) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	if len(e.Command) == 0 {
 		return nil, fmt.Errorf("%w: %w", ErrNotStarted, errNoCommand)
 	}
-	program := e.Program
-	if program == "" {
-		program = DefaultProgram
-	}
-	argv := append(append(slices.Clone(e.Command), "--program", program), args...)
+	argv := append(append(slices.Clone(e.Command), "--program", e.program()), args...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.WaitDelay = waitDelay
 	killTree(cmd)

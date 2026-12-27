@@ -12,6 +12,7 @@ import (
 	"github.com/dda777/lagrange-bridge/internal/journal"
 	"github.com/dda777/lagrange-bridge/internal/observe"
 	"github.com/dda777/lagrange-bridge/internal/site"
+	"github.com/dda777/lagrange-bridge/internal/wallclock"
 )
 
 const (
@@ -71,24 +72,11 @@ type Journal interface {
 	Write(journal.Entry) error
 }
 
-type Clock interface {
-	Now() time.Time
-	NewTimer(d time.Duration) Timer
-}
-
-type Timer interface {
-	C() <-chan time.Time
-	Stop()
-}
-
-type systemClock struct{}
-
-type systemTimer struct{ *time.Timer }
-
-func (systemClock) Now() time.Time                 { return time.Now() }
-func (systemClock) NewTimer(d time.Duration) Timer { return systemTimer{time.NewTimer(d)} }
-func (t systemTimer) C() <-chan time.Time          { return t.Timer.C }
-func (t systemTimer) Stop()                        { t.Timer.Stop() }
+// Clock and Timer are named here for the callers of this package.
+type (
+	Clock = wallclock.Clock
+	Timer = wallclock.Timer
+)
 
 // Loop is one bridge. Set the exported fields and call Run once.
 type Loop struct {
@@ -168,7 +156,7 @@ type Loop struct {
 
 func (l *Loop) clock() Clock {
 	if l.Clock == nil {
-		return systemClock{}
+		return wallclock.System{}
 	}
 	return l.Clock
 }

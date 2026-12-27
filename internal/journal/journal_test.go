@@ -91,3 +91,14 @@ func TestExitStatusOfAnEndedProgramIsAlwaysWritten(t *testing.T) {
 		t.Errorf("%q", lines)
 	}
 }
+
+func TestTheSourceIsWritten(t *testing.T) {
+	dir := t.TempDir()
+	j := New(dir)
+	j.Record(gp.Record{Command: "list_cargo", Source: "server"})
+	j.Record(gp.Record{Command: "list_cargo"})
+	lines, err := Tail(dir, 2)
+	if err != nil || !strings.Contains(lines[0], `"source":"server"`) || strings.Contains(lines[1], "source") {
+		t.Errorf("%q %v", lines, err)
+	}
+}
