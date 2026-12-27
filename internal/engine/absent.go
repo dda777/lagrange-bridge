@@ -13,7 +13,7 @@ func (e *Engine) goneAfter() int {
 }
 
 // absent is called when the module is listed without a job. It reports whether a
-// job of ours is still counted on in it: a reading may lack an unfinished job
+// known job is still counted on in it: a reading may lack an unfinished job
 // that is there in the next one. A finished one was collected by somebody.
 func (e *Engine) absent(moduleID string, now time.Time) bool {
 	known, ok := e.jobs[moduleID]
@@ -48,7 +48,7 @@ func (e *Engine) withJob(entry map[string]json.RawMessage, moduleID string) (map
 	return e.kept(moduleID)
 }
 
-// kept returns the entry for the planner of a job of ours that no reading shows.
+// kept returns the entry for the planner of a known job that no reading shows.
 func (e *Engine) kept(moduleID string) (entry map[string]json.RawMessage, err error) {
 	raw := e.jobs[moduleID].Entry
 	if job, counted := readEntry(raw); !counted {

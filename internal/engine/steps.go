@@ -392,6 +392,7 @@ func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 		Recipe       string     `json:"recipe"`
 		State        string     `json:"state"`
 		Runs         float64    `json:"runs"`
+		Left         float64    `json:"seconds_left"`
 		StartedByYou *bool      `json:"started_by_you"`
 	}
 	if json.Unmarshal(gp.Detail(reply)["job"], &job) != nil || job.ID == "" {
@@ -409,7 +410,18 @@ func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 		e.expect(m, observe.Job{ID: string(job.ID), RecipeID: a.RecipeID, Recipe: job.Recipe, Runs: runs}, a.Takes, now)
 		return
 	}
-	e.countOn(m.ID, observe.Job{ID: string(job.ID), RecipeID: string(job.RecipeID), Recipe: job.Recipe, Runs: int(job.Runs)})
+	theirs := observe.Job{ID: string(job.ID), RecipeID: string(job.RecipeID), Recipe: job.Recipe, Runs: int(job.Runs)}
+	e.countOn(m.ID, theirs)
+	takes := time.Duration(job.Left * float64(time.Second))
+	if takes <= 0 {
+		takes = e.takes(m, theirs.RecipeID, theirs.Runs)
+	}
+	e.expect(m, theirs, takes, now)
+	if known := e.jobs[m.ID]; known.JobID == theirs.ID {
+		known.foreign = true
+		e.jobs[m.ID] = known
+		e.capForeign()
+	}
 }
 
 func maxRuns(reply gp.Reply) int {
