@@ -244,7 +244,6 @@ func TestActionsKeepTheirDistance(t *testing.T) {
 	r := newRig(t, step7(5))
 	r.game.modules = append(r.game.modules, &facility{id: "2", name: "Printer", online: true}, &facility{id: "3", name: "Printer", online: true})
 	r.planner.plan.Steps = append(r.planner.plan.Steps, Step{ModuleID: "2", RecipeID: "7", Runs: 1}, Step{ModuleID: "3", RecipeID: "7", Runs: 1})
-	r.Config.MaxActionsPerTick = 5
 	r.tick()
 	if got := r.NotBefore(); got != r.clock.now.Add(TAct) {
 		t.Error(got)
@@ -402,7 +401,7 @@ func TestExcludedModules(t *testing.T) {
 		t.Error(got)
 	}
 	r.wantKind(ForeignJob, 0)
-	if string(r.planner.industry) != `{"modules":[]}` {
+	if !strings.Contains(string(r.planner.industry), `"name":""`) || strings.Contains(string(r.planner.industry), "Printer") {
 		t.Errorf("%s", r.planner.industry)
 	}
 	r.control.Excluded = map[string]bool{"2": true}
@@ -463,13 +462,13 @@ func TestOldStepsStayWhenThePlannerFails(t *testing.T) {
 
 func TestWriterClaim(t *testing.T) {
 	r := newRig(t, step7(5))
-	w := &fakeWriter{game: r.game, busy: true, status: WriterStatus{Required: true}}
+	w := &fakeWriter{game: r.game, claimErr: errors.New("held"), status: WriterStatus{Required: true}}
 	r.Writer = w
 	r.tick()
 	if len(r.game.actions()) != 0 || r.steps[0].left != 5 {
 		t.Fatal("acted without the claim")
 	}
-	w.busy = false
+	w.claimErr = nil
 	r.after(Tick)
 	r.wantCalls("start_job", 1)
 	if got := fmt.Sprint(w.log); got != "[claim@0 release@1]" {

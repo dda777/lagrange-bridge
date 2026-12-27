@@ -78,30 +78,31 @@ func parseModules(raw json.RawMessage) ([]module, error) {
 	return modules, nil
 }
 
-// withoutModules returns the reply of list_industry without the excluded modules.
-func withoutModules(industry json.RawMessage, excluded map[string]bool) (json.RawMessage, error) {
+// withoutExcluded returns the reply of list_industry for the planner. A free
+// excluded module is left out. One with a job stays, since the planner counts on
+// the output of the job, but without its name, by which the planner would find
+// work for it.
+func withoutExcluded(industry json.RawMessage, excluded map[string]bool) (json.RawMessage, error) {
 	if len(excluded) == 0 {
 		return industry, nil
 	}
 	var reply map[string]json.RawMessage
-	var modules []json.RawMessage
+	var modules []map[string]json.RawMessage
 	if err := json.Unmarshal(industry, &reply); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(reply["modules"], &modules); err != nil {
 		return nil, err
 	}
-	kept := []json.RawMessage{}
+	kept := []map[string]json.RawMessage{}
 	for _, m := range modules {
-		var id struct {
-			ID observe.ID `json:"module_id"`
+		if id, _ := idText(m["module_id"]); excluded[id] {
+			if job := m["job"]; len(job) == 0 || string(job) == "null" {
+				continue
+			}
+			m["name"] = json.RawMessage(`""`)
 		}
-		if err := json.Unmarshal(m, &id); err != nil {
-			return nil, err
-		}
-		if !excluded[string(id.ID)] {
-			kept = append(kept, m)
-		}
+		kept = append(kept, m)
 	}
 	list, err := json.Marshal(kept)
 	if err != nil {

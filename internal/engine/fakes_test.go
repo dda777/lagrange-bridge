@@ -167,6 +167,8 @@ func (g *game) actions() []gameCall {
 }
 
 type fakePlanner struct {
+	// ask, if set, answers instead of plan.
+	ask      func(industry json.RawMessage) Plan
 	plan     Plan
 	err      error
 	calls    int
@@ -177,6 +179,9 @@ func (p *fakePlanner) Plan(_ context.Context, _, industry json.RawMessage) (Plan
 	p.calls++
 	p.industry = industry
 	plan := p.plan
+	if p.ask != nil {
+		plan = p.ask(industry)
+	}
 	plan.Steps = slices.Clone(plan.Steps)
 	return plan, p.err
 }
@@ -189,6 +194,29 @@ type rig struct {
 	control Control
 	feed    []Decision
 	*Engine
+}
+
+// jobsIn reads the runs of the jobs and the names of the free modules, as the
+// site's planner does.
+func jobsIn(industry json.RawMessage) (runs int, free []string) {
+	var reply struct {
+		Modules []struct {
+			ID   json.RawMessage `json:"module_id"`
+			Name string          `json:"name"`
+			Job  *struct {
+				Runs float64 `json:"runs"`
+			} `json:"job"`
+		} `json:"modules"`
+	}
+	_ = json.Unmarshal(industry, &reply)
+	for _, m := range reply.Modules {
+		if m.Job != nil {
+			runs += int(m.Job.Runs)
+		} else if m.Name != "" {
+			free = append(free, string(m.ID))
+		}
+	}
+	return runs, free
 }
 
 // newRig has one free module "1" and recipe 7 with plenty of input. The first
@@ -206,13 +234,48 @@ func newRig(t *testing.T, steps ...Step) *rig {
 	return r
 }
 
+// tick ticks once more at the same moment after a tick that asked for a plan:
+// such a tick does not act.
 func (r *rig) tick() bool {
+	r.t.Helper()
+	plans := r.planner.calls
+	done := r.once()
+	if r.planner.calls != plans {
+		done = r.once()
+	}
+	return done
+}
+
+func (r *rig) once() bool {
 	r.t.Helper()
 	done, err := r.Tick(context.Background())
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	return done
+}
+
+// produce ticks for d in a game where every job is ready by the next tick.
+func (r *rig) produce(d time.Duration) {
+	r.t.Helper()
+	for end := r.clock.now.Add(d); r.clock.now.Before(end); {
+		for _, m := range r.game.modules {
+			r.game.finish(m.id)
+		}
+		r.after(Tick)
+	}
+}
+
+// runs adds up the runs of the starts the game has executed.
+func (g *game) runs() (n int) {
+	for _, c := range g.all("start_job") {
+		n += atoi(c.args["runs"])
+	}
+	return n
+}
+
+func (g *game) add(id string) {
+	g.modules = append(g.modules, &facility{id: id, name: "Printer", online: true})
 }
 
 func (r *rig) after(d time.Duration) bool {
@@ -258,11 +321,13 @@ func (r *rig) wantKind(kind string, n int) []Decision {
 }
 
 type fakeWriter struct {
-	status  WriterStatus
-	busy    bool
-	log     []string
-	game    *game
-	failing bool
+	status     WriterStatus
+	claimErr   error
+	releaseErr error
+	log        []string
+	game       *game
+	failing    bool
+	dead       bool // released with a cancelled context
 }
 
 func (w *fakeWriter) note(what string) {
@@ -277,14 +342,15 @@ func (w *fakeWriter) Status(context.Context) (WriterStatus, error) {
 }
 
 func (w *fakeWriter) Claim(context.Context) error {
-	if w.busy {
-		return errors.New("held")
+	if w.claimErr != nil {
+		return w.claimErr
 	}
 	w.note("claim")
 	return nil
 }
 
-func (w *fakeWriter) Release(context.Context) error {
+func (w *fakeWriter) Release(ctx context.Context) error {
 	w.note("release")
-	return nil
+	w.dead = w.dead || ctx.Err() != nil
+	return w.releaseErr
 }

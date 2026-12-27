@@ -21,9 +21,13 @@ type Plan struct {
 	Steps   []Step
 	Missing []string
 	Summary string
-	// Skipped counts the rows that cannot be run in the current modules. While
-	// there are any, an empty Steps does not mean the goal is reached.
+	// Blocked names the items that cannot be made for lack of a producer.
+	Blocked []string
+	// Skipped counts the rows that cannot be run in the current modules.
 	Skipped int
+	// Incomplete: the plan leaves work out, so an empty Steps does not mean the
+	// goal is reached.
+	Incomplete bool
 }
 
 // Step is a number of runs of one recipe in one module. Ids are decimal text:
@@ -67,7 +71,12 @@ func ParsePlan(raw json.RawMessage) (Plan, error) {
 			Ores []struct {
 				Item any `json:"item"`
 			} `json:"ores"`
+			NoSource []struct {
+				Need any `json:"need"`
+			} `json:"noSource"`
 		} `json:"missing"`
+		Blocked   []json.RawMessage `json:"blocked"`
+		Remaining []json.RawMessage `json:"remaining"`
 	}
 	if json.Unmarshal(raw, &reply) != nil || reply.PrintOrder == nil {
 		return Plan{}, errPlanShape
@@ -85,6 +94,7 @@ func ParsePlan(raw json.RawMessage) (Plan, error) {
 			step.Runs = int(row.TotalRuns)
 		}
 		if step.Runs < 1 {
+			plan.Skipped++
 			continue
 		}
 		for _, item := range row.ItemIDs {
@@ -103,7 +113,30 @@ func ParsePlan(raw json.RawMessage) (Plan, error) {
 	for _, o := range reply.Missing.Ores {
 		plan.addMissing(o.Item)
 	}
+	for _, n := range reply.Missing.NoSource {
+		plan.addMissing(n.Need)
+	}
+	for _, raw := range reply.Blocked {
+		plan.addBlocked(raw)
+	}
+	missing := len(reply.Missing.Materials) + len(reply.Missing.Ores) + len(reply.Missing.NoSource)
+	plan.Incomplete = plan.Skipped+missing+len(reply.Blocked) > 0 || len(reply.PrintOrder) == 0 && len(reply.Remaining) > 0
 	return plan, nil
+}
+
+func (p *Plan) addBlocked(raw json.RawMessage) {
+	var row struct {
+		Items    []string `json:"items"`
+		Producer string   `json:"needsProducer"`
+	}
+	// A row of another shape still makes the plan incomplete.
+	_ = json.Unmarshal(raw, &row)
+	for _, item := range row.Items {
+		if row.Producer != "" {
+			item += " (no " + row.Producer + ")"
+		}
+		p.Blocked = append(p.Blocked, item)
+	}
 }
 
 func (p *Plan) addMissing(name any) {

@@ -226,7 +226,7 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 // planner counts on the output of the jobs it sees.
 func (e *Engine) finished(modules []module) bool {
 	for _, m := range modules {
-		if _, busy := e.seen[m.ID]; busy && !e.excluded[m.ID] {
+		if _, busy := e.seen[m.ID]; busy || e.excluded[m.ID] && m.Job != nil {
 			return false
 		}
 	}
@@ -280,10 +280,10 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 		}
 	}
 	e.planned, e.replanDue = true, false
-	e.incomplete = plan.Skipped > 0 || len(plan.Missing) > 0
+	e.incomplete = plan.Incomplete || plan.Skipped > 0 || len(plan.Missing) > 0
 	e.clean = true
 	for _, m := range modules {
-		if m.Job != nil && !e.excluded[m.ID] {
+		if m.Job != nil {
 			e.clean = false
 		}
 	}
@@ -302,7 +302,7 @@ func (e *Engine) askPlanner(ctx context.Context, industry json.RawMessage) (Plan
 	if cargo.outcome != executed || json.Unmarshal(cargo.reply.Raw, &shape) != nil || shape.Items == nil {
 		return Plan{}, false
 	}
-	industry, err := withoutModules(industry, e.excluded)
+	industry, err := withoutExcluded(industry, e.excluded)
 	if err != nil {
 		return Plan{}, false
 	}
