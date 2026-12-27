@@ -98,19 +98,23 @@ func (l *Loop) eventsEnded() {
 		l.eventsBackoff = 0
 	}
 	l.eventsBackoff = min(max(restartFirst, 2*l.eventsBackoff), restartMax)
-	l.eventsRetry = now.Add(l.eventsBackoff)
+	// Only later: a pause that is already set stays.
+	if retry := now.Add(l.eventsBackoff); retry.After(l.eventsRetry) {
+		l.eventsRetry = retry
+	}
 }
 
 // stopEvents ends the subscription and waits for its process to be gone. It is
 // called when there is no game to read, or the bridge ends: neither is a failure
-// of the stream, so a held one is dropped.
+// of the stream, so a held one is dropped. A stream the failures have paused
+// stays unavailable.
 func (l *Loop) stopEvents() {
 	l.eventsPending = nil
 	// Stopping a stream that was flowing shows that it worked.
 	if l.gameEvents != nil && l.status.Events != nil && l.status.Events.State == eventsOK {
 		l.eventsFails = 0
 	}
-	if l.status.Events != nil {
+	if l.status.Events != nil && l.eventsFails < eventsTries {
 		l.setEvents(eventsWaiting, "")
 	}
 	if l.gameEvents == nil {

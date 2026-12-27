@@ -51,6 +51,9 @@ const (
 	proveAfter = 5 * time.Second
 	// maxTail bounds what is kept of the output to explain a failure.
 	maxTail = 4 << 10
+	// maxFaults bounds the different failures of one living program that the
+	// journal is told of.
+	maxFaults = 32
 )
 
 // tail keeps the last maxTail bytes written to it.
@@ -122,8 +125,9 @@ func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 		var refusal Reply
 		var text string
 		// old: it has lived long enough to prove itself. faulted: the bridge was
-		// told of the refusal. journaled: so was the journal, which is told once.
-		var proven, old, faulted, journaled bool
+		// told of the refusal. journaled holds the texts the journal was told.
+		var proven, old, faulted bool
+		journaled := map[string]bool{}
 		prove := func() {
 			if !proven {
 				proven = true
@@ -137,8 +141,8 @@ func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 			}
 			faulted = true
 			kind, message := explain(refusal, nil, "", "", "")
-			if !journaled {
-				journaled = true
+			if !journaled[message] && len(journaled) < maxFaults {
+				journaled[message] = true
 				e.note(Record{Kind: kind, Reason: message, ExitCode: -1})
 			}
 			send(Event{Fault: &End{Kind: kind, Message: message}})
@@ -206,10 +210,6 @@ func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 			}
 			end.Kind, end.Message = explain(refusal, readErr, lastLine(stderr.b), text, silent)
 			record.Kind, record.Reason = end.Kind, end.Message
-			// What the program said is in the journal already.
-			if journaled && refusal.Raw != nil {
-				record.Reason = fmt.Sprintf("events ended after %v, exit status %d", lived, end.ExitCode)
-			}
 		case stopped:
 			record.Reason = fmt.Sprintf("events stopped after %v", lived)
 		default:

@@ -245,7 +245,7 @@ const errorLine = `{"data":{"code":"pipe_error"},"message":"the pipe broke"}`
 
 func linger(t *testing.T, first, late string) ([]Event, []Record) {
 	t.Helper()
-	return runEvents(t, map[string]string{"GP_MODE": "linger", "GP_STDOUT": first, "GP_STDOUT_LATE": late, "GP_LINGER": "2s"}, 1500*time.Millisecond)
+	return runEvents(t, map[string]string{"GP_MODE": "linger", "GP_STDOUT": first, "GP_STDOUT_LATE": late, "GP_LINGER": "600ms"}, 300*time.Millisecond)
 }
 
 func TestOnlyEnvelopesProveTheStream(t *testing.T) {
@@ -270,12 +270,16 @@ func TestErrorFromALivingProgram(t *testing.T) {
 	for name, line := range map[string]string{"code": errorLine, "message only": `{"message":"the pipe broke"}`} {
 		t.Run(name, func(t *testing.T) {
 			got, records := linger(t, line+"\n"+line+"\n", line+"\n")
+			// A helper slower to print than the proof window is proven by time first.
+			if len(got) > 0 && got[0].Started {
+				got, records = got[1:], records[1:]
+			}
 			if len(got) != 2 || got[0].Fault == nil || got[0].Fault.Message != "the pipe broke" || got[0].Fault.Kind != Pipe ||
 				got[1].End == nil || !got[1].End.Failed || got[1].End.Message != "the pipe broke" {
 				t.Fatalf("%+v", got)
 			}
 			if len(records) != 2 || records[0].Kind != Pipe || records[0].Reason != "the pipe broke" || records[0].Ended ||
-				!records[1].Ended || records[1].Kind != Pipe || !strings.HasPrefix(records[1].Reason, "events ended after ") {
+				!records[1].Ended || records[1].Kind != Pipe || records[1].Reason != "the pipe broke" {
 				t.Errorf("%+v", records)
 			}
 		})
@@ -290,5 +294,30 @@ func TestStreamRecoversWithARealLine(t *testing.T) {
 	}
 	if len(records) != 3 || records[1].Reason != "the pipe broke" || records[2].Kind != OK {
 		t.Errorf("%+v", records)
+	}
+}
+
+func TestEachNewFaultIsWrittenOnce(t *testing.T) {
+	other := `{"code":"pipe_error","message":"the pipe broke again"}`
+	ready := readyLine + "\n"
+	got, records := linger(t, errorLine+"\n", ready+other+"\n"+ready+errorLine+"\n"+ready+other+"\n")
+	var faults []string
+	for _, e := range got {
+		if e.Fault != nil {
+			faults = append(faults, e.Fault.Message)
+		}
+	}
+	if want := []string{"the pipe broke", "the pipe broke again", "the pipe broke", "the pipe broke again"}; !slices.Equal(faults, want) {
+		t.Errorf("%q", faults)
+	}
+	var written []string
+	for _, r := range records {
+		if r.Reason != "events started" {
+			written = append(written, r.Reason)
+		}
+	}
+	// Each text once, then the end with the last one.
+	if want := []string{"the pipe broke", "the pipe broke again", "the pipe broke again"}; !slices.Equal(written, want) {
+		t.Errorf("%q", written)
 	}
 }

@@ -1274,3 +1274,54 @@ func TestModuleZeroFallsBackToTheJob(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+func TestThePauseOutlivesAClosedGame(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	starts := func() int { n, _, _ := h.events.state(); return n }
+	for range eventsTries {
+		h.endEvents(&gp.End{Failed: true, Kind: gp.Pipe, Message: "the pipe broke", Lived: second})
+		h.again()
+	}
+	n := starts()
+	check := func(game string) {
+		t.Helper()
+		h.loop.writeStatus(true)
+		s := h.status()
+		if s.Game != game || s.LastError != "game events are unavailable: the pipe broke" ||
+			s.Events == nil || s.Events.State != "unavailable" || s.Events.Message != "the pipe broke" || starts() != n {
+			t.Errorf("%d starts, %+v %+v", starts(), s, s.Events)
+		}
+	}
+	check("running")
+	h.game.set("list_industry", noClient)
+	h.again()
+	check("closed")
+	h.game.set("list_industry", industry("", ""))
+	h.again()
+	check("running")
+	h.clock.advance(eventsPause)
+	h.tick()
+	if starts() != n+1 {
+		t.Errorf("%d starts after the pause", starts())
+	}
+}
+
+// A tick may fall between the last item of a stream and the close of it.
+func TestAPauseIsNotCutShortByTheBackoff(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.loop.eventsFails = eventsTries - 1
+	_, _, ch := h.events.state()
+	ch <- gp.Event{End: &gp.End{Failed: true, Kind: gp.Pipe, Message: "the pipe broke", Lived: second}}
+	h.loop.gameEvent(<-h.loop.gameEvents)
+	h.clock.advance(time.Minute)
+	h.tick()
+	want := h.clock.Now().Add(eventsPause)
+	close(ch)
+	<-drained(h.loop.gameEvents)
+	h.loop.eventsEnded()
+	if !h.loop.eventsRetry.Equal(want) {
+		t.Errorf("retry in %v", h.loop.eventsRetry.Sub(h.clock.Now()))
+	}
+}
