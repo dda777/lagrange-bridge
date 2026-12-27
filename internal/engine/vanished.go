@@ -140,6 +140,12 @@ func (e *Engine) missing(modules []module, now time.Time) {
 			e.outOfReach(id, now, false)
 		}
 	}
+	for id := range e.stoodAside { // Back, and a job in it was looked at.
+		if _, missing := e.missingSince[id]; !missing {
+			e.makeBrief(id)
+			delete(e.stoodAside, id)
+		}
+	}
 }
 
 // outOfReach is called when a module is not there: it is not listed, or the game
@@ -207,7 +213,7 @@ func unknownText(moduleID string) string {
 // reportHold says why a recipe is not started. d names the recipe.
 func (e *Engine) reportHold(recipeID string, d Decision, h hold) {
 	d.Kind = Stuck
-	d.Text = fmt.Sprintf("%s is not started again until %s at the latest: %s", d.Recipe, stamp(h.until), h.why)
+	d.Text = fmt.Sprintf("%s is not started again until %s, or later if its module goes out of sight again: %s", d.Recipe, stamp(h.until), h.why)
 	e.alert("held:"+recipeID, d)
 }
 

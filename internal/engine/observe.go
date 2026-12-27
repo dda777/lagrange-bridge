@@ -193,16 +193,26 @@ func (e *Engine) meet(m module, now time.Time) {
 		e.own[m.ID] = job.ID
 		return
 	}
-	if was, ok := e.seen[m.ID]; !ok || was.ID != job.ID {
-		// The plan in use was made without it, whoever has started it, and has the
-		// same work in it: also if only the last reading lacked the job.
-		e.take(m.ID, job.RecipeID, job.Runs)
-		e.replanDue = true
-	}
+	e.countOn(m.ID, *job)
 	if e.allowed.bars(m.ID) {
 		return
 	}
 	e.disown(m.ID, *job, "this job was not started by this engine, perhaps by hand: it is left alone")
+}
+
+// countOn takes the work of a job that is not ours off the plan in use, once, if
+// that was made without the job: it has the same work in it, whoever has started
+// the job. What counts is the reading the plan was made from, not the last one: that
+// one may have lacked the job, or its module.
+func (e *Engine) countOn(moduleID string, job observe.Job) {
+	// Without an id, any reading that lacked it makes it another job.
+	_, shown := e.seen[moduleID]
+	if id, ok := e.counted[moduleID]; ok && id == job.ID && (id != "" || shown) {
+		return
+	}
+	e.counted[moduleID] = job.ID
+	e.take(moduleID, job.RecipeID, job.Runs)
+	e.replanDue = true
 }
 
 // disown reports a foreign job, once.

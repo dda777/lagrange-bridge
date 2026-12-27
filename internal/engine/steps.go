@@ -384,7 +384,7 @@ func (e *Engine) unknownHere(m module, s *step, now time.Time) {
 
 // settleBusy looks at the job the game named when it refused a start as busy: it
 // may be the one an earlier lost call has started. If none was lost, the pilot
-// or another program has started it.
+// or another program has started it, and its work is not to be done again.
 func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 	var job struct {
 		ID           observe.ID `json:"job_id"`
@@ -394,7 +394,7 @@ func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 		Runs         float64    `json:"runs"`
 		StartedByYou *bool      `json:"started_by_you"`
 	}
-	if json.Unmarshal(gp.Detail(reply)["job"], &job) != nil || job.ID == "" || job.StartedByYou != nil && !*job.StartedByYou {
+	if json.Unmarshal(gp.Detail(reply)["job"], &job) != nil || job.ID == "" {
 		return
 	}
 	if job.State != jobRunning && job.State != jobReady && job.State != jobPaused {
@@ -403,10 +403,13 @@ func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 	if e.own[m.ID] == string(job.ID) {
 		return // Counted already, only the reading was late.
 	}
-	if a, ok := e.match(m.ID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok {
+	mine := job.StartedByYou == nil || *job.StartedByYou
+	if a, ok := e.match(m.ID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok && mine {
 		runs := e.confirm(m.ID, a, string(job.ID), job.Recipe, int(job.Runs))
 		e.expect(m, observe.Job{ID: string(job.ID), RecipeID: a.RecipeID, Recipe: job.Recipe, Runs: runs}, a.Takes, now)
+		return
 	}
+	e.countOn(m.ID, observe.Job{ID: string(job.ID), RecipeID: string(job.RecipeID), Recipe: job.Recipe, Runs: int(job.Runs)})
 }
 
 func maxRuns(reply gp.Reply) int {

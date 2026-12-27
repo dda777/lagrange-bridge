@@ -209,8 +209,7 @@ type Engine struct {
 	lastRead     time.Time              // the last good reading
 	gaveUp       bool                   // something out of sight was given up in this tick
 	restored     bool                   // no reading since Restore
-	wasIdle      bool                   // not running all the time since the last good reading
-	wasExcluded  map[string]bool        // at some moment since then, for modules with attempts
+	stoodAside   map[string]bool        // modules out of sight with attempts, and the engine was kept out since
 	saved        State                  // as Config.Persist last took it
 	observed     bool                   // the industry was read at least once
 	allowed      Control                // Excluded and Only at the last good reading
@@ -235,8 +234,9 @@ type Engine struct {
 
 	// Plan.
 	steps      []*step
-	asked      time.Time // when a plan was last asked for; zero asks at once
-	made       time.Time // when the plan now in use was asked for
+	counted    map[string]string // by module: the jobs the plan counts on, and those taken off it
+	asked      time.Time         // when a plan was last asked for; zero asks at once
+	made       time.Time         // when the plan now in use was asked for
 	planned    bool
 	replanDue  bool
 	incomplete bool // the plan leaves out work that is still to be done
@@ -307,7 +307,8 @@ func (e *Engine) init() {
 	e.lacking = map[string]int{}
 	e.uncounted = map[string]observe.Job{}
 	e.unlisted = map[string]int{}
-	e.wasExcluded = map[string]bool{}
+	e.stoodAside = map[string]bool{}
+	e.counted = map[string]string{}
 	e.checks = map[checkKey]check{}
 	e.checksAsked = map[checkKey]time.Time{}
 	e.granted = map[checkKey]bool{}
@@ -390,15 +391,10 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	e.follow(control)
 	running := control.State == StateRunning
 	aimless := control.Goal == ""
-	e.wasIdle = e.wasIdle || !running
 	if running {
 		e.reportWaiting() // Of an earlier run of the program.
 	}
-	for id := range e.unconfirmed {
-		if control.bars(id) {
-			e.wasExcluded[id] = true
-		}
-	}
+	e.standAside(control)
 	if !running {
 		e.resetTimers()
 		if control.State != StatePaused {
@@ -421,8 +417,6 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	e.locate(modules)
 	e.resumeReading(now)
 	e.account(modules, now)
-	e.wasIdle = !running
-	clear(e.wasExcluded)
 	if running && aimless {
 		e.alert("no_goal", Decision{Kind: NoPlan, Text: "no goal"})
 	}
@@ -582,9 +576,11 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 	e.incomplete = plan.Incomplete || plan.Skipped > 0 || len(plan.Missing) > 0
 	e.setBudget()
 	e.clean = true
+	clear(e.counted)
 	for _, m := range modules {
 		if m.Job != nil {
 			e.clean = false
+			e.counted[m.ID] = m.Job.ID
 		}
 	}
 	for _, known := range e.jobs {

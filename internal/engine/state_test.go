@@ -122,9 +122,14 @@ func TestStateIsSavedBeforeAStart(t *testing.T) {
 	if last := saved[len(saved)-1]; last.LostInRow["start_job"] != 1 || last.Calm != TCalm {
 		t.Errorf("%+v", last)
 	}
-	n := len(saved)
 	r.control.State = StatePaused
 	r.after(TCalm)
+	r.run(DefaultGoneAfter * Tick)
+	if !saved[len(saved)-1].Unconfirmed["1"][0].Brief {
+		t.Error("a restart would forget that the engine was paused")
+	}
+	n := len(saved)
+	r.next(Tick)
 	if len(saved) != n {
 		t.Error("saved without a change")
 	}
