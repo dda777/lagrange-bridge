@@ -1087,8 +1087,15 @@ func TestThreeFailedStartsPauseTheEvents(t *testing.T) {
 			h.tick()
 		}
 	}
-	for i := range 3 {
+	// A failure counts once the next reading finds the game.
+	fail := func() {
 		h.endEvents(failed)
+		h.clock.advance(5 * second)
+		h.tick()
+		h.loop.writeStatus(true)
+	}
+	for i := range 3 {
+		fail()
 		if i < 2 {
 			run(15 * second)
 		}
@@ -1111,7 +1118,7 @@ func TestThreeFailedStartsPauseTheEvents(t *testing.T) {
 		t.Fatalf("%d starts after the pause", starts())
 	}
 	// A further failure pauses again without another line.
-	h.endEvents(failed)
+	fail()
 	run(5 * time.Minute)
 	if starts() != 4 || notes() != 1 {
 		t.Errorf("%d starts, %d notes", starts(), notes())
@@ -1151,5 +1158,119 @@ func TestStreamedJobReachesTheSnapshot(t *testing.T) {
 		if s := h.status(); s.Events == nil || s.Events.State != "ok" || s.Events.Last == nil || !s.Events.Last.Equal(want) {
 			t.Errorf("%s: %+v", name, s.Events)
 		}
+	}
+}
+
+// quiet checks that nothing is held against the event stream.
+func (h *harness) quiet(state string) {
+	h.t.Helper()
+	h.loop.writeStatus(true)
+	s := h.status()
+	if h.loop.eventsFails != 0 || s.LastError != "" || s.Events == nil || s.Events.State != state || s.Events.Message != "" {
+		h.t.Errorf("fails=%d status=%+v events=%+v", h.loop.eventsFails, s, s.Events)
+	}
+	if strings.Contains(h.log.String(), "game events are unavailable") {
+		h.t.Error(h.log.String())
+	}
+}
+
+// again moves past the backoff and has the loop subscribe anew.
+func (h *harness) again() {
+	h.t.Helper()
+	h.clock.advance(time.Minute)
+	h.tick()
+}
+
+func TestNoClientAtTheEndIsNotAFailure(t *testing.T) {
+	for _, kind := range []gp.ErrKind{gp.NoClient, gp.NoCharacter} {
+		h := newHarness(t)
+		h.tick()
+		for _, lived := range []time.Duration{30 * time.Minute, second, second, second} {
+			h.endEvents(&gp.End{Failed: true, Kind: kind, Message: "no game client", Lived: lived})
+			h.quiet("waiting")
+			h.again()
+		}
+	}
+}
+
+func TestStoppingTheStreamIsNotAFailure(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.loop.stopEvents()
+	h.quiet("waiting")
+}
+
+func TestAnEndFollowedByAClosedGameIsNotAFailure(t *testing.T) {
+	closes := map[string]func(h *harness){
+		"no client":    func(h *harness) { h.game.set("list_industry", noClient) },
+		"no character": func(h *harness) { h.game.set("list_industry", `{"code":"no_character"}`) },
+	}
+	for name, closeGame := range closes {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.tick()
+			for range 4 {
+				h.endEvents(&gp.End{Failed: true, Kind: gp.Pipe, Message: "the pipe broke", Lived: second})
+				h.quiet("waiting")
+				closeGame(h)
+				h.again()
+				h.quiet("waiting")
+				h.game.set("list_industry", industry("", ""))
+				h.again()
+			}
+			h.quiet("starting")
+		})
+	}
+}
+
+func TestAnEndWithTheGameStillThereIsAFailure(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.endEvents(&gp.End{Failed: true, Kind: gp.Pipe, Message: "the pipe broke", Lived: second})
+	// A reading that fails decides nothing.
+	h.game.set("list_industry", pipeError)
+	h.again()
+	h.quiet("waiting")
+	h.game.set("list_industry", industry("", ""))
+	h.again()
+	h.loop.writeStatus(true)
+	if s := h.status(); h.loop.eventsFails != 1 || s.Events == nil || s.Events.State != "unavailable" || s.Events.Message != "the pipe broke" {
+		t.Errorf("fails=%d %+v", h.loop.eventsFails, s.Events)
+	}
+}
+
+func TestFaultOfALivingStream(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	state := func(want string) {
+		t.Helper()
+		h.loop.writeStatus(true)
+		if s := h.status(); s.Events == nil || s.Events.State != want {
+			t.Errorf("want %s: %+v", want, s.Events)
+		}
+	}
+	h.loop.gameEvent(gp.Event{Fault: &gp.End{Kind: gp.Pipe, Message: "the pipe broke"}})
+	state("unavailable")
+	h.loop.gameEvent(gp.Event{})
+	state("unavailable")
+	h.loop.gameEvent(gp.Event{Name: "server_shutdown", Payload: json.RawMessage(`{}`)})
+	state("ok")
+	h.loop.gameEvent(gp.Event{Fault: &gp.End{Kind: gp.NoClient, Message: "no game client"}})
+	state("waiting")
+	if h.loop.eventsFails != 0 {
+		t.Errorf("%d", h.loop.eventsFails)
+	}
+}
+
+// A module_id of 0 means none: the module is found by the job alone.
+func TestModuleZeroFallsBackToTheJob(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_industry", `{"modules":[
+		{"module_id":0,"name":"Nobody","online":true},
+		{"module_id":7,"name":"Printer","online":true,"job":{"job_id":111111,"recipe":"Lens","recipe_id":1,"state":"running","runs":25}}]}`)
+	h.tick()
+	got := h.loop.jobData([]byte(`{"job_id":111111,"module_id":0,"runs_made":25.0}`))
+	if !maps.Equal(got, map[string]any{"module": "Printer", "recipe": "Lens", "runs": 25.0}) {
+		t.Errorf("%v", got)
 	}
 }

@@ -74,6 +74,8 @@ func eventsLine(e *bridge.EventsStatus) string {
 		return "not subscribed"
 	case e.State == "unavailable":
 		return e.State + ": " + e.Message
+	case e.State == "waiting":
+		return "waiting for the game"
 	case e.State != "ok":
 		return e.State
 	case e.Last == nil:

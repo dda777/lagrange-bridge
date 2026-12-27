@@ -152,7 +152,10 @@ type Loop struct {
 	eventsBackoff time.Duration
 	// eventsFails counts the failed starts in a row.
 	eventsFails int
-	eventsLast  *time.Time
+	// eventsPending is a failed end that waits for the next reading to tell
+	// whether the game had just gone.
+	eventsPending *gp.End
+	eventsLast    *time.Time
 	// unknown counts the lines of that stream that were not understood.
 	unknown      int
 	unknownNoted time.Time

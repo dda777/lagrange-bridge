@@ -128,7 +128,7 @@ func TestEventEnvelopes(t *testing.T) {
 // lines leaves out the items about the program itself.
 func lines(got []Event) (out []Event) {
 	for _, e := range got {
-		if !e.Started && e.End == nil {
+		if !e.Started && e.End == nil && e.Fault == nil {
 			out = append(out, e)
 		}
 	}
@@ -238,5 +238,57 @@ func TestSilentFailureAfterAWhile(t *testing.T) {
 	got, _ := runEvents(t, map[string]string{"GP_SLEEP": "600ms", "GP_EXIT": "1"}, 100*time.Millisecond)
 	if len(got) != 2 || got[1].End == nil || got[1].End.Message != "exited with status 1" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+const errorLine = `{"data":{"code":"pipe_error"},"message":"the pipe broke"}`
+
+func linger(t *testing.T, first, late string) ([]Event, []Record) {
+	t.Helper()
+	return runEvents(t, map[string]string{"GP_MODE": "linger", "GP_STDOUT": first, "GP_STDOUT_LATE": late, "GP_LINGER": "2s"}, 1500*time.Millisecond)
+}
+
+func TestOnlyEnvelopesProveTheStream(t *testing.T) {
+	// The proof by time is far off: nothing but a line could give it.
+	got, records := runEvents(t, map[string]string{"GP_MODE": "linger", "GP_STDOUT": "warming up\n{\"kind\":\"x\"}\n[1]\n", "GP_LINGER": "50ms"}, 0)
+	for _, e := range got {
+		if e.Started {
+			t.Errorf("proven: %+v", got)
+		}
+	}
+	if len(records) != 1 || records[0].Reason == "events started" {
+		t.Errorf("%+v", records)
+	}
+	// A line of an event that is not wanted is an envelope all the same.
+	got, records = runEvents(t, map[string]string{"GP_MODE": "linger", "GP_STDOUT": `{"event":"chat_message","payload":{}}` + "\n", "GP_LINGER": "50ms"}, 0)
+	if len(got) != 2 || !got[0].Started || len(records) != 2 {
+		t.Errorf("%+v %+v", got, records)
+	}
+}
+
+func TestErrorFromALivingProgram(t *testing.T) {
+	for name, line := range map[string]string{"code": errorLine, "message only": `{"message":"the pipe broke"}`} {
+		t.Run(name, func(t *testing.T) {
+			got, records := linger(t, line+"\n"+line+"\n", line+"\n")
+			if len(got) != 2 || got[0].Fault == nil || got[0].Fault.Message != "the pipe broke" || got[0].Fault.Kind != Pipe ||
+				got[1].End == nil || !got[1].End.Failed || got[1].End.Message != "the pipe broke" {
+				t.Fatalf("%+v", got)
+			}
+			if len(records) != 2 || records[0].Kind != Pipe || records[0].Reason != "the pipe broke" || records[0].Ended ||
+				!records[1].Ended || records[1].Kind != Pipe || !strings.HasPrefix(records[1].Reason, "events ended after ") {
+				t.Errorf("%+v", records)
+			}
+		})
+	}
+}
+
+func TestStreamRecoversWithARealLine(t *testing.T) {
+	got, records := linger(t, readyLine+"\n", errorLine+"\n"+`{"event":"chat_message"}`+"\n")
+	if len(got) != 5 || !got[0].Started || got[1].Name != "industry_job_ready" || got[2].Fault == nil || !got[3].Started ||
+		got[4].End == nil || got[4].End.Failed {
+		t.Fatalf("%+v", got)
+	}
+	if len(records) != 3 || records[1].Reason != "the pipe broke" || records[2].Kind != OK {
+		t.Errorf("%+v", records)
 	}
 }

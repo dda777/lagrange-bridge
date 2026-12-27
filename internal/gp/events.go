@@ -28,6 +28,9 @@ type Event struct {
 	Time time.Time
 	// Started marks the item that says the program has proven itself.
 	Started bool
+	// Fault, if set, says that a program that is still running has reported a
+	// failure. Only its Kind and Message are filled in.
+	Fault *End
 	// End, if set, marks the last item: how the program ended.
 	End *End
 }
@@ -114,13 +117,31 @@ func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 			case <-ctx.Done():
 			}
 		}
-		proven := false
+		// refusal is the failure the program reports and has not got over, text
+		// the last line that is not JSON at all.
+		var refusal Reply
+		var text string
+		// old: it has lived long enough to prove itself. faulted: the bridge was
+		// told of the refusal. journaled: so was the journal, which is told once.
+		var proven, old, faulted, journaled bool
 		prove := func() {
 			if !proven {
 				proven = true
 				e.note(Record{Kind: OK, Reason: "events started", ExitCode: -1})
 				send(Event{Started: true})
 			}
+		}
+		fault := func() {
+			if faulted {
+				return
+			}
+			faulted = true
+			kind, message := explain(refusal, nil, "", "", "")
+			if !journaled {
+				journaled = true
+				e.note(Record{Kind: kind, Reason: message, ExitCode: -1})
+			}
+			send(Event{Fault: &End{Kind: kind, Message: message}})
 		}
 		after := e.proveAfter
 		if after <= 0 {
@@ -129,26 +150,38 @@ func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 		timer := time.NewTimer(after)
 		defer timer.Stop()
 
-		// refusal is the last line that reports a failure, text the last one
-		// that is not JSON at all.
-		var refusal Reply
-		var text string
 		for reading := true; reading; {
 			select {
 			case <-timer.C:
-				prove()
+				old = true
+				if refusal.Raw != nil {
+					fault()
+				} else {
+					prove()
+				}
 			case line, ok := <-lines:
 				switch {
 				case !ok:
 					reading = false
 				case isFailure(line):
 					refusal = Reply{Raw: line}
+					// A program that ends at once is told of by its end.
+					if old {
+						fault()
+					}
 				default:
 					event, known := parseEvent(line)
-					if object(line) == nil && len(bytes.TrimSpace(line)) > 0 {
-						text = string(bytes.TrimSpace(line))
-					} else if len(bytes.TrimSpace(line)) > 0 {
+					switch top := object(line); {
+					case str(top["event"]) != "" || str(top["name"]) != "":
+						// Only an envelope shows that the stream works.
+						refusal = Reply{}
 						prove()
+						if faulted {
+							faulted = false
+							send(Event{Started: true})
+						}
+					case top == nil && len(bytes.TrimSpace(line)) > 0:
+						text = string(bytes.TrimSpace(line))
 					}
 					if known {
 						send(event)
@@ -173,6 +206,10 @@ func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 			}
 			end.Kind, end.Message = explain(refusal, readErr, lastLine(stderr.b), text, silent)
 			record.Kind, record.Reason = end.Kind, end.Message
+			// What the program said is in the journal already.
+			if journaled && refusal.Raw != nil {
+				record.Reason = fmt.Sprintf("events ended after %v, exit status %d", lived, end.ExitCode)
+			}
 		case stopped:
 			record.Reason = fmt.Sprintf("events stopped after %v", lived)
 		default:
@@ -191,7 +228,7 @@ func isFailure(line []byte) bool {
 		return false
 	}
 	e, ok := top["error"]
-	return code(top) != "" || ok && string(e) != "null"
+	return code(top) != "" || str(top["message"]) != "" || ok && string(e) != "null"
 }
 
 // failureIn looks for an error object in what the program printed: all of its

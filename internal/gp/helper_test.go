@@ -46,6 +46,14 @@ func fakeGP() {
 	case "usage":
 		io.WriteString(os.Stdout, usageReply+"\n")
 		os.Exit(2)
+	case "linger":
+		// Prints, stays, prints again and stays.
+		for _, step := range []string{"", "_LATE"} {
+			io.WriteString(os.Stdout, os.Getenv("GP_STDOUT"+step))
+			d, _ := time.ParseDuration(os.Getenv("GP_LINGER"))
+			time.Sleep(d)
+		}
+		os.Exit(0)
 	case "exit0":
 		os.Exit(0)
 	case "stream":

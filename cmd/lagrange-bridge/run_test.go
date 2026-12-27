@@ -195,6 +195,7 @@ func TestStatus(t *testing.T) {
 	last := time.Date(2026, 12, 27, 2, 31, 0, 0, time.Local)
 	for want, events := range map[string]any{
 		"events: not subscribed\n":        nil,
+		"events: waiting for the game\n":  map[string]any{"state": "waiting"},
 		"events: starting\n":              map[string]any{"state": "starting"},
 		"events: ok, none yet\n":          map[string]any{"state": "ok"},
 		"events: ok, last 02:31\n":        map[string]any{"state": "ok", "last": last},

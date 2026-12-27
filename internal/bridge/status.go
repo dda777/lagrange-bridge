@@ -36,11 +36,13 @@ const (
 	eventsOK          = "ok"
 	eventsStarting    = "starting"
 	eventsUnavailable = "unavailable"
+	// eventsWaiting: there is no stream and nothing is wrong with it.
+	eventsWaiting = "waiting"
 )
 
 // EventsStatus is the state of the game's event stream.
 type EventsStatus struct {
-	// State is "ok", "starting" or "unavailable".
+	// State is "ok", "starting", "waiting" or "unavailable".
 	State string     `json:"state"`
 	Last  *time.Time `json:"last,omitempty"`
 	// Message is why the stream is unavailable.

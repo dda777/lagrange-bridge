@@ -27,8 +27,8 @@ func (l *Loop) startEvents(ctx context.Context) {
 	l.eventsStarted = now
 	if err != nil {
 		cancel()
-		l.eventsFailed(truncate(err.Error(), maxEventsMessage), 0)
 		l.eventsEnded()
+		l.eventsFailed(truncate(err.Error(), maxEventsMessage), 0)
 		return
 	}
 	l.gameEvents, l.eventsCancel = events, cancel
@@ -39,30 +39,55 @@ func (l *Loop) setEvents(state, message string) {
 }
 
 // eventsFailed counts the failed starts in a row. A program that lived long
-// enough begins the count anew.
+// enough begins the count anew. Too many put the next start off.
 func (l *Loop) eventsFailed(message string, lived time.Duration) {
 	if lived >= restartMax {
 		l.eventsFails = 0
 	}
 	l.eventsFails++
 	l.setEvents(eventsUnavailable, message)
+	if l.eventsFails >= eventsTries {
+		l.eventsRetry = l.now().Add(eventsPause)
+	}
 	if l.eventsFails == eventsTries {
 		l.note("game events are unavailable", message, "next try in 10 minutes")
 	}
 }
 
-// eventsOver takes in how the events program ended.
+// gameGone tells whether a failure says no more than that there is no game.
+func gameGone(kind gp.ErrKind) bool { return kind == gp.NoClient || kind == gp.NoCharacter }
+
+// eventsOver takes in how the events program ended. A failure is only held: the
+// game may have just been closed, which the next reading tells.
 func (l *Loop) eventsOver(end *gp.End) {
-	if end.Failed {
-		l.eventsFailed(end.Message, end.Lived)
+	switch {
+	case !end.Failed:
+		l.eventsFails = 0
+		l.status.Events = nil
+		return
+	case gameGone(end.Kind):
+		if end.Lived >= restartMax {
+			l.eventsFails = 0
+		}
+		l.setEvents(eventsWaiting, "")
 		return
 	}
-	l.eventsFails = 0
-	l.status.Events = nil
+	l.eventsPending = end
+	// A stream that was already unavailable stays so.
+	if l.status.Events != nil && l.status.Events.State != eventsUnavailable {
+		l.setEvents(eventsWaiting, "")
+	}
 }
 
-// eventsEnded sets when to subscribe again: after 1, 2, 4 ... 60 s, or after
-// 10 minutes once too many starts in a row have failed.
+// eventsCount counts the held failure: the game was read after it.
+func (l *Loop) eventsCount() {
+	if end := l.eventsPending; end != nil {
+		l.eventsPending = nil
+		l.eventsFailed(end.Message, end.Lived)
+	}
+}
+
+// eventsEnded sets when to subscribe again: after 1, 2, 4 ... 60 s.
 func (l *Loop) eventsEnded() {
 	if l.eventsCancel != nil {
 		l.eventsCancel()
@@ -74,13 +99,20 @@ func (l *Loop) eventsEnded() {
 	}
 	l.eventsBackoff = min(max(restartFirst, 2*l.eventsBackoff), restartMax)
 	l.eventsRetry = now.Add(l.eventsBackoff)
-	if l.eventsFails >= eventsTries {
-		l.eventsRetry = now.Add(eventsPause)
-	}
 }
 
-// stopEvents ends the subscription and waits for its process to be gone.
+// stopEvents ends the subscription and waits for its process to be gone. It is
+// called when there is no game to read, or the bridge ends: neither is a failure
+// of the stream, so a held one is dropped.
 func (l *Loop) stopEvents() {
+	l.eventsPending = nil
+	// Stopping a stream that was flowing shows that it worked.
+	if l.gameEvents != nil && l.status.Events != nil && l.status.Events.State == eventsOK {
+		l.eventsFails = 0
+	}
+	if l.status.Events != nil {
+		l.setEvents(eventsWaiting, "")
+	}
 	if l.gameEvents == nil {
 		return
 	}
@@ -88,19 +120,23 @@ func (l *Loop) stopEvents() {
 	for range l.gameEvents {
 	}
 	l.gameEvents, l.eventsCancel = nil, nil
-	// Stopping a stream that was flowing is not a failure.
-	if l.status.Events != nil && l.status.Events.State == eventsOK {
-		l.eventsFails = 0
-	}
-	if l.eventsFails < eventsTries {
-		l.status.Events = nil
-	}
 }
 
 // gameEvent queues an event of the game's own stream and has it sent soon.
 func (l *Loop) gameEvent(e gp.Event) {
-	if e.End != nil {
+	switch {
+	case e.End != nil:
 		l.eventsOver(e.End)
+		return
+	case e.Fault != nil && gameGone(e.Fault.Kind):
+		l.setEvents(eventsWaiting, "")
+		return
+	case e.Fault != nil:
+		l.setEvents(eventsUnavailable, e.Fault.Message)
+		return
+	case e.Name == "" && !e.Started:
+		// A line that cannot be read shows nothing about the stream.
+		l.unknownLine()
 		return
 	}
 	at := l.now()
@@ -108,7 +144,7 @@ func (l *Loop) gameEvent(e gp.Event) {
 	if !e.Time.IsZero() && e.Time.Sub(at).Abs() <= maxClockSkew {
 		at = e.Time
 	}
-	if e.Name != "" {
+	if !e.Started {
 		l.eventsLast = &at
 	}
 	l.setEvents(eventsOK, "")
@@ -122,9 +158,6 @@ func (l *Loop) gameEvent(e gp.Event) {
 		l.cargoRead = time.Time{}
 	case "server_shutdown":
 		data = shutdownData(e.Payload)
-	case "":
-		l.unknownLine()
-		return
 	default:
 		return
 	}
