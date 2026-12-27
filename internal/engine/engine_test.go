@@ -76,11 +76,13 @@ func TestLostStartIsConfirmedByState(t *testing.T) {
 			r.tick()
 			r.wantKind(StartUnconfirmed, 1)
 			r.wantKind(Started, 0)
+			r.planner.plan.Steps = nil
+			step := r.steps[0]
 			r.after(TCalm)
 			r.wantKind(Started, 1)
 			r.wantKind(ForeignJob, 0)
-			if r.steps[0].left != 0 {
-				t.Errorf("%d runs left", r.steps[0].left)
+			if step.left != 0 {
+				t.Errorf("%d runs left", step.left)
 			}
 			r.game.finish("1")
 			r.run(2 * TAct)
@@ -95,6 +97,7 @@ func TestLostStartThatDidNotHappenIsStartedAgain(t *testing.T) {
 	r.game.on("start_job", answer{err: gp.ErrTimeout})
 	r.tick()
 	r.after(TCalm)
+	r.after(Tick)
 	r.wantCalls("start_job", 2)
 	r.wantKind(Started, 1)
 }
@@ -121,7 +124,7 @@ func TestUnconfirmedStartIsForgottenOnceTheModuleStaysFree(t *testing.T) {
 	r.game.on("start_job", answer{err: gp.ErrTimeout})
 	r.tick()
 	r.control.State = StatePaused
-	r.after(TRecheck + time.Second)
+	r.run(DefaultUnconfirmedFor + Tick)
 	r.game.module("1").job = job("50", "7", "running", 5, true)
 	r.after(Tick)
 	r.wantKind(ForeignJob, 1)
@@ -674,6 +677,7 @@ func TestNotDoneWhileThePlanLeavesWorkOut(t *testing.T) {
 
 func TestCancelledContext(t *testing.T) {
 	r := newRig(t, step7(5))
+	r.once()
 	ctx, cancel := context.WithCancel(context.Background())
 	r.game.on("start_job", answer{err: context.Canceled, then: cancel})
 	if _, err := r.Tick(ctx); !errors.Is(err, context.Canceled) {
@@ -697,7 +701,7 @@ func TestRealReplies(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newRig(t, Step{ModuleID: "700000000001", RecipeID: "28", Runs: 30})
-	r.game.on("list_industry", answer{raw: string(industry)})
+	r.game.on("list_industry", answer{raw: string(industry)}, answer{raw: string(industry)})
 	r.game.on("list_recipes", answer{raw: string(recipes)})
 	r.game.on("start_job", answer{raw: `{"job_id":710000000003,"runs":4.0,"recipe":"Hoarfrost"}`})
 	r.tick()

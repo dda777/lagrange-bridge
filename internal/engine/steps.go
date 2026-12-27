@@ -110,6 +110,9 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 			}
 			limit = known.maxRuns
 		}
+		if e.held(s.RecipeID) {
+			continue
+		}
 		c, ok := e.check(ctx, m, s, now)
 		if e.halted {
 			return false
@@ -241,6 +244,11 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 	if r.outcome == deferred {
 		return false
 	}
+	_, withItems := args["item_ids"]
+	attempt := Attempt{RecipeID: s.RecipeID, Runs: n, At: e.Clock.Now(), WithItems: withItems, Lost: r.outcome != refused}
+	if r.outcome != notExecuted {
+		e.remember(m.ID, attempt)
+	}
 	e.cargoVersion++
 	d := Decision{ModuleID: m.ID, Recipe: s.Name, Runs: n}
 	var reply struct {
@@ -253,7 +261,11 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		if started := int(reply.Runs); started > 0 && started != n {
 			d.Runs, d.Text = started, fmt.Sprintf("started %d of the %d runs asked for", started, n)
 		}
-		e.settle(s, d.Runs)
+		s.left -= d.Runs
+		if known.noItems {
+			s.ItemIDs = nil
+		}
+		delete(e.memos, s.key())
 		delete(e.unconfirmed, m.ID)
 		delete(e.free, m.ID)
 		delete(e.startable, m.ID)
@@ -264,11 +276,12 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		e.emit(d)
 		return false
 	case r.outcome == executed || r.outcome == unknown:
-		e.unconfirmed[m.ID] = unconfirmed{recipeID: s.RecipeID, runs: n, at: e.Clock.Now()}
+		e.replanDue = true
 		d.Kind, d.Text = StartUnconfirmed, "no answer to the start, the next reading will tell"
 		e.emit(d)
 		return false
 	case r.outcome == notExecuted && r.reason != gp.NotSent.String(), r.reason == "busy":
+		e.settleBusy(m.ID, r.reply)
 		return false
 	}
 	e.memos[s.key()] = known
@@ -286,14 +299,26 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 	return false
 }
 
-// settle takes started runs off a step. If its stacks were refused once, the
-// rest of the step does without them too.
-func (e *Engine) settle(s *step, runs int) {
-	s.left -= runs
-	if known := e.memos[s.key()]; known != nil && known.noItems {
-		s.ItemIDs = nil
+// settleBusy looks at the job the game named when it refused a start as busy: it
+// may be the one an earlier call has started.
+func (e *Engine) settleBusy(moduleID string, reply gp.Reply) {
+	var job struct {
+		ID           observe.ID `json:"job_id"`
+		RecipeID     observe.ID `json:"recipe_id"`
+		Recipe       string     `json:"recipe"`
+		State        string     `json:"state"`
+		Runs         float64    `json:"runs"`
+		StartedByYou *bool      `json:"started_by_you"`
 	}
-	delete(e.memos, s.key())
+	if json.Unmarshal(gp.Detail(reply)["job"], &job) != nil || job.ID == "" || job.StartedByYou != nil && !*job.StartedByYou {
+		return
+	}
+	if job.State != jobRunning && job.State != jobReady && job.State != jobPaused {
+		return
+	}
+	if a, ok := e.match(moduleID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.Clock.Now()); ok {
+		e.confirm(moduleID, a, string(job.ID), job.Recipe, int(job.Runs))
+	}
 }
 
 func maxRuns(reply gp.Reply) int {

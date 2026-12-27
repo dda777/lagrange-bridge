@@ -13,8 +13,9 @@ import (
 
 // Job states of the game the engine looks at.
 const (
-	jobReady  = "ready"
-	jobPaused = "paused"
+	jobRunning = "running"
+	jobReady   = "ready"
+	jobPaused  = "paused"
 )
 
 // module adds to observe.Module what only the engine needs.
@@ -33,13 +34,6 @@ type seenJob struct {
 }
 
 func (j seenJob) due() time.Time { return j.at.Add(j.left) }
-
-// unconfirmed is a start_job that brought no answer.
-type unconfirmed struct {
-	recipeID string
-	runs     int
-	at       time.Time
-}
 
 func (e *Engine) readIndustry(ctx context.Context) (json.RawMessage, []module, error) {
 	r := e.call(ctx, "list_industry", nil)
@@ -116,25 +110,23 @@ func withoutExcluded(industry json.RawMessage, excluded map[string]bool) (json.R
 // collected, a new one is either a start that brought no answer or foreign.
 func (e *Engine) account(modules []module, now time.Time) {
 	for _, m := range modules {
-		if e.excluded[m.ID] {
-			delete(e.seen, m.ID)
-			continue
-		}
 		if was, ok := e.seen[m.ID]; ok && (m.Job == nil || m.Job.ID != was.ID) {
 			e.gone(m.ID, was, now)
 		}
 		if m.Job == nil {
-			// Free for so long after the attempt: that start did not happen.
-			if u, ok := e.unconfirmed[m.ID]; ok && now.Sub(u.at) > TRecheck {
-				delete(e.unconfirmed, m.ID)
+			for i := range e.unconfirmed[m.ID] {
+				e.unconfirmed[m.ID][i].free++
 			}
 			continue
 		}
 		if !e.owns(m) {
-			e.meet(m)
+			e.meet(m, now)
 		}
+		// A module has one job, so no other start in it has succeeded.
+		delete(e.unconfirmed, m.ID)
 		e.seen[m.ID] = seenJob{Job: *m.Job, at: now, left: m.left}
 	}
+	e.expire(now)
 	e.observed = true
 }
 
@@ -144,32 +136,32 @@ func (e *Engine) owns(m module) bool {
 }
 
 // meet decides whose job it is.
-func (e *Engine) meet(m module) {
+func (e *Engine) meet(m module, now time.Time) {
 	job := m.Job
-	u, tried := e.unconfirmed[m.ID]
-	delete(e.unconfirmed, m.ID)
+	a, tried := e.match(m.ID, job.RecipeID, job.Runs, e.unconfirmedFor(), now)
 	switch {
 	case job.ID == "" || !m.startedByYou:
-	case tried && u.recipeID == job.RecipeID && job.Runs <= u.runs:
-		e.own[m.ID] = job.ID
-		for _, s := range e.steps {
-			if s.ModuleID == m.ID && s.RecipeID == job.RecipeID && s.left > 0 {
-				e.settle(s, job.Runs)
-				break
-			}
-		}
-		e.emit(Decision{Kind: Started, ModuleID: m.ID, Recipe: job.Recipe, Runs: job.Runs, Text: "started, as the state of the module shows"})
+	case tried:
+		e.confirm(m.ID, a, job.ID, job.Recipe, job.Runs)
 		return
 	case !e.observed && e.Config.AdoptRunning:
 		e.own[m.ID] = job.ID
 		return
 	}
-	if id, ok := e.foreign[m.ID]; ok && id == job.ID {
+	if e.excluded[m.ID] {
 		return
 	}
-	e.foreign[m.ID] = job.ID
+	e.disown(m.ID, *job, "this job was not started by the bridge, it is left alone")
+}
+
+// disown reports a foreign job, once.
+func (e *Engine) disown(moduleID string, job observe.Job, text string) {
+	if id, ok := e.foreign[moduleID]; ok && id == job.ID {
+		return
+	}
+	e.foreign[moduleID] = job.ID
 	e.replanDue = true
-	e.emit(Decision{Kind: ForeignJob, ModuleID: m.ID, Recipe: job.Recipe, Runs: job.Runs, Text: "this job was not started by the bridge, it is left alone"})
+	e.emit(Decision{Kind: ForeignJob, ModuleID: moduleID, Recipe: job.Recipe, Runs: job.Runs, Text: text})
 }
 
 // gone handles a job that is no longer in its module.
@@ -205,6 +197,11 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 		e.cargoVersion++
 		e.reportCollected(m.ID, job, "output collected")
 		return true
+	}
+	if r.outcome == refused && (r.reason == "not_yours" || r.reason == "unknown_module") {
+		delete(e.own, m.ID)
+		e.disown(m.ID, *m.Job, "the game does not let the bridge collect this job: "+r.reason)
+		return false
 	}
 	if r.outcome == refused {
 		e.collectAfter[m.ID] = now.Add(TRecheck)

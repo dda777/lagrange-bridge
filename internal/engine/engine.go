@@ -87,6 +87,9 @@ type Control struct {
 type Clock interface{ Now() time.Time }
 
 type Config struct {
+	// UnconfirmedFor is how long after a start without an answer its job may
+	// still appear. DefaultUnconfirmedFor if not set.
+	UnconfirmedFor time.Duration
 	// AdoptRunning takes over the jobs of this pilot that are there at the first
 	// reading. Otherwise they are foreign.
 	AdoptRunning bool
@@ -108,17 +111,18 @@ type Engine struct {
 	Config Config
 
 	// Accounting, by module id.
-	seen        map[string]seenJob     // the job of the last reading
-	own         map[string]string      // the last job started here
-	foreign     map[string]string      // the last foreign job reported
-	collected   map[string]string      // the last job reported as collected
-	unconfirmed map[string]unconfirmed // a start without an answer
-	observed    bool                   // the industry was read at least once
+	seen        map[string]seenJob // the job of the last reading
+	own         map[string]string  // the last job started here
+	foreign     map[string]string  // the last foreign job reported
+	collected   map[string]string  // the last job reported as collected
+	unconfirmed map[string][]Attempt
+	observed    bool // the industry was read at least once
 	excluded    map[string]bool
 
 	// Plan.
 	steps      []*step
 	plannedAt  time.Time
+	made       time.Time // when the plan now in use was asked for
 	planned    bool
 	replanDue  bool
 	incomplete bool // the plan leaves out work that is still to be done
@@ -153,7 +157,7 @@ func (e *Engine) init() {
 	e.own = map[string]string{}
 	e.foreign = map[string]string{}
 	e.collected = map[string]string{}
-	e.unconfirmed = map[string]unconfirmed{}
+	e.unconfirmed = map[string][]Attempt{}
 	e.checks = map[checkKey]check{}
 	e.memos = map[stepKey]*memo{}
 	e.collectAfter = map[string]time.Time{}
@@ -210,9 +214,11 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 		e.stack(ctx, now)
 	}
 	e.dropUnknown(modules, true)
-	e.replan(ctx, industry, modules, now)
+	asked := e.replan(ctx, industry, modules, now)
 	e.dropUnknown(modules, false)
-	if running {
+	// Asking for a plan takes long, and the reading is old by then: the actions
+	// are left to the next tick.
+	if running && !asked {
 		e.watch(modules, now)
 		e.work(ctx, modules, now)
 	}
@@ -226,11 +232,11 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 // planner counts on the output of the jobs it sees.
 func (e *Engine) finished(modules []module) bool {
 	for _, m := range modules {
-		if _, busy := e.seen[m.ID]; busy || e.excluded[m.ID] && m.Job != nil {
+		if _, busy := e.seen[m.ID]; busy {
 			return false
 		}
 	}
-	if !e.planned || len(e.steps) > 0 || e.incomplete {
+	if len(e.unconfirmed) > 0 || !e.planned || len(e.steps) > 0 || e.incomplete {
 		return false
 	}
 	if !e.clean {
@@ -256,13 +262,13 @@ func (e *Engine) alert(key string, d Decision) {
 	e.emit(d)
 }
 
-func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules []module, now time.Time) {
+func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules []module, now time.Time) (asked bool) {
 	wait := TReplan
 	if e.replanDue {
 		wait = replanSoon
 	}
-	if e.halted || !e.plannedAt.IsZero() && now.Sub(e.plannedAt) <= wait {
-		return
+	if e.halted || !e.plannedAt.IsZero() && now.Sub(e.plannedAt) < wait {
+		return false
 	}
 	e.plannedAt = now
 	plan, ok := e.askPlanner(ctx, industry)
@@ -271,7 +277,7 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 		if ctx.Err() == nil {
 			e.alert("planner", Decision{Kind: Errors, Text: "no new plan, the previous one stays"})
 		}
-		return
+		return true
 	}
 	e.steps = nil
 	for _, s := range plan.Steps {
@@ -279,7 +285,7 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 			e.steps = append(e.steps, &step{Step: s, left: s.Runs})
 		}
 	}
-	e.planned, e.replanDue = true, false
+	e.planned, e.replanDue, e.made = true, false, now
 	e.incomplete = plan.Incomplete || plan.Skipped > 0 || len(plan.Missing) > 0
 	e.clean = true
 	for _, m := range modules {
@@ -292,6 +298,7 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 		text = strings.TrimSpace(text + " Missing: " + strings.Join(plan.Missing, ", ") + ".")
 	}
 	e.emit(Decision{Kind: Replanned, Text: text})
+	return true
 }
 
 func (e *Engine) askPlanner(ctx context.Context, industry json.RawMessage) (Plan, bool) {

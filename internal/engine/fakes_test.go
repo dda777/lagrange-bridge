@@ -255,6 +255,13 @@ func (r *rig) once() bool {
 	return done
 }
 
+// next makes one tick only.
+func (r *rig) next(d time.Duration) bool {
+	r.t.Helper()
+	r.clock.now = r.clock.now.Add(d)
+	return r.once()
+}
+
 // produce ticks for d in a game where every job is ready by the next tick.
 func (r *rig) produce(d time.Duration) {
 	r.t.Helper()
