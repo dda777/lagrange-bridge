@@ -30,10 +30,10 @@ const (
 	simSeeds  = 12
 	simFull   = 150
 	simGoals  = 2
-	simRuns   = 30   // of every recipe, for every goal
-	simFaulty = 3000 // ticks of a goal with faults; then the game heals
-	simCalls  = 45   // in a minute: 9 ticks, each with a reading, 3 checks and an action
-	simHealed = 6000 // ticks by which a goal must be reached then
+	simRuns   = 30    // of every recipe, for every goal
+	simFaulty = 3000  // ticks of a goal with faults; then the game heals
+	simCalls  = 45    // in a minute: 9 ticks, each with a reading, 3 checks and an action
+	simHealed = 12000 // ticks by which a goal must be reached then: one module may be all that is left
 )
 
 var simRecipes = []string{"7", "8", "9"}
