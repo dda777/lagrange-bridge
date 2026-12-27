@@ -80,7 +80,7 @@ func (e *Engine) forget(moduleID string) {
 
 // match finds the attempt that may have started a job. Only a lost one may be
 // as old as limit, or older if its module went away: then as old as it could get
-// before away gives it up.
+// before outOfReach gives it up.
 func (e *Engine) match(moduleID, recipeID string, runs int, limit time.Duration, now time.Time) (Attempt, bool) {
 	for _, a := range e.unconfirmed[moduleID] {
 		allowed := limit
@@ -149,7 +149,7 @@ func (e *Engine) take(moduleID, recipeID string, runs int) {
 }
 
 // expire drops the attempts that are too old to start a job any more. A lost one
-// in a missing module is left to away: nobody can see whether it has.
+// in a missing module is left to outOfReach: nobody can see whether it has.
 func (e *Engine) expire(now time.Time) {
 	for id := range e.unconfirmed {
 		_, missing := e.missingSince[id]

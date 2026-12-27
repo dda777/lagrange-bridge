@@ -91,6 +91,10 @@ type Control struct {
 	State string
 	// Excluded holds the ids of the modules the engine must leave alone.
 	Excluded map[string]bool
+	// Only, if not empty, holds the ids of the only modules the engine may start
+	// jobs in and collect from. Excluded still applies to them. Empty means every
+	// module that is listed.
+	Only []string
 	// Goal names the version of the goal. When it differs from the last one, the
 	// budget and the plan start anew. While it is empty there is no goal: jobs are
 	// collected and none is started. That is not a change of the goal.
@@ -98,6 +102,8 @@ type Control struct {
 	// Resume is a counter: the caller increases it when the pilot asks to go on.
 	// That ends the stops after lost actions and lets the next complete plan
 	// start its runs even if the budget is spent. A change of State does neither.
+	// If the engine waits because every module is another one than before, as in
+	// another ship, an increase of Resume or a new Goal lets it work there.
 	Resume uint64
 }
 
@@ -162,10 +168,16 @@ type Engine struct {
 	missingSince map[string]time.Time
 	restored     bool            // no reading since Restore
 	wasIdle      bool            // not running all the time since the last good reading
-	wasExcluded  map[string]bool // at some moment since then
+	wasExcluded  map[string]bool // at some moment since then, for modules with attempts
 	saved        State           // as Config.Persist last took it
 	observed     bool            // the industry was read at least once
-	excluded     map[string]bool
+	allowed      Control         // Excluded and Only at the last good reading
+
+	// Place, see locate.
+	home []string // the modules of the last good reading there, sorted
+	here []string // the modules of the last good reading that had any
+	away bool     // the last good reading was not of home
+	goOn bool     // the pilot asked to go on while away
 
 	// Spending, by recipe id, since the goal changed.
 	started   map[string]int
@@ -262,12 +274,14 @@ func (e *Engine) follow(c Control) {
 		e.dropPlan()
 		e.endStops()
 		e.clearBudget()
+		e.goOn = e.away
 	}
 	if c.Resume > e.resumed {
 		e.resumed = c.Resume
 		e.endStops()
 		clear(e.spent)
 		e.rearm, e.asked = true, time.Time{}
+		e.goOn = e.away
 	}
 	// While nobody watched, the pilot may have done anything.
 	if e.state != StateRunning && c.State != e.state {
@@ -299,7 +313,8 @@ func (e *Engine) readControl() Control {
 
 // Tick reads the production once and does at most one action. It never waits: an
 // action whose time has not come is left to a later tick, see NotBefore. done
-// means the goal is reached and every module is free.
+// means the goal is reached and every module is free. In another ship the engine
+// only reads, until the pilot asks to go on there, see Control.Resume.
 // An error means the production could not be read or ctx is done; the caller
 // may tick less often while it lasts.
 func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
@@ -316,8 +331,8 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	running := control.State == StateRunning
 	aimless := control.Goal == ""
 	e.wasIdle = e.wasIdle || !running
-	for id, excluded := range control.Excluded {
-		if excluded {
+	for id := range e.unconfirmed {
+		if control.bars(id) {
 			e.wasExcluded[id] = true
 		}
 	}
@@ -336,14 +351,22 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if !maps.Equal(e.excluded, control.Excluded) {
-		e.excluded, e.replanDue = maps.Clone(control.Excluded), true
+	if !maps.Equal(e.allowed.Excluded, control.Excluded) || !slices.Equal(e.allowed.Only, control.Only) {
+		e.replanDue = true
 	}
+	e.allowed = Control{Excluded: maps.Clone(control.Excluded), Only: slices.Clone(control.Only)}
+	e.locate(modules)
 	e.account(modules, now)
 	e.wasIdle = !running
 	clear(e.wasExcluded)
 	if running && aimless {
 		e.alert("no_goal", Decision{Kind: NoPlan, Text: "no goal"})
+	}
+	if e.away {
+		if running {
+			e.reportAway(modules)
+		}
+		return false, ctx.Err()
 	}
 	if running && !jumped && !aimless && e.stack(ctx, now) {
 		return false, ctx.Err()

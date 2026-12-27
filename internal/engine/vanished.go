@@ -110,16 +110,16 @@ func (e *Engine) missing(modules []module, now time.Time) {
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
 		if !slices.ContainsFunc(modules, func(m module) bool { return m.ID == id }) {
-			e.away(id, now)
+			e.outOfReach(id, now)
 		}
 	}
 }
 
-// away is called when a module is not there: it is not listed, or the game does
+// outOfReach is called when a module is not there: it is not listed, or the game does
 // not know it. The job of ours in it and the starts without an answer are kept
 // for the window, which begins with the first such call, but not before the job
 // could have finished: until then its work must not be started again.
-func (e *Engine) away(moduleID string, now time.Time) {
+func (e *Engine) outOfReach(moduleID string, now time.Time) {
 	known, ours := e.jobs[moduleID]
 	ours = ours && !known.GivenUp
 	attempts := lostOnly(e.unconfirmed[moduleID])

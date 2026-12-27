@@ -3,6 +3,7 @@ package engine
 import (
 	"maps"
 	"reflect"
+	"slices"
 	"time"
 )
 
@@ -23,10 +24,16 @@ type State struct {
 	// MissingSince: module id -> the first reading without the module. It holds
 	// only modules with a job in Jobs that is not given up, or with a lost attempt.
 	MissingSince map[string]time.Time
-	Acted        time.Time
-	Stacked      time.Time
-	CalmUntil    time.Time
-	Calm         time.Duration
+	// Modules holds the ids of the last good reading at home, sorted. A reading
+	// that has none of them is of another place, as a rule another ship.
+	Modules []string
+	// Away: the last good reading was of another place, and the pilot has not
+	// asked to go on there.
+	Away      bool
+	Acted     time.Time
+	Stacked   time.Time
+	CalmUntil time.Time
+	Calm      time.Duration
 	// By command: the calls in a row without an answer, and the time until which
 	// it is not called after too many of them.
 	LostInRow    map[string]int
@@ -51,6 +58,8 @@ func (e *Engine) Snapshot() State {
 		Unconfirmed:  map[string][]Attempt{},
 		Jobs:         maps.Clone(e.jobs),
 		MissingSince: maps.Clone(e.missingSince),
+		Modules:      slices.Clone(e.home),
+		Away:         e.away,
 		Acted:        e.acted,
 		Stacked:      e.stacked,
 		CalmUntil:    e.calmUntil,
@@ -98,6 +107,7 @@ func (e *Engine) Restore(s State) {
 	maps.Copy(e.own, s.Own)
 	maps.Copy(e.jobs, s.Jobs)
 	maps.Copy(e.missingSince, s.MissingSince)
+	e.home, e.away = slices.Clone(s.Modules), s.Away
 	for id, list := range s.Unconfirmed {
 		if list = lostOnly(list); len(list) > 0 {
 			e.unconfirmed[id] = list

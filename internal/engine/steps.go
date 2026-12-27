@@ -86,7 +86,7 @@ func (e *Engine) work(ctx context.Context, modules []module, now time.Time, aiml
 		at := (first + i) % len(modules)
 		m, before, again := modules[at], e.acted, false
 		switch {
-		case e.excluded[m.ID]:
+		case e.allowed.bars(m.ID):
 		case m.Job != nil:
 			if !e.stopped("collect_output", now) && e.owns(m) && m.Job.State == jobReady && !now.Before(e.collectAfter[m.ID]) {
 				again = e.collect(ctx, m, now)
@@ -207,7 +207,7 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 	}
 	r := e.call(ctx, "list_recipes", map[string]json.RawMessage{"module_id": m.raw, "recipe_id": s.recipeArg()})
 	if r.outcome == refused && r.reason == unknownModule {
-		e.away(m.ID, now)
+		e.outOfReach(m.ID, now)
 		e.drop(s, notCurrent)
 		e.replanDue = true
 		return check{}, false
@@ -328,7 +328,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		return false
 	}
 	if r.reason == unknownModule {
-		e.away(m.ID, now)
+		e.outOfReach(m.ID, now)
 	}
 	e.memos[s.key()] = known
 	if limit := maxRuns(r.reply); r.reason == "too_many_runs" && limit >= 1 && limit < n && known.maxRuns == 0 {

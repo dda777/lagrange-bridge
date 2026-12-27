@@ -79,9 +79,9 @@ func parseModules(raw json.RawMessage) ([]module, error) {
 	return modules, nil
 }
 
-// forPlanner returns the reply of list_industry for the planner. A free excluded
-// module is left out. The planner counts on the output of every job of ours and
-// on that in excluded modules, listed or not, so those stay; but without a name,
+// forPlanner returns the reply of list_industry for the planner. A free module
+// the engine is kept out of is left out. The planner counts on the output of every
+// job of ours and on that in modules it is kept out of, listed or not, so those stay; but without a name,
 // by which the planner would find work for the module.
 func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 	var reply map[string]json.RawMessage
@@ -98,7 +98,7 @@ func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 	for _, m := range modules {
 		id, _ := idText(m["module_id"])
 		listed[id] = true
-		if e.excluded[id] {
+		if e.allowed.bars(id) {
 			if job := m["job"]; len(job) == 0 || string(job) == "null" {
 				continue
 			}
@@ -175,11 +175,11 @@ func (e *Engine) meet(m module, now time.Time) {
 	case tried:
 		e.confirm(m.ID, a, job.ID, job.Recipe, job.Runs)
 		return
-	case !e.observed && e.Config.AdoptRunning:
+	case !e.observed && e.Config.AdoptRunning && !e.away:
 		e.own[m.ID] = job.ID
 		return
 	}
-	if e.excluded[m.ID] {
+	if e.allowed.bars(m.ID) {
 		return
 	}
 	e.disown(m.ID, *job, "this job was not started by the bridge, it is left alone")
@@ -243,7 +243,7 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 		return false
 	}
 	if r.outcome == refused && r.reason == unknownModule {
-		e.away(m.ID, now)
+		e.outOfReach(m.ID, now)
 	}
 	if r.outcome == refused {
 		e.collectAfter[m.ID] = now.Add(TRecheck)
@@ -257,7 +257,7 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 // watchHidden reports the finished jobs of the engine in excluded modules.
 func (e *Engine) watchHidden(modules []module) {
 	for _, m := range modules {
-		if e.excluded[m.ID] && e.owns(m) && m.Job.State == jobReady {
+		if e.allowed.bars(m.ID) && e.owns(m) && m.Job.State == jobReady {
 			e.alert("hidden:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: m.Job.Recipe, Runs: m.Job.Runs, Text: "the job is ready in an excluded module: allow the module or collect it by hand"})
 		}
 	}
@@ -267,7 +267,7 @@ func (e *Engine) watchHidden(modules []module) {
 func (e *Engine) watch(modules []module, now time.Time) {
 	e.watchHidden(modules)
 	for _, m := range modules {
-		if e.excluded[m.ID] || !e.owns(m) {
+		if e.allowed.bars(m.ID) || !e.owns(m) {
 			delete(e.watched, m.ID)
 			continue
 		}

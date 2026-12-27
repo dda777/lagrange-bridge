@@ -135,7 +135,7 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 		return result{outcome: deferred}
 	}
 	defer release()
-	if c := e.readControl(); c.State != StateRunning || c.Excluded[moduleID] || attempt != nil && c.Goal != e.goal {
+	if c := e.readControl(); c.State != StateRunning || moduleID != "" && c.bars(moduleID) || attempt != nil && c.Goal != e.goal {
 		return result{outcome: deferred}
 	}
 	if attempt != nil {
