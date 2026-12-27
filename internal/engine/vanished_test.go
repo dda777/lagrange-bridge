@@ -7,18 +7,20 @@ import (
 	"time"
 )
 
-// goalOf5 plans what is neither in a job of the industry nor collected, for the
+func (r *rig) goalOf5() { r.goalOf(5) }
+
+// goalOf plans what is neither in a job of the industry nor collected, for the
 // last module with a name.
-func (r *rig) goalOf5() {
+func (r *rig) goalOf(goal int) {
 	r.planner.ask = func(industry json.RawMessage) Plan {
 		runs, free := jobsIn(industry)
 		for _, d := range r.kinds(Collected) {
 			runs += d.Runs
 		}
-		if runs >= 5 || len(free) == 0 {
+		if runs >= goal || len(free) == 0 {
 			return Plan{}
 		}
-		return Plan{Steps: []Step{{ModuleID: free[len(free)-1], RecipeID: "7", Runs: 5 - runs}}}
+		return Plan{Steps: []Step{{ModuleID: free[len(free)-1], RecipeID: "7", Runs: goal - runs}}}
 	}
 }
 
@@ -330,6 +332,7 @@ func TestModuleVanishesRightAfterABusyReply(t *testing.T) {
 	r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+job("50", "7", "running", 5, true))})
 	r.tick()
 	r.after(TCalm)
+	r.next(Tick)
 	r.wantKind(Started, 1)
 	if k := r.Snapshot().Jobs["1"]; k.JobID != "50" || !strings.Contains(string(k.Entry), `"module_id":1,`) {
 		t.Errorf("%+v", k)

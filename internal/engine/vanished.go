@@ -117,6 +117,11 @@ func (e *Engine) resumeReading(now time.Time) {
 	if now.Before(e.lastRead) || now.Sub(e.lastRead) > maxGap {
 		clear(e.unlisted)
 		clear(e.lacking)
+		for _, list := range e.unconfirmed {
+			for i := range list {
+				list[i].free = 0
+			}
+		}
 	}
 	e.lastRead = now
 }

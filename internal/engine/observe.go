@@ -143,9 +143,7 @@ func (e *Engine) account(modules []module, now time.Time) {
 		}
 		if m.Job == nil {
 			delete(e.jobs, m.ID)
-			for i := range e.unconfirmed[m.ID] {
-				e.unconfirmed[m.ID][i].free++
-			}
+			e.readFree(m.ID, now)
 			continue
 		}
 		delete(e.free, m.ID)

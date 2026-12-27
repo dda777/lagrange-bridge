@@ -107,7 +107,7 @@ type simStats struct {
 	vanished, gone, forfeited, flickers, longReady                          int
 	unknownCollects, unknownStarts, lostAway, lostBack, lostForfeited       int
 	longForfeited                                                           int // still running when the window from the first missing reading ended
-	handMade, claimed, blanks, lags, pauses, naps, goals                    int
+	handMade, claimed, blanks, lostBlanks, lags, pauses, naps, goals        int
 	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
 }
 
@@ -148,7 +148,7 @@ type sim struct {
 	backAt   time.Time // when the clock was last set back
 	lagUntil time.Time // list_cargo does not know of the last collect before
 	lagged   simLate
-	heldAt   time.Time            // the last check of held
+	heldAt   time.Time            // the last check of held, with a reading
 	held     map[string]time.Time // recipe and module -> since when the one waits and the other is free
 
 	// Ships. home is where the pilot let the engine work, as the readings and the
@@ -219,7 +219,7 @@ func (s *sim) checkClaim(m *simModule) {
 			limit = restoredFor
 		}
 		if s.backAt.After(l.sent) { // The engine sees it as made at that moment, at the latest.
-			limit = max(limit, s.backAt.Sub(l.sent)+DefaultUnconfirmedFor)
+			limit += s.backAt.Sub(l.sent)
 		}
 		if !l.missed.IsZero() {
 			limit = max(limit, l.missed.Sub(l.sent)+DefaultOutOfSightFor+time.Duration(l.runs*simSeconds[l.recipe])*time.Second)
@@ -261,9 +261,8 @@ func (s *sim) sameByHand(m *simModule) {
 }
 
 // lacks decides whether a reading lists the module without its job. Never more
-// than two in a row do, and only while the job runs. After a lost start one is
-// the limit, since two free readings prove that nothing was started, and none may
-// come so late that a free module ends the attempt.
+// than two in a row do, and only while the job runs: GoneAfter prove that it is not
+// there, or that a lost start has not made it.
 func (s *sim) lacks(m *simModule) bool {
 	j := m.job
 	if j == nil {
@@ -273,13 +272,13 @@ func (s *sim) lacks(m *simModule) bool {
 	if j.read {
 		running = running && !j.readPaused && j.end.Sub(j.readEnd).Abs() < time.Second
 	}
-	if !running || j.late || j.lost && !j.read && s.time.Sub(j.sent) > 2*time.Minute || j.read && !j.pilot && s.engine.own[m.id] != j.id {
+	if !running || j.read && !j.pilot && s.engine.own[m.id] != j.id {
 		m.blank = 0
 		return false
 	}
 	if p := map[bool]float64{true: 0.01, false: 0.1}[j.read]; m.blank == 0 && m.shown && s.chance(p) {
 		m.blank, m.shown = 1, false
-		if !j.lost && !j.pilot {
+		if !j.pilot {
 			m.blank += s.rnd.Intn(2)
 		}
 	}
@@ -288,6 +287,9 @@ func (s *sim) lacks(m *simModule) bool {
 	}
 	m.blank--
 	s.stats.blanks++
+	if j.lost && !j.read {
+		s.stats.lostBlanks++
+	}
 	return true
 }
 
@@ -295,6 +297,9 @@ func (s *sim) lacks(m *simModule) bool {
 // pilot is not told.
 func (s *sim) checkHeld() {
 	e, now := s.engine, s.Now()
+	if !e.lastRead.Equal(e.tickAt) {
+		return // Nothing is told without a reading.
+	}
 	if s.time.Sub(s.heldAt) > 2*time.Minute {
 		s.held = nil // Nobody was there to tell.
 	}
@@ -312,8 +317,7 @@ func (s *sim) checkHeld() {
 				since = s.time
 			}
 			waiting[key] = since
-			// Nothing is told while there are no readings.
-			if s.time.Sub(since) > TAlert+time.Minute && e.lastRead.Equal(e.tickAt) {
+			if s.time.Sub(since) > TAlert+time.Minute {
 				s.stats.held++
 				if at, told := e.alerted["held:"+step.RecipeID]; !told || now.Sub(at) > TAlert+2*time.Minute {
 					s.fatalf("%s has waited since %v without a word", key, since)

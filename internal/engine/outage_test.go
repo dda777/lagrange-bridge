@@ -248,6 +248,7 @@ func TestCrashDuringAStart(t *testing.T) {
 			}
 			r.next(Tick)
 			r.next(TAct)
+			r.next(Tick)
 			if executed {
 				r.wantKind(ForeignJob, 0)
 				r.wantKind(Started, 1)

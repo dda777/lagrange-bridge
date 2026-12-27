@@ -38,13 +38,14 @@ func TestLostStartHoldsItsRecipeInEveryModule(t *testing.T) {
 	r.wantKind(ForeignJob, 0)
 }
 
-func TestLostStartIsRepeatedAfterTwoFreeReadingsAndAPlan(t *testing.T) {
+func TestLostStartIsRepeatedAfterFreeReadingsAndAPlan(t *testing.T) {
 	r := newRig(t, step7(5))
 	r.game.on("start_job", lost(nil))
 	r.tick()
 	r.next(TCalm)
-	r.wantCalls("start_job", 1)
 	r.next(Tick)
+	r.wantCalls("start_job", 1)
+	r.next(Tick) // The third one.
 	r.wantCalls("start_job", 2)
 
 	r = newRig(t, step7(5))
@@ -123,6 +124,8 @@ func TestBusyWithOurJobSettlesTheStart(t *testing.T) {
 	r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+ours), then: r.put("1", ours)})
 	r.tick()
 	r.after(TCalm)
+	r.next(Tick)
+	r.wantCalls("start_job", 2)
 	r.wantKind(Started, 1)
 	r.game.finish("1")
 	r.after(TAct)
@@ -136,6 +139,7 @@ func TestBusyWithAnotherJobSettlesNothing(t *testing.T) {
 		r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+other)})
 		r.tick()
 		r.after(TCalm)
+		r.next(Tick)
 		r.wantCalls("start_job", 2)
 		r.wantKind(Started, 0)
 	}
@@ -339,7 +343,7 @@ func TestForeignJobInAnExcludedModuleIsNotReported(t *testing.T) {
 	r.wantKind(ForeignJob, 0)
 }
 
-func TestLostStartNeedsTwoReadingsOfItsModule(t *testing.T) {
+func TestLostStartNeedsReadingsOfItsModule(t *testing.T) {
 	r := newRig(t, step7(5))
 	r.game.add("2")
 	modules := r.game.modules
@@ -348,8 +352,10 @@ func TestLostStartNeedsTwoReadingsOfItsModule(t *testing.T) {
 	r.planner.plan.Steps = []Step{on("2", 5)}
 	r.next(TCalm) // The plan is made while the module is away.
 	r.game.modules = modules
-	r.next(Tick)
-	r.wantCalls("start_job", 1)
+	for range DefaultGoneAfter - 1 {
+		r.next(Tick)
+		r.wantCalls("start_job", 1)
+	}
 	r.next(Tick)
 	r.wantCalls("start_job", 2)
 }
