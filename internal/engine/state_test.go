@@ -76,14 +76,16 @@ func TestAttemptSurvivesARestart(t *testing.T) {
 	}
 }
 
-func TestLongAttemptAgeIsForTheFirstReadingOnly(t *testing.T) {
+func TestLongAttemptAgeIsForTheFirstReadingsOnly(t *testing.T) {
 	r := newRig(t, step7(5))
 	r.game.on("start_job", lost(nil))
 	r.tick()
 	r.clock.now = r.clock.now.Add(time.Hour)
 	r.restart()
 	r.planner.plan.Steps = nil
-	r.tick()
+	for range DefaultGoneAfter {
+		r.next(Tick)
+	}
 	r.put("1", job("50", "7", "running", 5, true))()
 	r.after(Tick)
 	r.wantKind(ForeignJob, 1)
@@ -221,7 +223,7 @@ func TestLongAttemptAgeDoesNotOutlastTheFirstReading(t *testing.T) {
 	r.put("1", "")()
 	r.restart()
 	r.game.on("start_job", lost(nil))
-	r.run(TAct + Tick)
+	r.run(replanSoon + 2*Tick)
 	r.wantKind(StartUnconfirmed, 1)
 	r.control.State = StateIdle
 	r.after(time.Hour)

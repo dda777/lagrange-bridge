@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/gp"
+	"github.com/dda777/lagrange-bridge/internal/observe"
 )
 
 const (
@@ -46,6 +47,8 @@ const (
 	replanSoon = 30 * time.Second
 	// planLife is the age from which a plan starts no more jobs.
 	planLife = 2 * TReplan
+	// DefaultMaxChecksPerTick: see Config.
+	DefaultMaxChecksPerTick = 4
 	// maxGap between two ticks: the clock was changed or the computer slept.
 	maxGap = 10 * time.Minute
 	// maxErrors failures of a command in a row are reported.
@@ -71,9 +74,12 @@ const (
 	// WaitingPilot: work stands still until Control.Resume rises or Control.Goal
 	// changes. Reason says why. A stop that ends by itself is never one.
 	WaitingPilot = "waiting_pilot"
+	// WaitingOver: the stop of the last WaitingPilot with the same Reason, and the
+	// same Recipe, has ended: by the pilot, or because the old modules are back.
+	WaitingOver = "waiting_over"
 )
 
-// Reasons of WaitingPilot.
+// Reasons of WaitingPilot and WaitingOver.
 const (
 	// ReasonBudget: Recipe may start no more runs for this goal.
 	ReasonBudget = "budget"
@@ -92,6 +98,9 @@ type Decision struct {
 	Text     string
 	// Reason is for programs, see ReasonBudget. It is empty for other kinds.
 	Reason string
+	// Resume is the last Control.Resume the engine had seen. A WaitingPilot with
+	// less than the pilot's last one is out of date.
+	Resume uint64
 }
 
 // States of Control. Any other state stands for StateIdle.
@@ -109,7 +118,8 @@ type Control struct {
 	Excluded map[string]bool
 	// Only, if not empty, holds the ids of the only modules the engine may start
 	// jobs in and collect from. Excluded still applies to them. Empty means every
-	// module that is listed.
+	// module that is listed. While it is set the cargo is not stacked: that would
+	// change more than these modules.
 	Only []string
 	// Goal names the version of the goal. When it differs from the last one, the
 	// budget and the plan start anew. While it is empty there is no goal: jobs are
@@ -118,7 +128,8 @@ type Control struct {
 	// Resume is a counter: the caller increases it when the pilot asks to go on.
 	// That ends the stops after lost actions. If the budget of a recipe is used up
 	// at that moment, the next complete plan may start its runs of that recipe once
-	// more; the other budgets stay. A change of State does neither.
+	// more; the other budgets stay. A change of State does neither. A lower value
+	// than before only is what the next increase is counted from.
 	// If the engine waits because every module is another one than before, as in
 	// another ship, an increase of Resume or a new Goal lets it work there.
 	Resume uint64
@@ -143,10 +154,14 @@ type Config struct {
 	// DefaultOutOfSightFor if not set, and at least UnconfirmedFor.
 	OutOfSightFor time.Duration
 	// GoneAfter is how many good readings in a row must show a module of ours
-	// without its unfinished job before the job counts as cancelled. As many
-	// readings without a module are needed to give up what is in it.
+	// without its unfinished job before the job counts as cancelled. As many must
+	// show the module of a start without an answer free before its work may start
+	// again, and as many without a module are needed to give up what is in it.
 	// DefaultGoneAfter if not set.
 	GoneAfter int
+	// MaxChecksPerTick is how many calls of list_recipes a tick may make. The steps
+	// of the plan take turns. DefaultMaxChecksPerTick if not set.
+	MaxChecksPerTick int
 	// MaxLostActions is how many calls of one command (start_job, collect_output
 	// or stack_all) in a row may bring no answer before that command stops for
 	// LostActionsPause. A change of Control.Goal or Control.Resume ends the stop
@@ -188,23 +203,25 @@ type Engine struct {
 	unconfirmed  map[string][]Attempt
 	jobs         map[string]KnownJob // ours, not collected yet
 	missingSince map[string]time.Time
-	lacking      map[string]int  // readings in a row without our job in its module
-	unlisted     map[string]int  // readings in a row without the module, for one in missingSince
-	lastRead     time.Time       // the last good reading
-	gaveUp       bool            // something out of sight was given up in this tick
-	restored     bool            // no reading since Restore
-	wasIdle      bool            // not running all the time since the last good reading
-	wasExcluded  map[string]bool // at some moment since then, for modules with attempts
-	saved        State           // as Config.Persist last took it
-	observed     bool            // the industry was read at least once
-	allowed      Control         // Excluded and Only at the last good reading
+	lacking      map[string]int         // readings in a row without our job in its module
+	uncounted    map[string]observe.Job // by module: ours, not in the last plan because their output is not known
+	unlisted     map[string]int         // readings in a row without the module, for one in missingSince
+	lastRead     time.Time              // the last good reading
+	gaveUp       bool                   // something out of sight was given up in this tick
+	restored     bool                   // no reading since Restore
+	wasIdle      bool                   // not running all the time since the last good reading
+	wasExcluded  map[string]bool        // at some moment since then, for modules with attempts
+	saved        State                  // as Config.Persist last took it
+	observed     bool                   // the industry was read at least once
+	allowed      Control                // Excluded and Only at the last good reading
 
 	// Place, see locate.
-	home []string // the modules of the last good reading there, sorted
-	here []string // the modules of the last good reading that had any
-	away bool     // the last good reading was not of home
-	goOn bool     // the pilot asked to go on while away
-	told bool     // the pilot was asked to
+	home       []string // the modules of the last good reading there, sorted
+	here       []string // the modules of the last good reading that had any
+	away       bool     // the last good reading was not of home
+	goOn       bool     // the pilot asked to go on while away
+	told       bool     // a WaitingPilot has said so
+	toldBefore bool     // but not in this run of the program
 
 	// Spending, by recipe id, since the goal changed.
 	started   map[string]int
@@ -212,8 +229,9 @@ type Engine struct {
 	budgetSet bool
 	spent     map[string]bool   // reported
 	exhausted map[string]string // the recipes with no runs left, and their names
-	waits     map[string]bool   // of them, those the pilot was asked about
+	waits     map[string]bool   // of them, those announced by a WaitingPilot
 	rearmed   map[string]bool   // the next complete plan raises their budget
+	again     map[string]bool   // announced by the last run of the program, and not yet by this one
 
 	// Plan.
 	steps      []*step
@@ -227,6 +245,8 @@ type Engine struct {
 
 	// Choice of the next action.
 	checks       map[checkKey]check
+	checksAsked  map[checkKey]time.Time // when each was last asked for
+	granted      map[checkKey]bool      // those this tick may ask for
 	cargoVersion int
 	memos        map[stepKey]*memo
 	next         string // the module whose turn it is
@@ -251,7 +271,7 @@ type Engine struct {
 	halted        bool      // no more calls in this tick
 	state         string    // of the last Control
 	goal          string    // of the last Control
-	resumed       uint64    // the highest Control.Resume seen
+	resumed       uint64    // of the last Control
 	lastTick      time.Time // when it ended
 	tickAt        time.Time // when this one began
 	failures      map[string]int
@@ -276,6 +296,7 @@ func (e *Engine) init() {
 	e.exhausted = map[string]string{}
 	e.waits = map[string]bool{}
 	e.rearmed = map[string]bool{}
+	e.again = map[string]bool{}
 	e.lostInRow = map[string]int{}
 	e.stoppedUntil = map[string]time.Time{}
 	e.lostCollect = map[string]string{}
@@ -283,9 +304,12 @@ func (e *Engine) init() {
 	e.jobs = map[string]KnownJob{}
 	e.missingSince = map[string]time.Time{}
 	e.lacking = map[string]int{}
+	e.uncounted = map[string]observe.Job{}
 	e.unlisted = map[string]int{}
 	e.wasExcluded = map[string]bool{}
 	e.checks = map[checkKey]check{}
+	e.checksAsked = map[checkKey]time.Time{}
+	e.granted = map[checkKey]bool{}
 	e.memos = map[stepKey]*memo{}
 	e.collectAfter = map[string]time.Time{}
 	e.failures = map[string]int{}
@@ -303,6 +327,8 @@ func (e *Engine) resetTimers() {
 
 // follow takes over what the pilot changed since the last tick.
 func (e *Engine) follow(c Control) {
+	pressed := c.Resume > e.resumed
+	e.resumed = c.Resume // First: the decisions below name it.
 	if c.Goal != "" && c.Goal != e.goal {
 		e.goal = c.Goal
 		e.dropPlan()
@@ -310,8 +336,7 @@ func (e *Engine) follow(c Control) {
 		e.clearBudget()
 		e.goOn = e.away
 	}
-	if c.Resume > e.resumed {
-		e.resumed = c.Resume
+	if pressed {
 		e.endStops()
 		e.rearm()
 		e.asked = time.Time{}
@@ -336,7 +361,7 @@ func (e *Engine) fresh(now time.Time) bool {
 
 func (e *Engine) readControl() Control {
 	if e.Control == nil {
-		return Control{State: StateIdle, Goal: e.goal}
+		return Control{State: StateIdle, Goal: e.goal, Resume: e.resumed}
 	}
 	control := e.Control()
 	if control.State != StateRunning && control.State != StatePaused {
@@ -470,6 +495,7 @@ func (e *Engine) turnBack(now time.Time) {
 		e.planned = false
 	}
 	clear(e.checks)
+	clear(e.checksAsked)
 	clear(e.collectAfter)
 	clear(e.alerted)
 	e.resetTimers()
@@ -499,7 +525,7 @@ func (e *Engine) finished(modules []module) bool {
 
 func (e *Engine) emit(d Decision) {
 	if e.Emit != nil {
-		d.At = e.now()
+		d.At, d.Resume = e.now(), e.resumed
 		e.Emit(d)
 	}
 }

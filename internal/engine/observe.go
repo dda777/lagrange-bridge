@@ -92,6 +92,7 @@ func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(reply["modules"], &modules); err != nil {
 		return nil, err
 	}
+	clear(e.uncounted)
 	noName := json.RawMessage(`""`)
 	listed := map[string]bool{}
 	kept := []map[string]json.RawMessage{}
@@ -110,9 +111,9 @@ func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 		}
 		kept = append(kept, m)
 	}
-	for _, entry := range e.outOfSight(func(id string) bool { return listed[id] }) {
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(entry, &m); err != nil {
+	for _, id := range e.outOfSight(func(id string) bool { return listed[id] }) {
+		m, err := e.kept(id)
+		if err != nil {
 			return nil, err
 		}
 		m["name"] = noName
@@ -136,14 +137,13 @@ func (e *Engine) account(modules []module, now time.Time) {
 			continue
 		}
 		delete(e.lacking, m.ID)
+		e.correct(m.ID)
 		if was, ok := e.seen[m.ID]; ok && (m.Job == nil || m.Job.ID != was.ID) {
 			e.gone(m.ID, was, now)
 		}
 		if m.Job == nil {
 			delete(e.jobs, m.ID)
-			for i := range e.unconfirmed[m.ID] {
-				e.unconfirmed[m.ID][i].free++
-			}
+			e.readFree(m.ID, now)
 			continue
 		}
 		delete(e.free, m.ID)
@@ -192,6 +192,12 @@ func (e *Engine) meet(m module, now time.Time) {
 	case !e.observed && e.Config.AdoptRunning && !e.away:
 		e.own[m.ID] = job.ID
 		return
+	}
+	if was, ok := e.seen[m.ID]; !ok || was.ID != job.ID {
+		// The plan in use was made without it, whoever has started it, and has the
+		// same work in it: also if only the last reading lacked the job.
+		e.take(m.ID, job.RecipeID, job.Runs)
+		e.replanDue = true
 	}
 	if e.allowed.bars(m.ID) {
 		return

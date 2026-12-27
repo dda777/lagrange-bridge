@@ -231,3 +231,47 @@ func TestOurJobInTheShipTheWorkHasLeft(t *testing.T) {
 	r.run(time.Minute)
 	r.wantCalls("collect_output", 1)
 }
+
+// The plan was made before the pilot left.
+func TestBackHomeAPlanComesFirst(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.module("1").online = false
+	r.tick()
+	old := r.game.modules
+	r.game.modules = []*facility{{id: "11", name: "Printer", online: true}}
+	r.next(Tick)
+	r.game.modules = old
+	r.game.module("1").online = true
+	r.planner.err = errDown
+	r.run(time.Minute)
+	r.wantCalls("start_job", 0)
+	r.planner.err = nil
+	r.run(time.Minute)
+	r.wantCalls("start_job", 1)
+}
+
+func TestResumeForNoModulesIsForNoShip(t *testing.T) {
+	r, _, _ := boarded(t)
+	next := r.game.modules
+	r.game.modules = nil
+	r.run(3 * Tick)
+	r.control.Resume++
+	r.game.modules = next
+	r.run(time.Minute)
+	r.wantCalls("start_job", 1)
+	if !r.Snapshot().Away {
+		t.Error("at home in a ship the pilot was not asked about")
+	}
+}
+
+// The resume came while the bridge was off, before it knew of the new ship.
+func TestResumeBeforeTheShipWasSeenAfterARestart(t *testing.T) {
+	r, _, _ := boarded(t)
+	r.restart()
+	r.control.Resume++
+	r.run(time.Minute)
+	r.wantCalls("start_job", 1)
+	if !r.Snapshot().Away {
+		t.Error("at home")
+	}
+}

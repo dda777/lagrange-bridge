@@ -54,16 +54,22 @@ func (e *Engine) setBudget() {
 	}
 }
 
+// unspend is called when the recipe may go on. It ends the stop, if there was one.
 func (e *Engine) unspend(recipeID string) {
+	if e.waits[recipeID] {
+		name := e.exhausted[recipeID]
+		e.emit(Decision{Kind: WaitingOver, Reason: ReasonBudget, Recipe: name, Text: name + " waits for you no more"})
+	}
 	delete(e.spent, recipeID)
 	delete(e.exhausted, recipeID)
 	delete(e.waits, recipeID)
+	delete(e.again, recipeID)
 }
 
 // rearm is called when the pilot asks to go on. A recipe with runs left gets no
 // more: the pilot was not asked about it.
 func (e *Engine) rearm() {
-	for id := range e.exhausted {
+	for _, id := range slices.Sorted(maps.Keys(e.exhausted)) {
 		e.rearmed[id] = true
 		e.unspend(id)
 	}
@@ -95,8 +101,9 @@ func (e *Engine) allowance(s *step) int {
 // complete plan, does not wait for the pilot.
 func (e *Engine) reportWaiting() {
 	for _, id := range slices.Sorted(maps.Keys(e.exhausted)) {
-		if e.budgetSet && !e.rearmed[id] && !e.waits[id] {
+		if e.budgetSet && !e.rearmed[id] && (!e.waits[id] || e.again[id]) {
 			e.waits[id] = true
+			delete(e.again, id)
 			name := e.exhausted[id]
 			e.emit(Decision{Kind: WaitingPilot, Reason: ReasonBudget, Recipe: name, Runs: e.budget[id], Text: name + " waits for you to continue: its budget of runs for this goal is used up"})
 		}
@@ -104,11 +111,12 @@ func (e *Engine) reportWaiting() {
 }
 
 func (e *Engine) clearBudget() {
+	for _, id := range slices.Sorted(maps.Keys(e.exhausted)) {
+		e.unspend(id)
+	}
 	clear(e.started)
 	clear(e.budget)
 	clear(e.spent)
-	clear(e.exhausted)
-	clear(e.waits)
 	clear(e.rearmed)
 	e.budgetSet = false
 }

@@ -48,6 +48,10 @@ type State struct {
 	// complete plan has come since. Rearm: there are any.
 	Rearmed map[string]bool
 	Rearm   bool
+	// Waiting: recipe id -> true, of the Exhausted ones announced by a WaitingPilot
+	// with no WaitingOver yet. WaitingAway: the same for the other ship.
+	Waiting     map[string]bool
+	WaitingAway bool
 	// Goal and Resume are the last ones seen in Control.
 	Goal   string
 	Resume uint64
@@ -76,6 +80,8 @@ func (e *Engine) Snapshot() State {
 		Exhausted:    maps.Clone(e.exhausted),
 		Rearmed:      maps.Clone(e.rearmed),
 		Rearm:        len(e.rearmed) > 0,
+		Waiting:      maps.Clone(e.waits),
+		WaitingAway:  e.told,
 		Goal:         e.goal,
 		Resume:       e.resumed,
 	}
@@ -123,6 +129,10 @@ func (e *Engine) Restore(s State) {
 	maps.Copy(e.budget, s.Budget)
 	maps.Copy(e.exhausted, s.Exhausted)
 	maps.Copy(e.rearmed, s.Rearmed)
+	// These stops go on. They are announced again, and closed once.
+	maps.Copy(e.waits, s.Waiting)
+	maps.Copy(e.again, s.Waiting)
+	e.told, e.toldBefore = s.WaitingAway, s.WaitingAway
 	e.acted, e.stacked, e.calmUntil = s.Acted, s.Stacked, s.CalmUntil
 	e.calm, e.budgetSet = s.Calm, s.BudgetSet
 	maps.Copy(e.lostInRow, s.LostInRow)

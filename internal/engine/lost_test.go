@@ -200,7 +200,7 @@ func TestStopIsNotAModuleLeftFree(t *testing.T) {
 	r.tick()
 	r.run(12 * time.Minute)
 	r.wantCalls("start_job", 4)
-	r.wantKind(Stuck, 0)
+	r.wantKind(Stuck, len(r.heldText())) // Only that a lost start holds its recipe.
 }
 
 func TestRestoredLossesCount(t *testing.T) {

@@ -45,7 +45,25 @@ func (e *Engine) withJob(entry map[string]json.RawMessage, moduleID string) (map
 	if e.lacking[moduleID] == 0 {
 		return entry, nil
 	}
-	var kept map[string]json.RawMessage
-	err := json.Unmarshal(e.jobs[moduleID].Entry, &kept)
-	return kept, err
+	return e.kept(moduleID)
+}
+
+// kept returns the entry for the planner of a job of ours that no reading shows.
+func (e *Engine) kept(moduleID string) (entry map[string]json.RawMessage, err error) {
+	raw := e.jobs[moduleID].Entry
+	if job, counted := readEntry(raw); !counted {
+		e.uncounted[moduleID] = job
+	}
+	err = json.Unmarshal(raw, &entry)
+	return entry, err
+}
+
+// correct takes the work of a job off the plan that could not count on it, once
+// the module is there again: until then its recipe was held.
+func (e *Engine) correct(moduleID string) {
+	if job, ok := e.uncounted[moduleID]; ok {
+		delete(e.uncounted, moduleID)
+		e.take(moduleID, job.RecipeID, job.Runs)
+		e.replanDue = true
+	}
 }

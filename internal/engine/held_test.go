@@ -130,3 +130,75 @@ func TestJobWithUnknownOutputHoldsItsRecipeWhenAbsent(t *testing.T) {
 		t.Errorf("%+v", r.feed)
 	}
 }
+
+// The plan was made while the output of a job was not known, so it has the work of
+// that job. Then the job is there again, or its output is in the cargo.
+func TestPlanThatDidNotCountOnAJobIsCorrected(t *testing.T) {
+	for _, how := range []string{"missing", "absent"} {
+		for _, then := range []string{"running", "collected"} {
+			t.Run(how+" then "+then, func(t *testing.T) {
+				r := newRig(t, step7(5))
+				r.game.add("2")
+				r.tick()
+				all, real := r.game.modules, r.game.module("1").job
+				if how == "missing" {
+					r.game.modules = all[1:]
+				} else {
+					r.game.module("1").job = ""
+				}
+				r.planner.plan.Steps = []Step{on("2", 5)}
+				r.asked = time.Time{}
+				r.next(Tick)
+				if len(r.openSteps()) != 1 {
+					t.Fatalf("%+v", r.openSteps())
+				}
+				r.game.modules = all
+				if then == "running" {
+					r.game.module("1").job = real
+				} else {
+					r.game.module("1").job = ""
+					r.Config.GoneAfter = 1
+				}
+				r.planner.err = errDown
+				r.run(2 * time.Minute)
+				r.wantCalls("start_job", 1)
+				if len(r.openSteps()) != 0 {
+					t.Errorf("%+v", r.openSteps())
+				}
+			})
+		}
+	}
+}
+
+func TestCorrectedPlanIsFollowedByANewOne(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.tick()
+	all := r.game.modules
+	r.game.modules = all[1:]
+	r.planner.plan.Steps = []Step{on("2", 5)}
+	r.asked = time.Time{}
+	r.next(Tick)
+	r.game.modules = all
+	r.asked, r.replanDue = r.clock.now, false
+	r.next(Tick)
+	if !r.replanDue {
+		t.Error("no plan is due")
+	}
+}
+
+// A job that was given up is in the next plan by right.
+func TestPlanAfterAGivenUpJobIsNotCorrected(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.tick()
+	r.game.modules = r.game.modules[1:]
+	r.run(20 * time.Minute)
+	if len(r.uncounted) != 1 {
+		t.Fatalf("%+v", r.uncounted)
+	}
+	r.run(20 * time.Minute)
+	if len(r.givenUp()) != 1 || len(r.uncounted) != 0 {
+		t.Errorf("%+v", r.uncounted)
+	}
+}

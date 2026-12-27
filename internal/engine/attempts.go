@@ -27,7 +27,9 @@ type Attempt struct {
 	// Lost: the game did not say what became of the start. Otherwise it refused.
 	Lost bool
 
-	free int // readings of the free module in a row since then
+	// free counts the readings in a row that show the module without a job. Those
+	// within HoldFor do not count: the call may be executed after them.
+	free int
 }
 
 func (e *Engine) unconfirmedFor() time.Duration {
@@ -38,10 +40,11 @@ func (e *Engine) unconfirmedFor() time.Duration {
 }
 
 // settleFor is how old a lost attempt may be to have started a job that is seen
-// now, if its module was there at the last good reading. An attempt too old at a
-// good reading is dropped there, so one still here was young then: if the engine
-// was off or got no reading since, nobody could see the job earlier. While it was
-// idle, or the module excluded, the pilot may have started one by hand.
+// now, if its module was there at the last good reading. An old attempt is dropped
+// after GoneAfter free readings, so one still here was young before them: if the
+// engine was off or got no reading then, nobody could see the job earlier, and the
+// first readings since may have lacked it. While the engine was idle, or the module
+// excluded, the pilot may have started one by hand.
 func (e *Engine) settleFor(moduleID string) time.Duration {
 	if e.restored || !e.wasIdle && !e.wasExcluded[moduleID] {
 		return max(restoredFor, e.unconfirmedFor())
@@ -79,15 +82,17 @@ func (e *Engine) forget(moduleID string) {
 	e.unconfirmed[moduleID] = list[:len(list)-1]
 }
 
-// match finds the attempt that may have started a job. Only a lost one may be
-// as old as limit, or older if its module went away: then as old as it could get
-// before outOfReach gives it up.
+// match finds the lost attempt that may have started a job. It may be as old as
+// limit, or older if its module went away: then as old as it could get before
+// outOfReach gives it up. A refused start has started nothing: a job after it is
+// the pilot's.
 func (e *Engine) match(moduleID, recipeID string, runs int, limit time.Duration, now time.Time) (Attempt, bool) {
 	for _, a := range e.unconfirmed[moduleID] {
-		allowed := limit
 		if !a.Lost {
-			allowed = min(limit, e.unconfirmedFor())
-		} else if first, missing := e.missingSince[moduleID]; missing {
+			continue
+		}
+		allowed := limit
+		if first, missing := e.missingSince[moduleID]; missing {
 			allowed = max(limit, first.Sub(a.At)+e.outOfSightFor()+a.Takes)
 		}
 		if a.RecipeID == recipeID && runs <= a.Runs && now.Sub(a.At) <= allowed {
@@ -150,12 +155,39 @@ func (e *Engine) take(moduleID, recipeID string, runs int) {
 }
 
 // expire drops the attempts that are too old to start a job any more. A lost one
-// in a missing module is left to outOfReach: nobody can see whether it has.
+// stays until enough readings have shown its module free, and in a missing module
+// it is left to outOfReach: nobody can see whether it has started one.
 func (e *Engine) expire(now time.Time) {
 	for id := range e.unconfirmed {
 		_, missing := e.missingSince[id]
-		e.keepAttempts(id, func(a Attempt) bool { return a.Lost && missing || now.Sub(a.At) <= e.unconfirmedFor() })
+		e.keepAttempts(id, func(a Attempt) bool {
+			return a.Lost && (missing || a.free < e.goneAfter()) || now.Sub(a.At) <= e.unconfirmedFor()
+		})
 	}
+}
+
+// readFree counts a reading that shows the module without a job.
+func (e *Engine) readFree(moduleID string, now time.Time) {
+	list := e.unconfirmed[moduleID]
+	for i := range list {
+		if now.Sub(list[i].At) >= e.Config.HoldFor {
+			list[i].free++
+		}
+	}
+}
+
+// inDoubt is the latest end of the hold for a lost start whose module is listed,
+// if the readings go on to show it free.
+func (e *Engine) inDoubt(a Attempt, now time.Time) time.Time {
+	until := a.At.Add(e.Config.HoldFor)
+	if until.Before(now) {
+		until = now
+	}
+	until = until.Add(time.Duration(max(0, e.goneAfter()-a.free)) * Tick)
+	if limit := a.At.Add(e.unconfirmedFor()); limit.After(until) {
+		return limit
+	}
+	return until
 }
 
 // held reports whether the recipe must wait, see holdOf.
@@ -171,10 +203,10 @@ type hold struct {
 }
 
 // holdOf returns what keeps the recipe from being started, in any module. A lost
-// start of it may still turn up: the same work must not start again until its
-// module was read as free twice and a plan was made after it, and not before
-// HoldFor has passed. Or a job of it is in no reading, and the planner cannot count
-// on it because its output is not known.
+// start of it may still turn up: the same work must not start again until GoneAfter
+// readings in a row have shown its module free, as for a known job, and a plan was
+// made after it, and not before HoldFor has passed. Or a job of it is in no reading,
+// and the planner cannot count on it because its output is not known.
 func (e *Engine) holdOf(recipeID string, now time.Time) (longest hold, held bool) {
 	add := func(h hold) {
 		if !held || h.until.After(longest.until) {
@@ -183,8 +215,8 @@ func (e *Engine) holdOf(recipeID string, now time.Time) (longest hold, held bool
 	}
 	for _, id := range slices.Sorted(maps.Keys(e.unconfirmed)) {
 		for _, a := range e.unconfirmed[id] {
-			if a.Lost && a.RecipeID == recipeID && (now.Sub(a.At) < e.Config.HoldFor || a.free < 2 || !e.made.After(a.At)) {
-				h := hold{a.At.Add(e.unconfirmedFor()), "its start in module " + id + " brought no answer"}
+			if a.Lost && a.RecipeID == recipeID && (now.Sub(a.At) < e.Config.HoldFor || a.free < e.goneAfter() || !e.made.After(a.At)) {
+				h := hold{e.inDoubt(a, now), "its start in module " + id + " brought no answer"}
 				if first, missing := e.missingSince[id]; missing {
 					h = hold{first.Add(e.outOfSightFor() + a.Takes), h.why + ", and the module is out of sight"}
 				}

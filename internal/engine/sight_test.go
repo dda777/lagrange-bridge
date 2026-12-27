@@ -79,16 +79,20 @@ func TestLostStartIsSettledWhenItsModuleComesBack(t *testing.T) {
 			}
 			r.wantCalls("start_job", 1)
 			r.game.modules, r.control.State = all, StateRunning
-			r.after(Tick)
+			r.next(Tick)
 			r.wantKind(Started, c.started)
 			r.wantKind(ForeignJob, c.foreign)
-			if s := r.Snapshot(); len(s.Unconfirmed) != 0 || len(s.MissingSince) != 0 {
+			// One reading without a job settles nothing.
+			if s := r.Snapshot(); (len(s.Unconfirmed) != 0) != (c.job == "") || len(s.MissingSince) != 0 {
 				t.Errorf("%+v", s)
 			}
 			r.run(TReplan)
 			r.wantCalls("collect_output", c.started)
 			if c.job == "" { // Nothing had happened: the work is still to be done.
 				r.wantCalls("start_job", 2)
+			}
+			if s := r.Snapshot(); len(s.Unconfirmed) != 0 {
+				t.Errorf("%+v", s)
 			}
 			if len(r.givenUp()) != 0 {
 				t.Errorf("%+v", r.givenUp())
@@ -454,6 +458,7 @@ func TestLongJobFromABusyReplyIsKeptUntilItCouldHaveFinished(t *testing.T) {
 	r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+job("50", "7", "running", 5, true)), then: func() { r.game.modules = all[1:] }})
 	r.tick()
 	r.after(TCalm)
+	r.next(Tick)
 	r.wantCalls("start_job", 2)
 	r.goalOf5()
 	r.run(149 * time.Minute)

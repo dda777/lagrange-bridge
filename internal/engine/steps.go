@@ -79,6 +79,9 @@ func (e *Engine) drop(s *step, text string) {
 // every action, and stops when no more actions are due. Without a goal it only
 // collects.
 func (e *Engine) work(ctx context.Context, modules []module, now time.Time, aimless bool) {
+	if !aimless && e.fresh(now) && e.mayAct() && !e.stopped("start_job", now) {
+		e.grantChecks(modules, now)
+	}
 	first := max(0, slices.IndexFunc(modules, func(m module) bool { return m.ID == e.next }))
 	for i := range modules {
 		if !e.mayAct() {
@@ -118,17 +121,17 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 	var runs int
 	var waiting []*step
 	var missing []string
-	open := false
+	open, unchecked := false, false
 	for _, s := range e.steps {
 		if s.ModuleID != m.ID || s.left <= 0 {
 			continue
 		}
 		open = true
+		if e.resting(s, now) {
+			continue
+		}
 		limit := 0
 		if known := e.memos[s.key()]; known != nil {
-			if now.Before(known.rest) {
-				continue
-			}
 			limit = known.maxRuns
 		}
 		if h, held := e.holdOf(s.RecipeID, now); held {
@@ -139,8 +142,19 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 		if allowed < 1 {
 			continue
 		}
+		key := checkKey{m.Name, s.RecipeID}
+		if c, ok := e.checks[key]; !e.granted[key] && !(ok && e.valid(c, now)) {
+			// Not its turn: it keeps waiting, or a start waits for a new answer.
+			if ok && c.covered < 1 {
+				waiting = append(waiting, s)
+				missing = append(missing, strings.Join(c.missing, ", "))
+			} else {
+				unchecked = true
+			}
+			continue
+		}
 		c, ok := e.check(ctx, m, s, now)
-		if known := e.memos[s.key()]; e.halted || known != nil && now.Before(known.rest) {
+		if e.halted || e.resting(s, now) {
 			return false // It rests since this check: the game does not know the module.
 		}
 		if !ok {
@@ -176,12 +190,11 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 		if idle := now.Sub(since(e.startable, m.ID, now)); idle > TIdle {
 			e.alert("idle:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: best.Name, Runs: runs, Text: fmt.Sprintf("the module has been free for %d min although there is work for it", int(idle.Minutes()))})
 		}
-		if e.gaveUp { // By the checks above.
-			return false
-		}
 		return e.start(ctx, m, best, runs, now)
 	}
-	delete(e.startable, m.ID)
+	if !unchecked {
+		delete(e.startable, m.ID)
+	}
 	for i, s := range waiting {
 		d := Decision{ModuleID: m.ID, Recipe: s.Name, Runs: s.left}
 		key := m.ID + ":" + s.RecipeID
@@ -207,9 +220,11 @@ func since(times map[string]time.Time, id string, now time.Time) time.Time {
 // check asks how many runs the cargo covers. ok is false if the game did not say.
 func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (check, bool) {
 	key := checkKey{m.Name, s.RecipeID}
-	if c, ok := e.checks[key]; ok && c.cargoVersion == e.cargoVersion && now.Sub(c.at) < TRecheck {
+	if c, ok := e.checks[key]; ok && e.valid(c, now) {
 		return c, true
 	}
+	e.checksAsked[key] = now
+	delete(e.granted, key)
 	r := e.call(ctx, "list_recipes", map[string]json.RawMessage{"module_id": m.raw, "recipe_id": s.recipeArg()})
 	if r.outcome == refused && r.reason == unknownModule {
 		e.unknownHere(m, s, now)
@@ -388,7 +403,7 @@ func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 	if e.own[m.ID] == string(job.ID) {
 		return // Counted already, only the reading was late.
 	}
-	if a, ok := e.match(m.ID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok && a.Lost {
+	if a, ok := e.match(m.ID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok {
 		runs := e.confirm(m.ID, a, string(job.ID), job.Recipe, int(job.Runs))
 		e.expect(m, observe.Job{ID: string(job.ID), RecipeID: a.RecipeID, Recipe: job.Recipe, Runs: runs}, a.Takes, now)
 	}

@@ -124,7 +124,8 @@ func (e *Engine) mayAct() bool {
 
 // act makes one call that changes the game. The caller has asked mayAct. The
 // pilot may have paused the engine, excluded the module or changed the goal of a
-// start since the tick began.
+// start since the tick began. An action without a module, which has the id "",
+// is barred by any Control.Only.
 // The attempt of a start is remembered, and saved, before the call: the program
 // may end before the answer. The clock is read last: the computer may have slept
 // since the reading of this tick, and then nothing it showed is certain.
@@ -135,7 +136,7 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 		return result{outcome: deferred}
 	}
 	defer release()
-	if c := e.readControl(); c.State != StateRunning || moduleID != "" && c.bars(moduleID) || attempt != nil && c.Goal != e.goal {
+	if c := e.readControl(); c.State != StateRunning || c.bars(moduleID) || attempt != nil && c.Goal != e.goal {
 		return result{outcome: deferred}
 	}
 	if attempt != nil {
@@ -226,7 +227,7 @@ func (e *Engine) release(ctx context.Context) {
 // stack merges the stacks in the cargo. Whatever comes of it, the next try is
 // after TStack: it goes before all other actions and would take all their time.
 func (e *Engine) stack(ctx context.Context, now time.Time) (acted bool) {
-	if e.stackDenied || !e.mayAct() || e.stopped("stack_all", now) || !e.stacked.IsZero() && now.Sub(e.stacked) <= TStack {
+	if e.stackDenied || len(e.allowed.Only) > 0 || !e.mayAct() || e.stopped("stack_all", now) || !e.stacked.IsZero() && now.Sub(e.stacked) <= TStack {
 		return false
 	}
 	r := e.act(ctx, "", "stack_all", nil, nil)

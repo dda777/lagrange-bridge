@@ -62,12 +62,38 @@ func TestOnlyIsReadBeforeEveryAction(t *testing.T) {
 	r.wantCalls("start_job", 0)
 }
 
-func TestOnlyDoesNotStopStacking(t *testing.T) {
+// Merged stacks have other ids, and the pilot may be at work with them.
+func TestNoStackingWhileOnlySomeModulesAreAllowed(t *testing.T) {
 	r := newRig(t)
 	r.control.Only = []string{"1"}
 	r.stacked = time.Time{}
+	r.run(time.Hour)
+	r.wantCalls("stack_all", 0)
+	r.control.Only = nil
 	r.run(Tick)
 	r.wantCalls("stack_all", 1)
+	r.control.Only = []string{"1"}
+	r.run(Tick)
+	r.control.Only = nil
+	r.run(TStack - 3*Tick)
+	r.wantCalls("stack_all", 1)
+	r.run(3 * Tick)
+	r.wantCalls("stack_all", 2)
+
+	// The list was made between the reading and the action.
+	r = newRig(t)
+	r.once()
+	r.clock.now = r.clock.now.Add(Tick)
+	r.stacked = time.Time{}
+	n := 0
+	r.Control = func() Control {
+		if n++; n > 1 {
+			r.control.Only = []string{"1"}
+		}
+		return r.control
+	}
+	r.once()
+	r.wantCalls("stack_all", 0)
 }
 
 // While its module was not allowed, the pilot may have started a job by hand.
@@ -82,4 +108,19 @@ func TestOnlyShortensTheWindowOfALostStart(t *testing.T) {
 	r.run(3 * TCalmMax)
 	r.wantKind(Started, 0)
 	r.wantKind(ForeignJob, 1)
+}
+
+func TestChangeOfOnlyRequestsAPlan(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.game.recipes["7"] = recipe{covered: 0, maxRuns: 5}
+	r.tick()
+	for _, only := range [][]string{{"2"}, {"1"}, nil} {
+		r.asked, r.replanDue = r.clock.now, false
+		r.control.Only = only
+		r.next(Tick)
+		if !r.replanDue {
+			t.Errorf("no plan is due with %v", only)
+		}
+	}
 }

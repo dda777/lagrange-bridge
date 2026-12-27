@@ -117,6 +117,11 @@ func (e *Engine) resumeReading(now time.Time) {
 	if now.Before(e.lastRead) || now.Sub(e.lastRead) > maxGap {
 		clear(e.unlisted)
 		clear(e.lacking)
+		for _, list := range e.unconfirmed {
+			for i := range list {
+				list[i].free = 0
+			}
+		}
 	}
 	e.lastRead = now
 }
@@ -206,16 +211,15 @@ func (e *Engine) reportHold(recipeID string, d Decision, h hold) {
 	e.alert("held:"+recipeID, d)
 }
 
-// outOfSight returns the jobs still counted on whose module is not in modules, as
-// entries of list_industry.
-func (e *Engine) outOfSight(listed func(moduleID string) bool) []json.RawMessage {
-	var entries []json.RawMessage
+// outOfSight returns the modules that are not listed and have a job still counted
+// on.
+func (e *Engine) outOfSight(listed func(moduleID string) bool) (ids []string) {
 	for _, id := range slices.Sorted(maps.Keys(e.jobs)) {
 		if known := e.jobs[id]; !known.GivenUp && !listed(id) {
-			entries = append(entries, known.Entry)
+			ids = append(ids, id)
 		}
 	}
-	return entries
+	return ids
 }
 
 func parseModule(entry json.RawMessage) (module, error) {
