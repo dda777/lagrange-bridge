@@ -236,11 +236,14 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 		e.reportCollected(m.ID, job, "output collected")
 		return true
 	}
-	if r.outcome == refused && (r.reason == "not_yours" || r.reason == "unknown_module") {
+	if r.outcome == refused && r.reason == "not_yours" {
 		delete(e.own, m.ID)
 		delete(e.jobs, m.ID)
 		e.disown(m.ID, *m.Job, "the game does not let the bridge collect this job: "+r.reason)
 		return false
+	}
+	if r.outcome == refused && r.reason == unknownModule {
+		e.away(m.ID, now)
 	}
 	if r.outcome == refused {
 		e.collectAfter[m.ID] = now.Add(TRecheck)

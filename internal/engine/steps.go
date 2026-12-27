@@ -48,6 +48,11 @@ type check struct {
 	runSeconds   float64
 }
 
+// unknownModule is the game's answer when a module is not there at the moment.
+const unknownModule = "unknown_module"
+
+const notCurrent = "the module is not among the current ones, the step is dropped"
+
 // dropUnknown removes the steps of modules that are not there.
 func (e *Engine) dropUnknown(modules []module, stale bool) {
 	e.steps = slices.DeleteFunc(e.steps, func(s *step) bool {
@@ -57,7 +62,7 @@ func (e *Engine) dropUnknown(modules []module, stale bool) {
 		if s.left < 1 {
 			return true
 		}
-		e.drop(s, "the module is not among the current ones, the step is dropped")
+		e.drop(s, notCurrent)
 		e.replanDue = e.replanDue || stale
 		return true
 	})
@@ -201,7 +206,13 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 		return c, true
 	}
 	r := e.call(ctx, "list_recipes", map[string]json.RawMessage{"module_id": m.raw, "recipe_id": s.recipeArg()})
-	if r.outcome == refused && (r.reason == "unknown_recipe" || r.reason == "unknown_module") {
+	if r.outcome == refused && r.reason == unknownModule {
+		e.away(m.ID, now)
+		e.drop(s, notCurrent)
+		e.replanDue = true
+		return check{}, false
+	}
+	if r.outcome == refused && r.reason == "unknown_recipe" {
 		e.drop(s, "the module has no such recipe, the step is dropped")
 		return check{}, true
 	}
@@ -315,6 +326,9 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 	case r.outcome == notExecuted, r.reason == "busy":
 		e.settleBusy(m, r.reply, now)
 		return false
+	}
+	if r.reason == unknownModule {
+		e.away(m.ID, now)
 	}
 	e.memos[s.key()] = known
 	if limit := maxRuns(r.reply); r.reason == "too_many_runs" && limit >= 1 && limit < n && known.maxRuns == 0 {

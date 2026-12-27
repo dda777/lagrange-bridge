@@ -254,15 +254,13 @@ func TestLaterJobInAModuleOfOursIsNotOurs(t *testing.T) {
 }
 
 func TestCollectOfAJobThatIsNotOurs(t *testing.T) {
-	for _, reason := range []string{"not_yours", "unknown_module"} {
-		r := newRig(t, step7(5))
-		r.tick()
-		r.game.finish("1")
-		r.game.on("collect_output", answer{raw: gameError(reason, "")}, answer{raw: gameError(reason, "")})
-		r.run(TReplan)
-		r.wantCalls("collect_output", 1)
-		r.wantKind(ForeignJob, 1)
-	}
+	r := newRig(t, step7(5))
+	r.tick()
+	r.game.finish("1")
+	r.game.on("collect_output", answer{raw: gameError("not_yours", "")}, answer{raw: gameError("not_yours", "")})
+	r.run(TReplan)
+	r.wantCalls("collect_output", 1)
+	r.wantKind(ForeignJob, 1)
 }
 
 func TestInputIsCheckedAgainWhenTheCargoChanges(t *testing.T) {

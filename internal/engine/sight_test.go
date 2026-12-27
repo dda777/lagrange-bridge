@@ -185,9 +185,97 @@ func TestWindowOutOfSight(t *testing.T) {
 	}
 }
 
+func TestUnknownModuleOnCollectMeansOutOfSight(t *testing.T) {
+	for _, back := range []bool{true, false} {
+		r := newRig(t, step7(5))
+		r.game.add("2")
+		all := r.game.modules
+		r.tick()
+		r.game.finish("1")
+		r.goalOf5()
+		r.game.on("collect_output", answer{raw: gameError("unknown_module", ""), then: func() { r.game.modules = all[1:] }})
+		r.after(TAct)
+		at := r.clock.now
+		r.wantCalls("collect_output", 1)
+		r.wantKind(ForeignJob, 0)
+		if s := r.Snapshot(); s.Own["1"] == "" || !s.MissingSince["1"].Equal(at) {
+			t.Fatalf("%+v", s)
+		}
+		if d := r.wantKind(Stuck, 1)[0]; d.ModuleID != "1" || !strings.Contains(d.Text, "no longer listed") {
+			t.Errorf("%+v", d)
+		}
+		r.run(20 * time.Minute)
+		r.wantCalls("collect_output", 1)
+		r.wantCalls("start_job", 1)
+		if back {
+			r.game.modules = all
+			r.run(5 * Tick)
+			r.wantCalls("collect_output", 2)
+			r.wantKind(Collected, 1)
+			continue
+		}
+		r.run(12 * time.Minute)
+		if len(r.givenUp()) != 1 || len(r.game.all("start_job")) != 2 {
+			t.Errorf("%+v", r.feed)
+		}
+	}
+}
+
 // The game lists the module and does not know it: the job stays ours, the calls
 // are few and the pilot is told.
+func TestUnknownModuleThatStaysListed(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.tick()
+	r.game.finish("1")
+	for range 100 {
+		r.game.on("collect_output", answer{raw: gameError("unknown_module", "")})
+	}
+	r.run(30 * time.Minute)
+	if n := len(r.game.all("collect_output")); n < 10 || n > 31 {
+		t.Errorf("%d calls in 30 min", n)
+	}
+	if r.Snapshot().Own["1"] == "" || len(r.kinds(Stuck)) < 2 {
+		t.Errorf("%+v", r.feed)
+	}
+}
+
 // An earlier start in the module is lost, then another one finds it gone.
+func TestUnknownModuleOnStart(t *testing.T) {
+	r := newRig(t, step7(5), recipe8(1))
+	r.game.add("2")
+	r.game.recipes["8"] = recipe{covered: 5, maxRuns: 5}
+	all := r.game.modules
+	r.game.on("start_job", lost(nil), answer{raw: gameError("unknown_module", ""), then: func() { r.game.modules = all[1:] }})
+	r.tick()
+	r.after(TCalm)
+	r.wantCalls("start_job", 2)
+	if s := r.Snapshot(); !s.MissingSince["1"].Equal(r.clock.now) {
+		t.Fatalf("%+v", s)
+	}
+	r.planner.plan.Steps = []Step{on("2", 5)}
+	r.run(20 * time.Minute)
+	r.wantCalls("start_job", 2)
+	r.wantKind(ForeignJob, 0)
+}
+
+func TestUnknownModuleOnTheCheckOfARecipe(t *testing.T) {
+	r := newRig(t, step7(5), recipe8(1), on("2", 1))
+	r.game.add("2")
+	r.game.recipes["8"] = recipe{covered: 5, maxRuns: 5}
+	r.game.on("list_recipes", answer{raw: gameError("unknown_module", ""), then: func() { r.game.modules = r.game.modules[1:] }})
+	r.tick()
+	r.run(2 * TAct)
+	for i, c := range r.game.all("list_recipes") {
+		if i > 0 && string(c.args["module_id"]) == "1" {
+			t.Error(c)
+		}
+	}
+	if d := r.kinds(DroppedStep); len(d) == 0 || strings.Contains(d[0].Text, "no such recipe") {
+		t.Errorf("%+v", d)
+	}
+	r.wantCalls("start_job", 1)
+}
+
 func TestClockSetBackKeepsTheWindowOfALostStart(t *testing.T) {
 	r, _ := lostOutOfSight(t, "")
 	r.run(time.Minute)
@@ -203,4 +291,16 @@ func TestWindowIsNoShorterThanTheHold(t *testing.T) {
 	r.Config.OutOfSightFor = time.Second
 	r.run(DefaultUnconfirmedFor - 2*Tick)
 	r.wantCalls("start_job", 1)
+}
+
+func TestUnknownModuleOnTheCheckOfARecipeBeginsTheWindow(t *testing.T) {
+	r := newRig(t, step7(5), recipe8(1))
+	r.game.recipes["8"] = recipe{covered: 5, maxRuns: 5}
+	r.game.on("start_job", lost(nil))
+	r.tick()
+	r.game.on("list_recipes", answer{raw: gameError("unknown_module", "")})
+	r.after(TCalm)
+	if s := r.Snapshot(); !s.MissingSince["1"].Equal(r.clock.now) {
+		t.Errorf("%+v", s.MissingSince)
+	}
 }
