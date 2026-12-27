@@ -105,7 +105,8 @@ func (e *Engine) count(command string, r result) {
 
 // NotBefore returns the time before which a tick can do no action. A caller
 // that wants no delay beyond the pace may tick then as well. It must not tick
-// later than after Tick: the other ticks watch the jobs.
+// later than after Tick: the other ticks watch the jobs. The stop of a single
+// command after too many losses is not counted in.
 func (e *Engine) NotBefore() time.Time {
 	at := e.calmUntil
 	if e.readCalmUntil.After(at) {
@@ -157,11 +158,11 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 	}
 	switch r.outcome {
 	case executed, refused:
-		e.answered()
+		e.answered(command)
 	case unknown:
 		// A call cut short by the caller says nothing about the client.
 		if ctx.Err() == nil {
-			e.lost()
+			e.lost(command)
 		}
 	}
 	return r
@@ -206,7 +207,7 @@ func (e *Engine) release(ctx context.Context) {
 // stack merges the stacks in the cargo. The time is taken before the answer, so
 // that a lost answer is not followed by another try.
 func (e *Engine) stack(ctx context.Context, now time.Time) (acted bool) {
-	if !e.mayAct() || !e.stacked.IsZero() && now.Sub(e.stacked) <= TStack {
+	if !e.mayAct() || e.stopped("stack_all", now) || !e.stacked.IsZero() && now.Sub(e.stacked) <= TStack {
 		return false
 	}
 	r := e.act(ctx, "", "stack_all", nil, nil)

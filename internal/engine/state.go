@@ -24,9 +24,12 @@ type State struct {
 	Stacked     time.Time
 	CalmUntil   time.Time
 	Calm        time.Duration
-	LostInRow   int
-	StartedRuns map[string]int // recipe id -> runs, since the goal changed
-	Budget      map[string]int // recipe id -> runs
+	// By command: the calls in a row without an answer, and the time until which
+	// it is not called after too many of them.
+	LostInRow    map[string]int
+	StoppedUntil map[string]time.Time
+	StartedRuns  map[string]int // recipe id -> runs, since the goal changed
+	Budget       map[string]int // recipe id -> runs
 	// BudgetSet: Budget comes from a complete plan.
 	BudgetSet bool
 }
@@ -35,17 +38,18 @@ type State struct {
 func (e *Engine) Snapshot() State {
 	e.init()
 	s := State{
-		Version:     StateVersion,
-		Own:         maps.Clone(e.own),
-		Unconfirmed: map[string][]Attempt{},
-		Acted:       e.acted,
-		Stacked:     e.stacked,
-		CalmUntil:   e.calmUntil,
-		Calm:        e.calm,
-		LostInRow:   e.lostInRow,
-		StartedRuns: maps.Clone(e.started),
-		Budget:      maps.Clone(e.budget),
-		BudgetSet:   e.budgetSet,
+		Version:      StateVersion,
+		Own:          maps.Clone(e.own),
+		Unconfirmed:  map[string][]Attempt{},
+		Acted:        e.acted,
+		Stacked:      e.stacked,
+		CalmUntil:    e.calmUntil,
+		Calm:         e.calm,
+		LostInRow:    maps.Clone(e.lostInRow),
+		StoppedUntil: maps.Clone(e.stoppedUntil),
+		StartedRuns:  maps.Clone(e.started),
+		Budget:       maps.Clone(e.budget),
+		BudgetSet:    e.budgetSet,
 	}
 	for id, list := range e.unconfirmed {
 		list = slices.Clone(list)
@@ -74,7 +78,9 @@ func (e *Engine) Restore(s State) {
 	maps.Copy(e.started, s.StartedRuns)
 	maps.Copy(e.budget, s.Budget)
 	e.acted, e.stacked, e.calmUntil = s.Acted, s.Stacked, s.CalmUntil
-	e.calm, e.lostInRow, e.budgetSet = s.Calm, s.LostInRow, s.BudgetSet
+	e.calm, e.budgetSet = s.Calm, s.BudgetSet
+	maps.Copy(e.lostInRow, s.LostInRow)
+	maps.Copy(e.stoppedUntil, s.StoppedUntil)
 	e.restored = true
 	e.turnBack(e.Clock.Now())
 	e.saved = e.Snapshot()

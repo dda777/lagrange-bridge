@@ -112,7 +112,7 @@ func TestStateIsSavedBeforeAStart(t *testing.T) {
 	if a := s.Unconfirmed["1"]; len(a) != 1 || a[0].RecipeID != "7" || a[0].Runs != 5 || !a[0].WithItems || s.Version != StateVersion || !s.Acted.Equal(r.clock.now) {
 		t.Errorf("%+v", s)
 	}
-	if last := saved[len(saved)-1]; last.LostInRow != 1 || last.Calm != TCalm {
+	if last := saved[len(saved)-1]; last.LostInRow["start_job"] != 1 || last.Calm != TCalm {
 		t.Errorf("%+v", last)
 	}
 	n := len(saved)
@@ -178,6 +178,9 @@ func TestRestoredPaceHolds(t *testing.T) {
 	r.tick()
 	r.run(5 * time.Minute)
 	r.wantCalls("start_job", 3)
+	if s := r.Snapshot(); s.LostInRow["start_job"] != 3 || !s.StoppedUntil["start_job"].After(r.clock.now) {
+		t.Errorf("%+v", s)
+	}
 	r.restart()
 	r.run(4 * time.Minute)
 	r.wantCalls("start_job", 3)
@@ -200,7 +203,7 @@ func TestStateIsSavedWhenCancelled(t *testing.T) {
 	r.game.on("start_job", answer{err: context.Canceled, then: cancel})
 	r.once()
 	_, _ = r.Tick(ctx)
-	if len(last.Unconfirmed["1"]) != 1 || last.LostInRow != 0 {
+	if len(last.Unconfirmed["1"]) != 1 || len(last.LostInRow) != 0 {
 		t.Errorf("%+v", last)
 	}
 }
@@ -224,11 +227,9 @@ func TestLongAttemptAgeDoesNotOutlastTheFirstReading(t *testing.T) {
 func TestRestoredTimesInTheFutureDoNotFreezeTheEngine(t *testing.T) {
 	r := newRig(t, step7(5))
 	later := r.clock.now.Add(100 * time.Hour)
-	r.Restore(State{Version: StateVersion, Acted: later, Stacked: later, CalmUntil: later})
+	r.Restore(State{Version: StateVersion, Acted: later, Stacked: later, CalmUntil: later, StoppedUntil: map[string]time.Time{"start_job": later}})
 	r.run(DefaultLostActionsPause + 3*Tick)
-	if len(r.game.actions()) == 0 {
-		t.Error("no action")
-	}
+	r.wantCalls("start_job", 1)
 }
 
 func TestNotDoneWhileAnOwnJobIsOutOfSight(t *testing.T) {

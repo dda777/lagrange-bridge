@@ -178,7 +178,7 @@ func (e *Engine) gone(moduleID string, was seenJob, now time.Time) {
 	case was.ID == "" || e.own[moduleID] != was.ID:
 	case was.State == jobReady || !now.Before(was.due()):
 		if e.lostCollect[moduleID] == was.ID {
-			e.answered()
+			e.answered("collect_output")
 		}
 		e.reportCollected(moduleID, was, "the output is no longer in the module")
 	default:

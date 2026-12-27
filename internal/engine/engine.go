@@ -99,9 +99,10 @@ type Config struct {
 	// UnconfirmedFor is how long after a start without an answer its job may
 	// still appear. DefaultUnconfirmedFor if not set.
 	UnconfirmedFor time.Duration
-	// MaxLostActions is how many actions in a row may bring no answer before all
-	// actions stop for LostActionsPause. The pilot ends the stop sooner by a
-	// change of Control.State or of the goal. The defaults are 3 and 10 min.
+	// MaxLostActions is how many calls of one command (start_job, collect_output
+	// or stack_all) in a row may bring no answer before that command stops for
+	// LostActionsPause. The pilot ends the stop sooner by a change of
+	// Control.State or of the goal. The defaults are 3 and 10 min.
 	MaxLostActions   int
 	LostActionsPause time.Duration
 	// A goal may start at most planned runs * BudgetFactor + BudgetSlack of a
@@ -173,8 +174,9 @@ type Engine struct {
 	stacked       time.Time
 	calmUntil     time.Time // no action before
 	calm          time.Duration
-	lostInRow     int
-	readCalmUntil time.Time // no call at all before
+	lostInRow     map[string]int       // by command
+	stoppedUntil  map[string]time.Time // by command
+	readCalmUntil time.Time            // no call at all before
 	readCalm      time.Duration
 	releaseOwed   bool      // a claim of ours may be left
 	idle          bool      // no more actions in this tick
@@ -196,6 +198,8 @@ func (e *Engine) init() {
 	e.started = map[string]int{}
 	e.budget = map[string]int{}
 	e.spent = map[string]bool{}
+	e.lostInRow = map[string]int{}
+	e.stoppedUntil = map[string]time.Time{}
 	e.lostCollect = map[string]string{}
 	e.unconfirmed = map[string][]Attempt{}
 	e.checks = map[checkKey]check{}
@@ -322,7 +326,11 @@ func (e *Engine) turnBack(now time.Time) {
 	}
 	limit(&e.acted, now)
 	limit(&e.stacked, now)
-	limit(&e.calmUntil, now.Add(max(TCalmMax, e.lostActionsPause())))
+	limit(&e.calmUntil, now.Add(TCalmMax))
+	for command, until := range e.stoppedUntil {
+		limit(&until, now.Add(e.lostActionsPause()))
+		e.stoppedUntil[command] = until
+	}
 	limit(&e.readCalmUntil, now.Add(TCalmMax))
 	for _, list := range e.unconfirmed {
 		for i := range list {

@@ -76,11 +76,13 @@ func (e *Engine) work(ctx context.Context, modules []module, now time.Time) {
 		switch {
 		case e.excluded[m.ID]:
 		case m.Job != nil:
-			if e.owns(m) && m.Job.State == jobReady && !now.Before(e.collectAfter[m.ID]) {
+			if !e.stopped("collect_output", now) && e.owns(m) && m.Job.State == jobReady && !now.Before(e.collectAfter[m.ID]) {
 				again = e.collect(ctx, m, now)
 			}
 		case m.Online:
-			if e.fresh(now) {
+			if e.stopped("start_job", now) {
+				delete(e.startable, m.ID) // Reported already.
+			} else if e.fresh(now) {
 				again = e.fill(ctx, m, now)
 			} else {
 				e.alert("no_plan", Decision{Kind: NoPlan, Text: "no plan newer than 10 min, no job is started"})
