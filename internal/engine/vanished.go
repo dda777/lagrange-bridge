@@ -165,7 +165,6 @@ func (e *Engine) missing(modules []module, now time.Time) {
 	for _, m := range modules {
 		delete(e.missingSince, m.ID)
 		delete(e.unlisted, m.ID)
-		delete(e.letGo, m.ID)
 	}
 	ids := slices.AppendSeq(slices.Collect(maps.Keys(e.jobs)), maps.Keys(e.unconfirmed))
 	slices.Sort(ids)

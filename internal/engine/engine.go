@@ -212,7 +212,7 @@ type Engine struct {
 	lastRead     time.Time              // the last good reading
 	gaveUp       bool                   // something out of sight was given up in this tick
 	restored     bool                   // no reading since Restore
-	letGo        map[string]bool        // modules of another ship with a job the pilot does not want to wait for
+	letGo        map[string]bool        // modules with a job that is not waited for if it is in another ship
 	stoodAside   map[string]bool        // modules out of sight with attempts, and the engine was kept out since
 	saved        State                  // as Config.Persist last took it
 	observed     bool                   // the industry was read at least once

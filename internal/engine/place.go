@@ -68,16 +68,10 @@ func (e *Engine) closeAway() {
 // join keeps the modules of a reading together as those of one ship. list_industry
 // does not name the ship, so this is all there is to tell two of them apart: modules
 // that were in one reading, or are linked by a chain of readings, are in the same one.
-// So is a module that has shown the very job now in another: it got another id.
 func (e *Engine) join(modules []module) {
 	var ids []string
 	for _, m := range modules {
 		ids = append(ids, m.ID)
-		for id, known := range e.jobs {
-			if m.Job != nil && m.Job.ID != "" && known.JobID == m.Job.ID {
-				ids = append(ids, id)
-			}
-		}
 	}
 	e.joinIDs(ids)
 }
@@ -117,12 +111,12 @@ func (e *Engine) inAnotherShip(moduleID string) bool {
 }
 
 // letGoOthers is called when the pilot asks to go on at home. The work is done from the
-// cargo of this ship, so a job that is not ours in another one is not waited for any
-// longer, see outOfReach. One of ours is: it is the work of this goal. Seeing the job
-// again, or leaving home, undoes it.
+// cargo of this ship, so a job that is not ours is not waited for any longer if it is
+// in another one: outOfReach asks where it is. One of ours is waited for: it is the
+// work of this goal. Leaving home undoes it.
 func (e *Engine) letGoOthers() {
 	for id, known := range e.jobs {
-		if known.foreign && e.inAnotherShip(id) {
+		if known.foreign {
 			e.letGo[id] = true
 		}
 	}
