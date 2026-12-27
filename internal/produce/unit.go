@@ -2,6 +2,8 @@ package produce
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/engine"
@@ -52,6 +54,9 @@ func (u *Unit) Name() string {
 func (u *Unit) Status() *Status {
 	s := u.Gate.status()
 	s.Last = u.Feed.last
+	if u.Engine != nil && u.Gate.verdict().why == "" {
+		s.Engine = u.Engine.waiting()
+	}
 	return &s
 }
 
@@ -105,6 +110,26 @@ func (l *Local) Tick(ctx context.Context) (reading *Reading, silent bool) {
 		l.next = at
 	}
 	return l.caller.reading, l.caller.silent
+}
+
+// waiting says what the engine does now that every layer lets it act: in another
+// ship, or with a budget used up, it needs the pilot.
+func (l *Local) waiting() string {
+	state := l.engine.Snapshot()
+	if state.Away {
+		return "waiting for you: the modules changed, this looks like another ship; press continue on the site to produce here"
+	}
+	var spent []string
+	for id, name := range state.Exhausted {
+		if !state.Rearmed[id] {
+			spent = append(spent, name)
+		}
+	}
+	if len(spent) > 0 {
+		slices.Sort(spent)
+		return "producing, but these wait for you to press continue on the site, their budget is used up: " + strings.Join(spent, ", ")
+	}
+	return "producing"
 }
 
 // Next is when the engine is to work again.

@@ -113,6 +113,11 @@ func TestDeniedScopeEndsWithContinue(t *testing.T) {
 func TestOnlyLimitsTheModules(t *testing.T) {
 	r := newRig(running())
 	r.gate.Only = []string{"7", "8"}
+	r.gate.Heard(nil)
+	if got := r.gate.Control().Only; !slices.Equal(got, r.gate.Only) {
+		t.Errorf("the engine is told %q", got)
+	}
+	r.gate.Heard(running())
 	for id, ok := range map[string]bool{"7": true, "8": true, "5": false, "": true} {
 		for _, command := range []string{"start_job", "collect_output"} {
 			if (r.gate.may(command, id) == nil) != ok {
@@ -266,7 +271,7 @@ func TestFeed(t *testing.T) {
 	flush := func() { f.Flush(context.Background()) }
 	flush()
 	f.Add(engine.Decision{Kind: "started", ModuleID: "7", Recipe: strings.Repeat("я", 300), Runs: 2, Text: strings.Repeat("ю", 300)})
-	f.Add(engine.Decision{Kind: "errors", ModuleID: "x", Runs: -1, Text: "a"})
+	f.Add(engine.Decision{Kind: "waiting_pilot", Reason: "away", ModuleID: "x", Runs: -1, Text: "a"})
 	flush()
 	if len(batches) != 1 || len(batches[0]) != 2 {
 		t.Fatalf("%+v", batches)
@@ -275,7 +280,7 @@ func TestFeed(t *testing.T) {
 	if d.At != clock.Now().UnixMilli() || d.ModuleID != "7" || d.Runs != 2 || len([]rune(d.Text)) != 200 || len([]rune(d.Recipe)) != 200 {
 		t.Errorf("%+v", d)
 	}
-	if d := batches[0][1]; d.ModuleID != "" || d.Runs != 0 {
+	if d := batches[0][1]; d.ModuleID != "" || d.Reason != "away" || d.Runs != 0 {
 		t.Errorf("%+v", d)
 	}
 

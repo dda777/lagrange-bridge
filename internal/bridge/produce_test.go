@@ -26,6 +26,8 @@ type factory struct {
 	args  []string
 	jobs  map[string]*factoryJob
 	next  int
+	// ship is added to the ids of the modules: another one is another ship.
+	ship int
 	// takes is how long a run lasts.
 	takes time.Duration
 	// lose has the answers of one command lost after it was carried out, deny has
@@ -86,6 +88,10 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 					state, left = "running", d.Seconds()
 				}
 				text = fmt.Sprintf(`{"job_id":%d,"recipe":"R%d","recipe_id":%d,"state":%q,"runs":%d,"runs_done":0,"seconds_left":%g,"started_by_you":true,"runs_produced":null,"consumed":[],"makes":[{"type_id":95325,"quantity":%d}]}`, j.id, j.recipe, j.recipe, state, j.runs, left, j.runs)
+			}
+			if f.ship != 0 {
+				id, text = fmt.Sprint(f.ship, id[1:]), "null"
+				id = strings.ReplaceAll(id, " ", "")
 			}
 			modules = append(modules, fmt.Sprintf(`{"module_id":%s,"name":"Emergency Printer","kind":"printer","online":true,"job":%s}`, id, text))
 		}
@@ -473,6 +479,25 @@ func TestLostActionsLeaveTheGameAlone(t *testing.T) {
 	}
 	if !strings.Contains(r.log.String(), "it did not answer the engine") {
 		t.Error("the bridge's own readings do not leave the game alone")
+	}
+}
+
+func TestAnotherShipWaitsForThePilot(t *testing.T) {
+	r := newProdRig(t, "local")
+	r.pass(time.Minute)
+	n := r.factory.actions()
+	r.factory.ship = 8
+	r.site.plan = `{"printOrder":[{"module":"P #800000000002","item":"A","recipeId":66,"runs":6}],"goal":"1700000000000"}`
+	r.pass(20 * time.Minute)
+	r.wantActions(n)
+	r.loop.writeStatus(true)
+	if p := r.status().Production; !strings.HasPrefix(p.Engine, "waiting for you: ") || !slices.Contains(r.site.kinds(), "waiting_pilot") {
+		t.Errorf("%+v %q", p, r.site.kinds())
+	}
+	r.site.set(func(p *site.Production) { p.Resume++ })
+	r.pass(2 * time.Minute)
+	if r.factory.actions() == n {
+		t.Error("continue does not go on")
 	}
 }
 

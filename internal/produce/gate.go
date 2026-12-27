@@ -142,7 +142,7 @@ func mismatch(onSite, here string) string {
 // Control is what the engine may do now.
 func (g *Gate) Control() engine.Control {
 	v := g.verdict()
-	c := engine.Control{State: v.state, Goal: v.goal, Excluded: map[string]bool{}}
+	c := engine.Control{State: v.state, Goal: v.goal, Excluded: map[string]bool{}, Only: g.Only}
 	if g.site != nil {
 		c.Resume = g.site.Resume
 		for _, id := range g.site.Excluded {

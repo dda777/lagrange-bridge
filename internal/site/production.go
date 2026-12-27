@@ -47,6 +47,8 @@ type Decision struct {
 	ModuleID string `json:"moduleId,omitempty"`
 	Recipe   string `json:"recipe,omitempty"`
 	Runs     int    `json:"runs,omitempty"`
+	// Reason says what a decision of kind waiting_pilot waits for.
+	Reason string `json:"reason,omitempty"`
 	Text     string `json:"text"`
 }
 
