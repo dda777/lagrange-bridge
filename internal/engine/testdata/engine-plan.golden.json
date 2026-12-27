@@ -1,0 +1,159 @@
+{
+  "summary": "4 jobs on 2 producers, about 6m 14s once materials are in place. All raw materials are in cargo or on the way from running jobs.",
+  "remaining": [
+    {
+      "item": "Capacitor",
+      "typeId": 95325,
+      "qty": 2
+    }
+  ],
+  "printOrder": [
+    {
+      "n": 1,
+      "module": "Emergency Printer #700000000002",
+      "item": "Conductor Winding",
+      "recipeId": 66,
+      "runs": 14,
+      "maxRunsPerJob": 1000,
+      "startsAt": {
+        "seconds": 0,
+        "text": "0s"
+      },
+      "takes": {
+        "seconds": 140,
+        "text": "2m 20s"
+      },
+      "after": [],
+      "materials": [
+        {
+          "trait": "Electrical Conduction + Metal Density",
+          "use": "Tetrataenite"
+        }
+      ],
+      "itemIds": [
+        720000000047
+      ]
+    },
+    {
+      "n": 2,
+      "module": "Emergency Printer #700000000003",
+      "item": "Structural Plate",
+      "recipeId": 69,
+      "runs": 15,
+      "maxRunsPerJob": 1000,
+      "startsAt": {
+        "seconds": 0,
+        "text": "0s"
+      },
+      "takes": {
+        "seconds": 75,
+        "text": "1m 15s"
+      },
+      "after": [],
+      "materials": [
+        {
+          "trait": "Structural + Structural Metal Density",
+          "use": "Tetrataenite"
+        },
+        {
+          "trait": "Reinforcement + Rock and Metal Density",
+          "use": "Pyroxene"
+        }
+      ],
+      "itemIds": [
+        720000000047,
+        720000000012
+      ]
+    },
+    {
+      "n": 3,
+      "module": "Emergency Printer #700000000002",
+      "item": "Capacitor",
+      "recipeId": 129,
+      "runs": 1,
+      "maxRunsPerJob": 5,
+      "part": "1 of 2, split between producers or materials",
+      "startsAt": {
+        "seconds": 140,
+        "text": "2m 20s"
+      },
+      "takes": {
+        "seconds": 234,
+        "text": "3m 54s"
+      },
+      "after": [
+        1,
+        2
+      ],
+      "materials": [
+        {
+          "trait": "Capacitor Dielectric",
+          "use": "Pyroxene"
+        }
+      ],
+      "itemIds": [
+        720000000012,
+        720000000025
+      ]
+    },
+    {
+      "n": 4,
+      "module": "Emergency Printer #700000000003",
+      "item": "Capacitor",
+      "recipeId": 129,
+      "runs": 1,
+      "maxRunsPerJob": 5,
+      "part": "2 of 2, split between producers or materials",
+      "startsAt": {
+        "seconds": 140,
+        "text": "2m 20s"
+      },
+      "takes": {
+        "seconds": 234,
+        "text": "3m 54s"
+      },
+      "after": [
+        1,
+        2
+      ],
+      "materials": [
+        {
+          "trait": "Capacitor Dielectric",
+          "use": "Pyroxene"
+        }
+      ],
+      "itemIds": [
+        720000000012,
+        720000000025
+      ]
+    }
+  ],
+  "finishesAt": {
+    "seconds": 374,
+    "text": "6m 14s",
+    "at": "2000-01-01T00:00:00.000Z"
+  },
+  "missing": {
+    "materials": [],
+    "ores": [],
+    "noSource": []
+  },
+  "blocked": [],
+  "totals": {
+    "powerOutputMW": 0,
+    "powerUsageMW": 0,
+    "capacitorMJ": 200,
+    "massKg": 54000.72
+  },
+  "plannerLink": "https://lagrange.social/production/planner?want=95325x2&have=96713x63322.591,98295x1,96697x5834.175,98211x2,98208x0.262,96705x492.848,98215x6,96710x30737.6,97996x860618.287,96712x10744.102,96717x10201.554,98216x576,98376x101,96703x23349.835,96702x58965.031,96709x8600,96707x792383,99446x13,96711x79.832,88564x1,98205x39,96716x289185.828,82126x100,98212x1,98667x1,98202x966,99388x1,88565x1,83839x13.861,83895x5&b=95302x7,95486x0,97517x1,97518x1,98511x1,99663x0",
+  "notes": [
+    "Stacks with \"Atypical properties\" can lose a trait and the plan cannot see that: if the game answers not_an_input, call list_recipes with that recipe_id and pass the response as recipeStacks.",
+    "itemIds are cargo stacks for item_ids of preview_recipe and start_job, picked in the order of n. Parts still to be printed are not in them: after they are ready ask for the plan again."
+  ],
+  "data": {
+    "version": "c0-0.0.0",
+    "patch": "0.0.0",
+    "dumped": "2000-01-01"
+  },
+  "goal": "1700000000000"
+}

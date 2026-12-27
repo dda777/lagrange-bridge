@@ -21,6 +21,8 @@ type Plan struct {
 	Steps   []Step
 	Missing []string
 	Summary string
+	// Goal is the version of the goal the plan was made for, if the reply names it.
+	Goal string
 	// Blocked names the items that cannot be made for lack of a producer.
 	Blocked []string
 	// Skipped counts the rows that cannot be run in the current modules.
@@ -55,6 +57,7 @@ var (
 func ParsePlan(raw json.RawMessage) (Plan, error) {
 	var reply struct {
 		Summary    string `json:"summary"`
+		Goal       string `json:"goal"`
 		PrintOrder []struct {
 			Module       string            `json:"module"`
 			Item         string            `json:"item"`
@@ -81,7 +84,7 @@ func ParsePlan(raw json.RawMessage) (Plan, error) {
 	if json.Unmarshal(raw, &reply) != nil || reply.PrintOrder == nil {
 		return Plan{}, errPlanShape
 	}
-	plan := Plan{Summary: reply.Summary}
+	plan := Plan{Summary: reply.Summary, Goal: reply.Goal}
 	for _, row := range reply.PrintOrder {
 		module := moduleSuffix.FindStringSubmatch(row.Module)
 		recipe, ok := idText(row.RecipeID)

@@ -29,6 +29,41 @@ func TestParsePlanFixture(t *testing.T) {
 	}
 }
 
+// The reply of the site's plan routes, shared with the tests of the site.
+func TestParsePlanGolden(t *testing.T) {
+	raw, err := os.ReadFile("testdata/engine-plan.golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := ParsePlan(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Steps) != 4 || plan.Goal != "1700000000000" || plan.Summary == "" || plan.Incomplete || plan.Skipped != 0 || plan.Missing != nil || plan.Blocked != nil {
+		t.Fatalf("%+v", plan)
+	}
+	var got []Step
+	for _, s := range plan.Steps {
+		got = append(got, Step{ModuleID: s.ModuleID, RecipeID: s.RecipeID, Runs: s.Runs, Name: s.Name, ItemIDs: s.ItemIDs})
+	}
+	plate := []string{"720000000047", "720000000012"}
+	capacitor := []string{"720000000012", "720000000025"}
+	want := []Step{
+		{ModuleID: "700000000002", RecipeID: "66", Runs: 14, Name: "Conductor Winding", ItemIDs: plate[:1]},
+		{ModuleID: "700000000003", RecipeID: "69", Runs: 15, Name: "Structural Plate", ItemIDs: plate},
+		{ModuleID: "700000000002", RecipeID: "129", Runs: 1, Name: "Capacitor", ItemIDs: capacitor},
+		{ModuleID: "700000000003", RecipeID: "129", Runs: 1, Name: "Capacitor", ItemIDs: capacitor},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+	// What the site sends when nothing is left to make.
+	done, err := ParsePlan(json.RawMessage(`{"summary":"Nothing left to make","remaining":[],"printOrder":[],"plannerLink":"x","notes":[],"data":{},"goal":"17"}`))
+	if err != nil || done.Incomplete || len(done.Steps) != 0 || done.Goal != "17" {
+		t.Errorf("%+v %v", done, err)
+	}
+}
+
 func TestParsePlanRows(t *testing.T) {
 	plan, err := ParsePlan(json.RawMessage(`{"printOrder":[
 		{"module":"Mk #2 Printer #11","item":"A","recipeId":1,"runs":5,"totalRuns":12},
