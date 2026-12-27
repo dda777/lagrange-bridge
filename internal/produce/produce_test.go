@@ -590,6 +590,7 @@ func TestAHoldOfTheSite(t *testing.T) {
 		r.clock.Advance(100 * time.Second)
 		// A reply that no longer names the hold does not shorten it.
 		r.gate.Heard(free)
+		r.gate.HoldStarts(time.Second)
 		check("after 100 s", false)
 		if text := r.gate.status().Engine; !strings.HasPrefix(text, "collecting only: no new jobs for 80 s: ") {
 			t.Error(text)

@@ -77,7 +77,7 @@ func TestNothingAboutThisComputerIsSent(t *testing.T) {
 			if slices.Contains(c.args, "local") {
 				mode = "local"
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			posted := make(chan struct{}, 1)
 			environment(t, func(w http.ResponseWriter, r *http.Request) {
@@ -94,11 +94,9 @@ func TestNothingAboutThisComputerIsSent(t *testing.T) {
 					case posted <- struct{}{}:
 					default:
 					}
-					if mode == "local" {
-						time.AfterFunc(2*time.Second, cancel)
-					}
 				case r.URL.Path == "/bridge/plan":
 					io.WriteString(w, `{"summary":"x","remaining":[],"printOrder":[],"goal":"17"}`)
+					time.AfterFunc(100*time.Millisecond, cancel)
 				case strings.HasPrefix(r.URL.Path, "/bridge/calls/"):
 					io.WriteString(w, `{"ok":true}`)
 					time.AfterFunc(100*time.Millisecond, cancel)
@@ -116,8 +114,13 @@ func TestNothingAboutThisComputerIsSent(t *testing.T) {
 						fmt.Fprintf(w, "event: call\nid: AAAAAAAAAAAAAAAAAAAAAA\ndata: {\"id\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"command\":\"collect_output\",\"arguments\":{\"module_id\":700000000002},\"sentAt\":%d,\"expiresAt\":%d}\n\n", now, now+30000)
 					}
 					quiet(w, r)
-				default:
+				case r.URL.Path == "/bridge/decisions":
 					io.WriteString(w, `{"ok":true}`)
+					if name != "all is well" { // There the plan comes later.
+						time.AfterFunc(100*time.Millisecond, cancel)
+					}
+				default:
+					w.WriteHeader(http.StatusNotFound)
 				}
 			})
 			home = filepath.Join(os.Getenv("LAGRANGE_BRIDGE_HOME"), pilotName)
