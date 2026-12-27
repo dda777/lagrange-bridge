@@ -103,65 +103,107 @@ func (e *Engine) outOfSightFor() time.Duration {
 	return max(DefaultOutOfSightFor, e.unconfirmedFor())
 }
 
+// jobEnd is when a job whose module is missing since first is given up.
+func (e *Engine) jobEnd(known KnownJob, first time.Time) time.Time {
+	if known.Due.After(first) {
+		first = known.Due
+	}
+	return first.Add(e.outOfSightFor())
+}
+
+// resumeReading forgets how many readings lacked something if there was none for
+// long: the first ones after a gap may be partial.
+func (e *Engine) resumeReading(now time.Time) {
+	if now.Before(e.lastRead) || now.Sub(e.lastRead) > maxGap {
+		clear(e.unlisted)
+		clear(e.lacking)
+	}
+	e.lastRead = now
+}
+
 // missing follows the modules with work of ours that are not listed.
 func (e *Engine) missing(modules []module, now time.Time) {
 	for _, m := range modules {
 		delete(e.missingSince, m.ID)
+		delete(e.unlisted, m.ID)
 	}
 	ids := slices.AppendSeq(slices.Collect(maps.Keys(e.jobs)), maps.Keys(e.unconfirmed))
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
 		if !slices.ContainsFunc(modules, func(m module) bool { return m.ID == id }) {
-			e.outOfReach(id, now)
+			e.unlisted[id]++
+			e.outOfReach(id, now, false)
 		}
 	}
 }
 
-// outOfReach is called when a module is not there: it is not listed, or the game does
-// not know it. The job of ours in it and the starts without an answer are kept
-// for the window, which begins with the first such call, but not before the job
-// could have finished: until then its work must not be started again.
-func (e *Engine) outOfReach(moduleID string, now time.Time) {
+// outOfReach is called when a module is not there: it is not listed, or the game
+// does not know it although it is. The job of ours in it and the starts without
+// an answer are kept for the window, which begins with the first such call, but
+// not before the job could have finished: until then its work must not be started
+// again. What is given up is reported a tick before its work may start.
+func (e *Engine) outOfReach(moduleID string, now time.Time, listed bool) {
 	known, ours := e.jobs[moduleID]
 	ours = ours && !known.GivenUp
 	attempts := lostOnly(e.unconfirmed[moduleID])
 	if !ours && len(attempts) == 0 {
 		return
 	}
-	first, window := since(e.missingSince, moduleID, now), e.outOfSightFor()
+	first, enough := since(e.missingSince, moduleID, now), e.unlisted[moduleID] >= e.goneAfter()
 	// A lost call may have started its job after the last reading.
 	for i := range e.unconfirmed[moduleID] {
 		e.unconfirmed[moduleID][i].free = 0
 	}
 	if ours {
-		d := Decision{Kind: Stuck, ModuleID: moduleID}
-		if m, err := parseModule(known.Entry); err == nil && m.Job != nil {
-			d.Recipe, d.Runs = m.Job.Recipe, m.Job.Runs
-		}
-		if now.Sub(first) > window && now.Sub(known.Due) > window {
+		job, counted := readEntry(known.Entry)
+		d := Decision{Kind: Stuck, ModuleID: moduleID, Recipe: job.Recipe, Runs: job.Runs}
+		switch end := e.jobEnd(known, first); {
+		case enough && now.After(end):
 			ours = false
 			known.GivenUp = true
 			e.jobs[moduleID] = known
 			delete(e.own, moduleID)
 			delete(e.seen, moduleID)
-			e.replanDue = true
+			e.replanDue, e.gaveUp = true, true
 			d.Text = fmt.Sprintf("module %s with our job did not come back, the job is given up and its work may be planned again", moduleID)
 			e.emit(d)
-		} else {
-			d.Text = fmt.Sprintf("module %s with our job is no longer listed", moduleID)
+		case listed:
+			d.Text = unknownText(moduleID) + ": our job in it waits"
+			e.alert("unknown:"+moduleID, d)
+		default:
+			d.Text = fmt.Sprintf("module %s with our job is no longer listed: the goal is not complete without the job; if it stays away, its work is planned again after %s", moduleID, stamp(end))
+			if !counted {
+				d.Text += fmt.Sprintf("; the output is not known, so %s is not started again until then", job.Recipe)
+			}
 			e.alert("vanished:"+moduleID, d)
 		}
 	}
-	over := func(a Attempt) bool { return a.Lost && now.Sub(first) > window+a.Takes }
+	over := func(a Attempt) bool { return enough && a.Lost && now.Sub(first) > e.outOfSightFor()+a.Takes }
 	for _, a := range attempts {
+		d := Decision{Kind: Stuck, ModuleID: moduleID, Recipe: a.Recipe, Runs: a.Runs}
 		if over(a) {
-			e.emit(Decision{Kind: Stuck, ModuleID: moduleID, Recipe: a.Recipe, Runs: a.Runs, Text: fmt.Sprintf("module %s did not come back after a start without an answer: whether the job runs is not known, its work may be started again", moduleID)})
+			e.gaveUp = true
+			d.Text = fmt.Sprintf("module %s did not come back after a start without an answer: whether the job runs is not known, its work may be started again", moduleID)
+			e.emit(d)
+		} else if h, held := e.holdOf(a.RecipeID, now); held {
+			e.reportHold(a.RecipeID, d, h)
 		}
 	}
 	e.keepAttempts(moduleID, func(a Attempt) bool { return !over(a) })
 	if !ours && len(lostOnly(e.unconfirmed[moduleID])) == 0 {
 		delete(e.missingSince, moduleID)
 	}
+}
+
+func unknownText(moduleID string) string {
+	return "the game does not know module " + moduleID + " at the moment, although it lists it"
+}
+
+// reportHold says why a recipe is not started. d names the recipe.
+func (e *Engine) reportHold(recipeID string, d Decision, h hold) {
+	d.Kind = Stuck
+	d.Text = fmt.Sprintf("%s is not started again until %s at the latest: %s", d.Recipe, stamp(h.until), h.why)
+	e.alert("held:"+recipeID, d)
 }
 
 // outOfSight returns the jobs still counted on whose module is not in modules, as
@@ -182,4 +224,29 @@ func parseModule(entry json.RawMessage) (module, error) {
 		return module{}, err
 	}
 	return modules[0], nil
+}
+
+// readEntry returns the job in an entry of list_industry, and whether the planner
+// can count on its output: it needs the type and the quantity.
+func readEntry(entry json.RawMessage) (job observe.Job, counted bool) {
+	if m, err := parseModule(entry); err == nil && m.Job != nil {
+		job = *m.Job
+	}
+	var made struct {
+		Job struct {
+			Makes []struct {
+				TypeID   any     `json:"type_id"`
+				Quantity float64 `json:"quantity"`
+			} `json:"makes"`
+		} `json:"job"`
+	}
+	if json.Unmarshal(entry, &made) != nil {
+		return job, false
+	}
+	for _, m := range made.Job.Makes {
+		if _, ok := m.TypeID.(float64); ok && m.Quantity > 0 {
+			return job, true
+		}
+	}
+	return job, false
 }

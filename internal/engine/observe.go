@@ -257,7 +257,7 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 		return false
 	}
 	if r.outcome == refused && r.reason == unknownModule {
-		e.outOfReach(m.ID, now)
+		e.outOfReach(m.ID, now, true)
 	}
 	if r.outcome == refused {
 		e.collectAfter[m.ID] = now.Add(TRecheck)

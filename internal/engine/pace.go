@@ -93,7 +93,7 @@ func (e *Engine) call(ctx context.Context, command string, args map[string]json.
 
 // count reports a command that keeps failing. Some refusals are part of the work.
 func (e *Engine) count(command string, r result) {
-	if r.outcome == executed || r.outcome == refused && (r.reason == "too_many_runs" || r.reason == "nothing_made" || r.reason == "busy") {
+	if r.outcome == executed || r.outcome == refused && (r.reason == "too_many_runs" || r.reason == "nothing_made" || r.reason == "busy" || r.reason == unknownModule) {
 		e.failures[command] = 0
 		return
 	}

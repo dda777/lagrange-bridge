@@ -31,6 +31,7 @@ type memo struct {
 	noItems bool      // let the game pick the stacks
 	bare    bool      // a start without stacks was answered since
 	maxRuns int       // the limit the game named, if it did
+	unknown int       // times in a row the game did not know the listed module
 }
 
 // checkKey has the name of the module and not its id: modules of one name run
@@ -91,7 +92,7 @@ func (e *Engine) work(ctx context.Context, modules []module, now time.Time, aiml
 			if !e.stopped("collect_output", now) && e.owns(m) && m.Job.State == jobReady && !now.Before(e.collectAfter[m.ID]) {
 				again = e.collect(ctx, m, now)
 			}
-		case m.Online && !aimless:
+		case m.Online && !aimless && !e.gaveUp:
 			if e.stopped("start_job", now) {
 				delete(e.startable, m.ID) // Reported already.
 			} else if e.fresh(now) {
@@ -130,7 +131,8 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 			}
 			limit = known.maxRuns
 		}
-		if e.held(s.RecipeID, now) {
+		if h, held := e.holdOf(s.RecipeID, now); held {
+			e.reportHold(s.RecipeID, Decision{ModuleID: m.ID, Recipe: s.Name, Runs: s.left}, h)
 			continue
 		}
 		allowed := e.allowance(s)
@@ -138,8 +140,8 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 			continue
 		}
 		c, ok := e.check(ctx, m, s, now)
-		if e.halted {
-			return false
+		if known := e.memos[s.key()]; e.halted || known != nil && now.Before(known.rest) {
+			return false // It rests since this check: the game does not know the module.
 		}
 		if !ok {
 			break
@@ -174,6 +176,9 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 		if idle := now.Sub(since(e.startable, m.ID, now)); idle > TIdle {
 			e.alert("idle:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: best.Name, Runs: runs, Text: fmt.Sprintf("the module has been free for %d min although there is work for it", int(idle.Minutes()))})
 		}
+		if e.gaveUp { // By the checks above.
+			return false
+		}
 		return e.start(ctx, m, best, runs, now)
 	}
 	delete(e.startable, m.ID)
@@ -207,9 +212,7 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 	}
 	r := e.call(ctx, "list_recipes", map[string]json.RawMessage{"module_id": m.raw, "recipe_id": s.recipeArg()})
 	if r.outcome == refused && r.reason == unknownModule {
-		e.outOfReach(m.ID, now)
-		e.drop(s, notCurrent)
-		e.replanDue = true
+		e.unknownHere(m, s, now)
 		return check{}, false
 	}
 	if r.outcome == refused && r.reason == "unknown_recipe" {
@@ -328,7 +331,8 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		return false
 	}
 	if r.reason == unknownModule {
-		e.outOfReach(m.ID, now)
+		e.unknownHere(m, s, now)
+		return false
 	}
 	e.memos[s.key()] = known
 	if limit := maxRuns(r.reply); r.reason == "too_many_runs" && limit >= 1 && limit < n && known.maxRuns == 0 {
@@ -346,6 +350,21 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 	d.Kind, d.Text = RefusedStart, "the game refused to start the job: "+r.reason
 	e.alert("refused:"+m.ID+":"+s.RecipeID+":"+r.reason, d)
 	return false
+}
+
+// unknownHere lets a step rest after the game did not know its module, longer each
+// time. If the module is gone, the next reading drops the step.
+func (e *Engine) unknownHere(m module, s *step, now time.Time) {
+	known := e.memos[s.key()]
+	if known == nil {
+		known = &memo{}
+		e.memos[s.key()] = known
+	}
+	pause := min(TUnknownMax, TRecheck<<min(known.unknown, 4))
+	known.unknown++
+	known.rest = now.Add(pause)
+	e.outOfReach(m.ID, now, true)
+	e.alert("unknown:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: s.Name, Runs: s.left, Text: fmt.Sprintf("%s: %s is tried again in %d min", unknownText(m.ID), s.Name, int(pause.Minutes()))})
 }
 
 // settleBusy looks at the job the game named when it refused a start as busy: it

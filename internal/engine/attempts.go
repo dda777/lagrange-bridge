@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"slices"
 	"time"
 )
@@ -157,16 +158,58 @@ func (e *Engine) expire(now time.Time) {
 	}
 }
 
-// held reports whether a lost start of the recipe may still turn up. The same
-// work must not start again, in any module, until its module was read as free
-// twice and a plan was made after it, and not before HoldFor has passed.
+// held reports whether the recipe must wait, see holdOf.
 func (e *Engine) held(recipeID string, now time.Time) bool {
-	for _, list := range e.unconfirmed {
-		for _, a := range list {
+	_, held := e.holdOf(recipeID, now)
+	return held
+}
+
+// hold is the reason why a recipe is not started for now, and its latest end.
+type hold struct {
+	until time.Time
+	why   string
+}
+
+// holdOf returns what keeps the recipe from being started, in any module. A lost
+// start of it may still turn up: the same work must not start again until its
+// module was read as free twice and a plan was made after it, and not before
+// HoldFor has passed. Or a job of it is in no reading, and the planner cannot count
+// on it because its output is not known.
+func (e *Engine) holdOf(recipeID string, now time.Time) (longest hold, held bool) {
+	add := func(h hold) {
+		if !held || h.until.After(longest.until) {
+			longest, held = h, true
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(e.unconfirmed)) {
+		for _, a := range e.unconfirmed[id] {
 			if a.Lost && a.RecipeID == recipeID && (now.Sub(a.At) < e.Config.HoldFor || a.free < 2 || !e.made.After(a.At)) {
-				return true
+				h := hold{a.At.Add(e.unconfirmedFor()), "its start in module " + id + " brought no answer"}
+				if first, missing := e.missingSince[id]; missing {
+					h = hold{first.Add(e.outOfSightFor() + a.Takes), h.why + ", and the module is out of sight"}
+				}
+				add(h)
 			}
 		}
 	}
-	return false
+	for _, id := range slices.Sorted(maps.Keys(e.jobs)) {
+		known := e.jobs[id]
+		first, missing := e.missingSince[id]
+		lacking := e.lacking[id]
+		if known.GivenUp || !missing && lacking == 0 {
+			continue
+		}
+		if job, counted := readEntry(known.Entry); counted || job.RecipeID != recipeID {
+			continue
+		}
+		h := hold{e.jobEnd(known, first), "a job of it in module " + id + " is out of sight, and its output is not known"}
+		if !missing {
+			h.until = now.Add(time.Duration(e.goneAfter()-lacking) * Tick)
+		}
+		add(h)
+	}
+	return longest, held
 }
+
+// stamp writes a time for the pilot. The clock of the game shows UTC.
+func stamp(at time.Time) string { return at.UTC().Format("2006-01-02 15:04") + " UTC" }

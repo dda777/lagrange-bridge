@@ -202,7 +202,7 @@ func TestUnknownModuleOnCollectMeansOutOfSight(t *testing.T) {
 		if s := r.Snapshot(); s.Own["1"] == "" || !s.MissingSince["1"].Equal(at) {
 			t.Fatalf("%+v", s)
 		}
-		if d := r.wantKind(Stuck, 1)[0]; d.ModuleID != "1" || !strings.Contains(d.Text, "no longer listed") {
+		if d := r.wantKind(Stuck, 1)[0]; d.ModuleID != "1" || !strings.Contains(d.Text, "does not know module 1") {
 			t.Errorf("%+v", d)
 		}
 		r.run(20 * time.Minute)

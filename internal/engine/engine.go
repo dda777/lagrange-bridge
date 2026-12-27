@@ -27,6 +27,9 @@ const (
 	// TRecheck is how long a check of the input holds while the cargo does not
 	// change, and how long a refused step rests.
 	TRecheck = 60 * time.Second
+	// TUnknownMax is the longest rest of a step whose module the game does not
+	// know. The first one is TRecheck, and each is twice as long as the last.
+	TUnknownMax = 10 * time.Minute
 	// TIdle is how long a module may stay free although there is work for it.
 	TIdle = 120 * time.Second
 	// TStuck is how long a job may be overdue, or a step may wait for input.
@@ -172,6 +175,9 @@ type Engine struct {
 	jobs         map[string]KnownJob // ours, not collected yet
 	missingSince map[string]time.Time
 	lacking      map[string]int  // readings in a row without our job in its module
+	unlisted     map[string]int  // readings in a row without the module, for one in missingSince
+	lastRead     time.Time       // the last good reading
+	gaveUp       bool            // something out of sight was given up in this tick
 	restored     bool            // no reading since Restore
 	wasIdle      bool            // not running all the time since the last good reading
 	wasExcluded  map[string]bool // at some moment since then, for modules with attempts
@@ -257,6 +263,7 @@ func (e *Engine) init() {
 	e.jobs = map[string]KnownJob{}
 	e.missingSince = map[string]time.Time{}
 	e.lacking = map[string]int{}
+	e.unlisted = map[string]int{}
 	e.wasExcluded = map[string]bool{}
 	e.checks = map[checkKey]check{}
 	e.memos = map[stepKey]*memo{}
@@ -352,7 +359,7 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	if now.Before(e.readCalmUntil) {
 		return false, ctx.Err()
 	}
-	e.idle, e.halted = false, false
+	e.idle, e.halted, e.gaveUp = false, false, false
 
 	industry, modules, err := e.readIndustry(ctx)
 	if err != nil {
@@ -363,6 +370,7 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	}
 	e.allowed = Control{Excluded: maps.Clone(control.Excluded), Only: slices.Clone(control.Only)}
 	e.locate(modules)
+	e.resumeReading(now)
 	e.account(modules, now)
 	e.wasIdle = !running
 	clear(e.wasExcluded)
