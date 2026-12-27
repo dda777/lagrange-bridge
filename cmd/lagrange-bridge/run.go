@@ -67,6 +67,21 @@ func game(dir string) (gp.Exec, *journal.Journal, error) {
 	return gp.Exec{Command: command, OnCall: j.Record}, j, nil
 }
 
+// eventsLine says whether the game's events are flowing.
+func eventsLine(e *bridge.EventsStatus) string {
+	switch {
+	case e == nil:
+		return "not subscribed"
+	case e.State == "unavailable":
+		return e.State + " \u2014 " + e.Message
+	case e.State != "ok":
+		return e.State
+	case e.Last == nil:
+		return "ok, none yet"
+	}
+	return "ok, last " + e.Last.Local().Format("15:04")
+}
+
 // printable replaces control and format characters: the text may come from the
 // game, the site or a program's error output.
 func printable(s string) string {
@@ -174,6 +189,7 @@ func showStatus(args []string, stdout, stderr io.Writer) error {
 		sent = s.LastPostAt.Local().Format(time.DateTime)
 	}
 	fmt.Fprintf(stdout, "site: %s\ngame: %s\nlast sent: %s\nversion: %s\n", printable(s.Site), printable(s.Game), sent, printable(s.Version))
+	fmt.Fprintf(stdout, "events: %s\n", printable(eventsLine(s.Events)))
 	if s.LastError != "" {
 		fmt.Fprintf(stdout, "last error: %s\n", printable(s.LastError))
 	}

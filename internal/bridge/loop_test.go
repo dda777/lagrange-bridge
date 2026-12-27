@@ -1052,3 +1052,104 @@ func TestPollFloodStaysInTheCallBudget(t *testing.T) {
 		t.Errorf("in a minute: %d list_industry, %d list_cargo, %d get_ship_state", industry, cargo, ship)
 	}
 }
+
+// endEvents ends the running stream as gp does, and lets the loop take it in.
+func (h *harness) endEvents(end *gp.End) {
+	h.t.Helper()
+	_, _, ch := h.events.state()
+	ch <- gp.Event{End: end}
+	close(ch)
+	for e := range h.loop.gameEvents {
+		h.loop.gameEvent(e)
+	}
+	h.loop.eventsEnded()
+	h.loop.writeStatus(true)
+}
+
+func (h *harness) status() Status {
+	h.t.Helper()
+	s, err := ReadStatus(h.loop.StateDir)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return s
+}
+
+func TestThreeFailedStartsPauseTheEvents(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	starts := func() int { n, _, _ := h.events.state(); return n }
+	notes := func() int { return strings.Count(h.log.String(), "game events are unavailable") }
+	failed := &gp.End{Failed: true, Kind: gp.Usage, ExitCode: 2, Message: "unknown event: server_shutdown", Lived: time.Second}
+	run := func(d time.Duration) {
+		for end := h.clock.Now().Add(d); h.clock.Now().Before(end); {
+			h.clock.advance(5 * second)
+			h.tick()
+		}
+	}
+	for i := range 3 {
+		h.endEvents(failed)
+		if i < 2 {
+			run(15 * second)
+		}
+	}
+	if starts() != 3 || notes() != 1 {
+		t.Fatalf("%d starts, %d notes: %s", starts(), notes(), h.log.String())
+	}
+	s := h.status()
+	if s.LastError != "game events are unavailable: unknown event: server_shutdown" ||
+		s.Events == nil || s.Events.State != "unavailable" || s.Events.Message != failed.Message {
+		t.Errorf("%+v %+v", s, s.Events)
+	}
+	posts := h.site.count()
+	run(10*time.Minute - 5*second)
+	if starts() != 3 || h.site.count() <= posts+20 || h.site.last(t).Industry == nil {
+		t.Fatalf("%d starts, %d posts", starts(), h.site.count()-posts)
+	}
+	run(30 * second)
+	if starts() != 4 {
+		t.Fatalf("%d starts after the pause", starts())
+	}
+	// A further failure pauses again without another line.
+	h.endEvents(failed)
+	run(5 * time.Minute)
+	if starts() != 4 || notes() != 1 {
+		t.Errorf("%d starts, %d notes", starts(), notes())
+	}
+	run(6 * time.Minute)
+	_, _, ch := h.events.state()
+	ch <- gp.Event{Started: true}
+	h.loop.gameEvent(<-h.loop.gameEvents)
+	h.loop.writeStatus(true)
+	if s := h.status(); s.LastError != "" || s.Events == nil || s.Events.State != "ok" || s.Events.Message != "" {
+		t.Errorf("%+v %+v", s, s.Events)
+	}
+}
+
+func TestStreamedJobReachesTheSnapshot(t *testing.T) {
+	for name, stamp := range map[string]time.Duration{"sane": -time.Hour, "far": -25 * time.Hour, "none": 0} {
+		h := newHarness(t)
+		h.game.set("list_industry", `{"modules":[{"module_id":2222222,"name":"Printer","online":true,"job":{"job_id":111111,"recipe":"Lens","recipe_id":1,"state":"running","runs":25}}]}`)
+		h.tick()
+		e := gp.Event{Name: "industry_job_ready", Payload: json.RawMessage(`{"ended_early":false,"job_id":111111,"module_id":2222222,"runs":25.0,"runs_made":25.0}`)}
+		if stamp != 0 {
+			e.Time = h.clock.Now().Add(stamp)
+		}
+		h.loop.gameEvent(e)
+		h.clock.advance(5 * second)
+		h.wait()
+		events := h.site.last(t).Events
+		want := h.clock.Now().Add(-5 * second)
+		if name == "sane" {
+			want = e.Time
+		}
+		if len(events) != 1 || events[0].Kind != "industry_job_ready" || events[0].At != want.UnixMilli() ||
+			!maps.Equal(events[0].Data, map[string]any{"module": "Printer", "recipe": "Lens", "runs": 25.0}) {
+			t.Errorf("%s: %+v", name, events)
+		}
+		h.loop.writeStatus(true)
+		if s := h.status(); s.Events == nil || s.Events.State != "ok" || s.Events.Last == nil || !s.Events.Last.Equal(want) {
+			t.Errorf("%s: %+v", name, s.Events)
+		}
+	}
+}

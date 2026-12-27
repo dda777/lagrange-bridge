@@ -27,9 +27,11 @@ const (
 	Game
 	// NotSent means the allow list refused the call and nothing was started.
 	NotSent
+	// Usage means ghostprotocol did not accept its command line.
+	Usage
 )
 
-var kindNames = [...]string{"ok", "pipe", "no_client", "no_character", "not_paired", "scope_denied", "protocol_mismatch", "game", "not_sent"}
+var kindNames = [...]string{"ok", "pipe", "no_client", "no_character", "not_paired", "scope_denied", "protocol_mismatch", "game", "not_sent", "usage"}
 
 func (k ErrKind) String() string {
 	if k < 0 || int(k) >= len(kindNames) {

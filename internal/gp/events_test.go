@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -40,7 +41,7 @@ not json
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := drain(t, ch)
+	got := lines(drain(t, ch))
 	if len(got) != 3 || got[0].Name != "industry_job_ready" || string(got[0].Payload) != `{"recipe":"Lens"}` || got[1].Name != "" || got[2].Name != "server_shutdown" {
 		t.Errorf("%+v", got)
 	}
@@ -48,7 +49,8 @@ not json
 	if argv := f.argv(); !slices.Equal(argv, []string{want}) {
 		t.Errorf("argv=%q", argv)
 	}
-	if len(records) != 1 || records[0].Command != "events" || records[0].Kind != OK {
+	// It ended at once: the start and the failed end.
+	if len(records) != 2 || records[0].Command != "events" || records[0].Kind != OK {
 		t.Errorf("%+v", records)
 	}
 }
@@ -120,5 +122,114 @@ func TestEventEnvelopes(t *testing.T) {
 		if _, ok := parseEvent([]byte(line)); ok {
 			t.Errorf("%q passed on", line)
 		}
+	}
+}
+
+// lines leaves out the items about the program itself.
+func lines(got []Event) (out []Event) {
+	for _, e := range got {
+		if !e.Started && e.End == nil {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func runEvents(t *testing.T, env map[string]string, prove time.Duration) (got []Event, records []Record) {
+	t.Helper()
+	e := newFake(t, env).exec()
+	e.proveAfter = prove
+	e.OnCall = func(r Record) { records = append(records, r) }
+	ch, err := e.Events(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return drain(t, ch), records
+}
+
+func TestEventsFailedStarts(t *testing.T) {
+	long := strings.Repeat("y", 500)
+	for name, c := range map[string]struct {
+		env     map[string]string
+		kind    ErrKind
+		exit    int
+		message string
+	}{
+		"usage":         {map[string]string{"GP_MODE": "usage"}, Usage, 2, "unknown event (not in the catalog or outside --groups): server_shutdown"},
+		"exit 0":        {map[string]string{"GP_MODE": "exit0"}, Pipe, 0, "ended with exit status 0"},
+		"stderr":        {map[string]string{"GP_STDERR": "noise\nwine: cannot open\n", "GP_EXIT": "1"}, Pipe, 1, "wine: cannot open"},
+		"not paired":    {map[string]string{"GP_STDERR": `{"data":{"code":"not_paired"},"message":"pair first"}`, "GP_EXIT": "1"}, NotPaired, 1, "pair first"},
+		"long message":  {map[string]string{"GP_STDOUT": `{"code":"usage","message":"` + long + `"}`, "GP_EXIT": "2"}, Usage, 2, truncate(long, maxReason)},
+		"large reply":   {map[string]string{"GP_STDOUT": `{"data":{"code":"usage","detail":"` + strings.Repeat("z", 8<<10) + `"},"message":"big"}`, "GP_EXIT": "2"}, Usage, 2, "big"},
+		"silent status": {map[string]string{"GP_EXIT": "3"}, Pipe, 3, "ended with exit status 3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, records := runEvents(t, c.env, 0)
+			if len(got) != 1 || got[0].End == nil {
+				t.Fatalf("%+v", got)
+			}
+			if end := got[0].End; !end.Failed || end.Kind != c.kind || end.ExitCode != c.exit || end.Message != c.message {
+				t.Errorf("%+v", end)
+			}
+			if len(records) != 1 {
+				t.Fatalf("%+v", records)
+			}
+			if r := records[0]; r.Command != "events" || r.Kind != c.kind || r.ExitCode != c.exit || r.Reason != c.message || r.Duration <= 0 {
+				t.Errorf("%+v", r)
+			}
+		})
+	}
+}
+
+func TestEventsStreamProvesItself(t *testing.T) {
+	f := newFake(t, map[string]string{"GP_MODE": "stream"})
+	var mu sync.Mutex
+	var records []Record
+	e := f.exec()
+	e.OnCall = func(r Record) { mu.Lock(); defer mu.Unlock(); records = append(records, r) }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, err := e.Events(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := func() Event {
+		select {
+		case e := <-ch:
+			return e
+		case <-time.After(4 * time.Second):
+			t.Fatal("nothing streamed")
+			return Event{}
+		}
+	}
+	if first := next(); !first.Started {
+		t.Fatalf("%+v", first)
+	}
+	for range 2 {
+		got := next()
+		if got.Name != "industry_job_ready" || !got.Time.Equal(time.UnixMilli(1798332733636)) ||
+			string(got.Payload) != `{"ended_early":false,"job_id":111111,"module_id":2222222,"runs":25.0,"runs_made":25.0}` {
+			t.Errorf("%+v", got)
+		}
+	}
+	mu.Lock()
+	if len(records) != 1 || records[0].Kind != OK || records[0].Reason != "events started" {
+		t.Errorf("%+v", records)
+	}
+	mu.Unlock()
+	cancel()
+	drain(t, ch)
+	if len(records) != 2 || records[1].Kind != OK || !strings.HasPrefix(records[1].Reason, "events stopped after ") {
+		t.Errorf("%+v", records)
+	}
+}
+
+func TestEventsProvenByTimeAlone(t *testing.T) {
+	got, records := runEvents(t, map[string]string{"GP_SLEEP": "600ms"}, 100*time.Millisecond)
+	if len(got) != 2 || !got[0].Started || got[1].End == nil || got[1].End.Failed || got[1].End.ExitCode != 0 || got[1].End.Lived < 600*time.Millisecond {
+		t.Fatalf("%+v", got)
+	}
+	if len(records) != 2 || records[0].Reason != "events started" || records[1].Kind != OK || !strings.HasPrefix(records[1].Reason, "events ended after ") {
+		t.Errorf("%+v", records)
 	}
 }

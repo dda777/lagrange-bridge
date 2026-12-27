@@ -19,17 +19,50 @@ func (l *Loop) startEvents(ctx context.Context) {
 		return
 	}
 	ctx, cancel := context.WithCancel(ctx)
+	// A stream that was unavailable stays so until it has proven itself.
+	if l.status.Events == nil || l.status.Events.State != eventsUnavailable {
+		l.setEvents(eventsStarting, "")
+	}
 	events, err := l.Events.Events(ctx)
 	l.eventsStarted = now
 	if err != nil {
 		cancel()
+		l.eventsFailed(truncate(err.Error(), maxEventsMessage), 0)
 		l.eventsEnded()
 		return
 	}
 	l.gameEvents, l.eventsCancel = events, cancel
 }
 
-// eventsEnded sets when to subscribe again: after 1, 2, 4 ... 60 s.
+func (l *Loop) setEvents(state, message string) {
+	l.status.Events = &EventsStatus{State: state, Last: l.eventsLast, Message: message}
+}
+
+// eventsFailed counts the failed starts in a row. A program that lived long
+// enough begins the count anew.
+func (l *Loop) eventsFailed(message string, lived time.Duration) {
+	if lived >= restartMax {
+		l.eventsFails = 0
+	}
+	l.eventsFails++
+	l.setEvents(eventsUnavailable, message)
+	if l.eventsFails == eventsTries {
+		l.note("game events are unavailable", message, "next try in 10 minutes")
+	}
+}
+
+// eventsOver takes in how the events program ended.
+func (l *Loop) eventsOver(end *gp.End) {
+	if end.Failed {
+		l.eventsFailed(end.Message, end.Lived)
+		return
+	}
+	l.eventsFails = 0
+	l.status.Events = nil
+}
+
+// eventsEnded sets when to subscribe again: after 1, 2, 4 ... 60 s, or after
+// 10 minutes once too many starts in a row have failed.
 func (l *Loop) eventsEnded() {
 	if l.eventsCancel != nil {
 		l.eventsCancel()
@@ -41,6 +74,9 @@ func (l *Loop) eventsEnded() {
 	}
 	l.eventsBackoff = min(max(restartFirst, 2*l.eventsBackoff), restartMax)
 	l.eventsRetry = now.Add(l.eventsBackoff)
+	if l.eventsFails >= eventsTries {
+		l.eventsRetry = now.Add(eventsPause)
+	}
 }
 
 // stopEvents ends the subscription and waits for its process to be gone.
@@ -52,10 +88,33 @@ func (l *Loop) stopEvents() {
 	for range l.gameEvents {
 	}
 	l.gameEvents, l.eventsCancel = nil, nil
+	// Stopping a stream that was flowing is not a failure.
+	if l.status.Events != nil && l.status.Events.State == eventsOK {
+		l.eventsFails = 0
+	}
+	if l.eventsFails < eventsTries {
+		l.status.Events = nil
+	}
 }
 
 // gameEvent queues an event of the game's own stream and has it sent soon.
 func (l *Loop) gameEvent(e gp.Event) {
+	if e.End != nil {
+		l.eventsOver(e.End)
+		return
+	}
+	at := l.now()
+	// The game's time is taken unless the two clocks are far apart.
+	if !e.Time.IsZero() && e.Time.Sub(at).Abs() <= maxClockSkew {
+		at = e.Time
+	}
+	if e.Name != "" {
+		l.eventsLast = &at
+	}
+	l.setEvents(eventsOK, "")
+	if e.Started {
+		return
+	}
 	var data map[string]any
 	switch e.Name {
 	case "industry_job_ready":
@@ -69,7 +128,7 @@ func (l *Loop) gameEvent(e gp.Event) {
 	default:
 		return
 	}
-	l.pushEvent(l.now(), e.Name, data)
+	l.pushEvent(at, e.Name, data)
 	l.hurry()
 }
 

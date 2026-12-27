@@ -12,6 +12,12 @@ import (
 	"time"
 )
 
+const (
+	usageReply = `{"data":{"code":"usage","detail":{"kind":"UnknownEvent","known_events":["came_to_rest","industry_job_ready"],"unknown":["server_shutdown"]}},"message":"unknown event (not in the catalog or outside --groups): server_shutdown"}`
+	// readyLine is a line the live game streamed.
+	readyLine = `{"event":"industry_job_ready","time":1798332733.636,"payload":{"ended_early":false,"job_id":111111,"module_id":2222222,"runs":25.0,"runs_made":25.0}}`
+)
+
 // The test binary doubles as a fake ghostprotocol when GP_HELPER is set.
 func TestMain(m *testing.M) {
 	if os.Getenv("GP_HELPER") == "1" {
@@ -36,6 +42,17 @@ func fakeGP() {
 		os.WriteFile(p, []byte(strconv.Itoa(os.Getpid())), 0o600)
 	}
 	appendLine(os.Getenv("GP_LAUNCHES"), strings.Join(os.Args[1:], " "))
+	switch os.Getenv("GP_MODE") {
+	case "usage":
+		io.WriteString(os.Stdout, usageReply+"\n")
+		os.Exit(2)
+	case "exit0":
+		os.Exit(0)
+	case "stream":
+		io.WriteString(os.Stdout, readyLine+"\n"+readyLine+"\n")
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	}
 	stdin, _ := io.ReadAll(os.Stdin)
 	if p := os.Getenv("GP_STDIN"); p != "" {
 		os.WriteFile(p, stdin, 0o600)
