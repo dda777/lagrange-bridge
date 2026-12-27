@@ -41,3 +41,13 @@ func TestNotDoneWhileABlockedPlanIsEmpty(t *testing.T) {
 		t.Error("done")
 	}
 }
+
+func TestExcludedModuleTakesNoTurn(t *testing.T) {
+	r := newRig(t, step7(5), Step{ModuleID: "2", RecipeID: "7", Runs: 5})
+	r.game.add("2")
+	r.control.Excluded = map[string]bool{"1": true}
+	r.tick()
+	if c := r.wantCalls("start_job", 1)[0]; string(c.args["module_id"]) != "2" {
+		t.Error(c)
+	}
+}
