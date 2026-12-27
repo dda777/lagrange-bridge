@@ -233,7 +233,7 @@ func jobsIn(industry json.RawMessage) (runs int, free []string) {
 // stack_all is taken as done, so that it does not take the first action.
 func newRig(t *testing.T, steps ...Step) *rig {
 	clock := &fakeClock{now: time.Unix(1_700_000_000, 0)}
-	r := &rig{t: t, clock: clock, planner: &fakePlanner{plan: Plan{Steps: steps}}, control: Control{State: StateRunning}}
+	r := &rig{t: t, clock: clock, planner: &fakePlanner{plan: Plan{Steps: steps}}, control: Control{State: StateRunning, Goal: "goal"}}
 	r.game = &game{t: t, clock: clock, script: map[string][]answer{},
 		modules: []*facility{{id: "1", name: "Printer", online: true}},
 		recipes: map[string]recipe{"7": {covered: 100, maxRuns: 50}}}

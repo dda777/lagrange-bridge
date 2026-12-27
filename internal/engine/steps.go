@@ -65,8 +65,9 @@ func (e *Engine) drop(s *step, text string) {
 }
 
 // work goes round the modules, so that short jobs in one of them do not take
-// every action, and stops when no more actions are due.
-func (e *Engine) work(ctx context.Context, modules []module, now time.Time) {
+// every action, and stops when no more actions are due. Without a goal it only
+// collects.
+func (e *Engine) work(ctx context.Context, modules []module, now time.Time, aimless bool) {
 	first := max(0, slices.IndexFunc(modules, func(m module) bool { return m.ID == e.next }))
 	for i := range modules {
 		if !e.mayAct() {
@@ -80,7 +81,7 @@ func (e *Engine) work(ctx context.Context, modules []module, now time.Time) {
 			if !e.stopped("collect_output", now) && e.owns(m) && m.Job.State == jobReady && !now.Before(e.collectAfter[m.ID]) {
 				again = e.collect(ctx, m, now)
 			}
-		case m.Online:
+		case m.Online && !aimless:
 			if e.stopped("start_job", now) {
 				delete(e.startable, m.ID) // Reported already.
 			} else if e.fresh(now) {

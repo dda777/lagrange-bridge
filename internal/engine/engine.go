@@ -91,12 +91,13 @@ type Control struct {
 	State string
 	// Excluded holds the ids of the modules the engine must leave alone.
 	Excluded map[string]bool
-	// Goal names the version of the goal, in every state. When it differs from
-	// the last one, the budget and the plan start anew.
+	// Goal names the version of the goal. When it differs from the last one, the
+	// budget and the plan start anew. While it is empty there is no goal: jobs are
+	// collected and none is started. That is not a change of the goal.
 	Goal string
 	// Resume is a counter: the caller increases it when the pilot asks to go on.
-	// That ends the stops after lost actions and has a spent budget reported
-	// again. A change of State does neither.
+	// That ends the stops after lost actions and lets the next complete plan
+	// start its runs even if the budget is spent. A change of State does neither.
 	Resume uint64
 }
 
@@ -163,6 +164,7 @@ type Engine struct {
 	budget    map[string]int
 	budgetSet bool
 	spent     map[string]bool // reported
+	rearm     bool            // the next complete plan raises the budget
 
 	// Plan.
 	steps      []*step
@@ -244,7 +246,7 @@ func (e *Engine) resetTimers() {
 
 // follow takes over what the pilot changed since the last tick.
 func (e *Engine) follow(c Control) {
-	if c.Goal != e.goal {
+	if c.Goal != "" && c.Goal != e.goal {
 		e.goal = c.Goal
 		e.dropPlan()
 		e.endStops()
@@ -254,6 +256,7 @@ func (e *Engine) follow(c Control) {
 		e.resumed = c.Resume
 		e.endStops()
 		clear(e.spent)
+		e.rearm, e.asked = true, time.Time{}
 	}
 	// While nobody watched, the pilot may have done anything.
 	if e.state != StateRunning && c.State != e.state {
@@ -299,6 +302,7 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	control := e.readControl()
 	e.follow(control)
 	running := control.State == StateRunning
+	aimless := control.Goal == ""
 	e.wasIdle = e.wasIdle || !running
 	for id, excluded := range control.Excluded {
 		if excluded {
@@ -326,21 +330,24 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	e.account(modules, now)
 	e.wasIdle = !running
 	clear(e.wasExcluded)
-	if running && !jumped && e.stack(ctx, now) {
+	if running && aimless {
+		e.alert("no_goal", Decision{Kind: NoPlan, Text: "no goal"})
+	}
+	if running && !jumped && !aimless && e.stack(ctx, now) {
 		return false, ctx.Err()
 	}
 	e.dropUnknown(modules, true)
-	asked := e.replan(ctx, industry, modules, now)
+	asked := !aimless && e.replan(ctx, industry, modules, now)
 	// Asking for a plan takes long, and the reading is old by then: the actions
 	// are left to the next tick.
 	if running && !asked {
 		e.watch(modules, now)
-		e.work(ctx, modules, now)
+		e.work(ctx, modules, now, aimless)
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	return e.fresh(now) && e.finished(modules), nil
+	return !aimless && e.fresh(now) && e.finished(modules), nil
 }
 
 // clockJumped asks for a new plan after a jump of the clock. After a jump back,

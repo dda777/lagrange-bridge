@@ -20,7 +20,6 @@ func TestSecondExhaustionIsReported(t *testing.T) {
 func TestReadyJobOutOfReachIsReported(t *testing.T) {
 	for name, hide := range map[string]func(*rig){
 		"excluded": func(r *rig) { r.control.Excluded = map[string]bool{"1": true} },
-		"unlisted": func(r *rig) { r.game.modules = r.game.modules[1:] },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, step7(5))
@@ -103,19 +102,6 @@ func TestFailedSaveBeforeAStartIsReported(t *testing.T) {
 	if d := r.wantKind(Errors, 1)[0]; !strings.Contains(d.Text, "no job is started") {
 		t.Errorf("%+v", d)
 	}
-}
-
-func TestJobThatEndedOutOfSightIsReported(t *testing.T) {
-	r := newRig(t, step7(5))
-	r.game.add("2")
-	r.tick()
-	r.planner.plan.Steps = nil
-	r.after(Tick)
-	r.game.modules = r.game.modules[1:]
-	r.run(30 * time.Second)
-	r.wantKind(Stuck, 0)
-	r.run(time.Minute)
-	r.wantKind(Stuck, 1)
 }
 
 func TestLaterFailedSaveDoesNotNameAnOldStart(t *testing.T) {

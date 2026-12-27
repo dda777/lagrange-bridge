@@ -165,7 +165,7 @@ func TestStaleAttemptIsNotAdopted(t *testing.T) {
 			away(r)
 			r.run(DefaultUnconfirmedFor + Tick)
 			r.put("1", job("50", "7", "ready", 5, true))()
-			r.control = Control{State: StateRunning}
+			r.control = Control{State: StateRunning, Goal: "goal"}
 			r.run(5 * Tick)
 			r.wantKind(ForeignJob, 1)
 			r.wantCalls("collect_output", 0)

@@ -46,7 +46,7 @@ func TestOurJobIsRecognizedAfterAnOutage(t *testing.T) {
 func TestOutageDoesNotExcuseIdleOrExcluded(t *testing.T) {
 	for name, away := range map[string]Control{
 		"idle":     {State: StateIdle},
-		"excluded": {State: StateRunning, Excluded: map[string]bool{"1": true}},
+		"excluded": {State: StateRunning, Goal: "goal", Excluded: map[string]bool{"1": true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, step7(5))
@@ -54,7 +54,7 @@ func TestOutageDoesNotExcuseIdleOrExcluded(t *testing.T) {
 			r.tick()
 			r.control = away
 			r.outage(4 * time.Minute)
-			r.control = Control{State: StateRunning}
+			r.control = Control{State: StateRunning, Goal: "goal"}
 			r.outage(4 * time.Minute)
 			r.run(3 * TCalmMax)
 			r.wantKind(Started, 0)
@@ -375,11 +375,11 @@ func TestIdleAfterARestartKeepsTheLongWindow(t *testing.T) {
 
 func TestEarlierIdlenessDoesNotCount(t *testing.T) {
 	r := newRig(t, step7(5))
-	r.control = Control{State: StateRunning, Excluded: map[string]bool{"1": true}}
+	r.control = Control{State: StateRunning, Goal: "goal", Excluded: map[string]bool{"1": true}}
 	r.once()
 	r.control = Control{State: StateIdle}
 	r.next(Tick)
-	r.control = Control{State: StateRunning}
+	r.control = Control{State: StateRunning, Goal: "goal"}
 	r.game.on("start_job", lost(r.put("1", job("50", "7", "running", 5, true))))
 	r.after(Tick)
 	r.wantCalls("start_job", 1)

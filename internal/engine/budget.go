@@ -1,9 +1,6 @@
 package engine
 
-import (
-	"math"
-	"time"
-)
+import "math"
 
 const (
 	// DefaultBudgetFactor and DefaultBudgetSlack: see Config.
@@ -12,7 +9,8 @@ const (
 )
 
 // setBudget limits the runs of the recipes of a new plan. The first complete
-// plan of a goal decides, later ones only add recipes. An incomplete plan starts
+// plan of a goal decides, later ones only add recipes, unless the pilot asks to
+// go on: then the next complete plan is allowed in full once more. An incomplete plan starts
 // jobs as well, so until then its recipes get a provisional limit.
 func (e *Engine) setBudget() {
 	factor, slack := e.Config.BudgetFactor, e.Config.BudgetSlack
@@ -27,14 +25,27 @@ func (e *Engine) setBudget() {
 		planned[s.RecipeID] += s.left
 	}
 	final := !e.incomplete && !e.budgetSet
-	for id, runs := range planned {
-		if _, ok := e.budget[id]; !ok || final {
-			// The plan holds what is left to do, without the runs started already.
-			e.budget[id] = e.started[id] + int(math.Ceil(float64(runs)*factor)) + slack
-			delete(e.spent, id)
+	// The pilot asked to go on: every recipe may start one more plan's worth.
+	more := !e.incomplete && e.rearm
+	if more {
+		for id := range e.budget {
+			planned[id] += 0
 		}
 	}
+	for id, runs := range planned {
+		old, ok := e.budget[id]
+		if ok && !final && !more {
+			continue
+		}
+		// The plan holds what is left to do, without the runs started already.
+		e.budget[id] = e.started[id] + int(math.Ceil(float64(runs)*factor)) + slack
+		if more {
+			e.budget[id] = max(old, e.budget[id])
+		}
+		delete(e.spent, id)
+	}
 	e.budgetSet = e.budgetSet || final
+	e.rearm = e.rearm && !more
 }
 
 // allowance returns how many more runs of s may start. Without a budget none
@@ -52,18 +63,9 @@ func (e *Engine) allowance(s *step) int {
 	return left
 }
 
-// ResetBudget lets the engine go on after a spent budget: the next plan sets a
-// new one. The pilot decides that.
-func (e *Engine) ResetBudget() {
-	e.init()
-	e.clearBudget()
-	e.asked = time.Time{}
-	e.save()
-}
-
 func (e *Engine) clearBudget() {
 	clear(e.started)
 	clear(e.budget)
 	clear(e.spent)
-	e.budgetSet = false
+	e.budgetSet, e.rearm = false, false
 }

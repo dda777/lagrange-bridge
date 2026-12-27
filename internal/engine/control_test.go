@@ -53,7 +53,7 @@ func TestResumeEndsTheStopOnce(t *testing.T) {
 	}
 }
 
-func TestResumeReportsASpentBudgetAgain(t *testing.T) {
+func TestResumeLetsASpentBudgetBeReportedAgain(t *testing.T) {
 	r := newRig(t, step7(5))
 	r.tick()
 	r.produce(time.Hour)
@@ -61,7 +61,7 @@ func TestResumeReportsASpentBudgetAgain(t *testing.T) {
 	r.control.Resume++
 	r.produce(time.Hour)
 	r.wantKind(BudgetSpent, 2)
-	if n := r.game.runs(); n != 9 {
+	if n := r.game.runs(); n != 18 {
 		t.Errorf("%d runs", n)
 	}
 }
@@ -87,11 +87,12 @@ func TestGoal(t *testing.T) {
 	if n := r.game.runs(); n != 18 {
 		t.Errorf("%d runs after a new goal", n)
 	}
+	// An empty one is no goal and no change.
 	r.control.Goal = ""
 	r.produce(time.Hour)
 	r.control.Goal = "b"
 	r.produce(time.Hour)
-	if n := r.game.runs(); n != 36 {
+	if n := r.game.runs(); n != 18 {
 		t.Errorf("%d runs after an empty goal", n)
 	}
 }
@@ -115,4 +116,86 @@ func TestLowerResumeMeansNothing(t *testing.T) {
 	r.control.Resume = 3
 	r.run(4 * time.Minute)
 	r.wantCalls("start_job", 3)
+}
+
+func TestResumeGrantsOneMorePlan(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.tick()
+	r.produce(time.Hour)
+	if n := r.game.runs(); n != 9 {
+		t.Fatalf("%d runs", n)
+	}
+	r.planner.plan.Incomplete = true
+	r.control.Resume = 1
+	r.produce(time.Hour)
+	if n := r.game.runs(); n != 9 {
+		t.Errorf("%d runs by an incomplete plan", n)
+	}
+	r.restart() // The wait for a complete plan goes on.
+	r.planner.plan.Incomplete = false
+	r.produce(time.Hour)
+	if s := r.Snapshot(); r.game.runs() != 18 || s.Budget["7"] != 18 || s.StartedRuns["7"] != 18 {
+		t.Errorf("%d runs, %+v", r.game.runs(), s)
+	}
+	r.restart()
+	r.produce(time.Hour)
+	if n := r.game.runs(); n != 18 {
+		t.Errorf("%d runs after a restart with the same resume", n)
+	}
+}
+
+func TestResumeNeverLowersABudget(t *testing.T) {
+	r := newRig(t, step7(20))
+	r.game.recipes["7"] = recipe{covered: 100, maxRuns: 2}
+	r.tick()
+	r.planner.plan.Steps = []Step{step7(3)}
+	r.control.Resume = 1
+	r.after(Tick)
+	if s := r.Snapshot(); s.Budget["7"] != 31 {
+		t.Errorf("%+v", s.Budget)
+	}
+}
+
+func TestNoGoal(t *testing.T) {
+	r := newRig(t, step7(500))
+	r.tick()
+	r.wantCalls("start_job", 1)
+	r.control.Goal = ""
+	r.game.finish("1")
+	r.run(25 * time.Minute)
+	r.wantCalls("collect_output", 1)
+	r.wantCalls("start_job", 1)
+	r.wantCalls("stack_all", 0)
+	if d := r.wantKind(NoPlan, 3)[0]; d.Text != "no goal" {
+		t.Errorf("%+v", d)
+	}
+	if s := r.Snapshot(); s.Goal != "goal" || s.StartedRuns["7"] != 50 {
+		t.Errorf("%+v", s)
+	}
+	r.control.Goal = "goal" // The same one as before.
+	r.after(TAct)
+	r.after(TAct)
+	r.wantCalls("start_job", 2)
+	if s := r.Snapshot(); s.StartedRuns["7"] != 100 {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestNoGoalFromTheStart(t *testing.T) {
+	r := newRig(t)
+	r.control.Goal = ""
+	if r.run(10 * TReplan); r.after(Tick) {
+		t.Error("done without a goal")
+	}
+	if len(r.game.actions()) != 0 {
+		t.Error(r.game.actions())
+	}
+}
+
+func TestGoalLostBeforeAStartStopsIt(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.on("list_recipes", answer{raw: `{"recipes":[{"recipe_id":7,"max_runs":9,"runs_covered":9}]}`, then: func() { r.control.Goal = "" }})
+	r.tick()
+	r.wantCalls("list_recipes", 1)
+	r.wantCalls("start_job", 0)
 }
