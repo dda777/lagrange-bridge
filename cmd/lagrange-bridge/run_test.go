@@ -36,10 +36,19 @@ func fakeGP(args []string) {
 	case slices.Contains(args, "list"):
 		fmt.Print(`[{"pid":1}]`)
 	case slices.Contains(args, "call-json"):
-		var request struct{ Command string }
+		var request struct {
+			Command   string
+			Arguments map[string]json.RawMessage
+		}
 		json.NewDecoder(os.Stdin).Decode(&request)
+		if reply, ok := fakeAction(request.Command, request.Arguments); ok {
+			fmt.Print(reply)
+			return
+		}
 		reply, _ := os.ReadFile("../../internal/gp/testdata/" + request.Command + ".json")
 		os.Stdout.Write(reply)
+	case slices.Contains(args, "control"):
+		fmt.Print(`{"draining":false,"required":false,"writer":null}`)
 	case slices.Contains(args, "events"):
 		time.Sleep(30 * time.Second)
 	case slices.Contains(args, "pair"):
@@ -57,17 +66,7 @@ func linked(t *testing.T, stream http.HandlerFunc) (posted chan []byte) {
 	store := environment(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/bridge/state":
-			var reader io.Reader = r.Body
-			if r.Header.Get("Content-Encoding") == "gzip" {
-				z, err := gzip.NewReader(r.Body)
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				reader = z
-			}
-			body, _ := io.ReadAll(reader)
-			posted <- body
+			posted <- unpacked(t, r)
 			once.Do(func() { close(first) })
 			io.WriteString(w, `{"ok":true,"pollMs":15000}`)
 		case "/bridge/stream":
@@ -88,6 +87,20 @@ func linked(t *testing.T, stream http.HandlerFunc) (posted chan []byte) {
 	t.Setenv("CMD_GP", "1")
 	t.Setenv("LAGRANGE_GP", os.Args[0])
 	return posted
+}
+
+func unpacked(t *testing.T, r *http.Request) []byte {
+	var reader io.Reader = r.Body
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		z, err := gzip.NewReader(r.Body)
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		reader = z
+	}
+	body, _ := io.ReadAll(reader)
+	return body
 }
 
 func say(event string) http.HandlerFunc {
