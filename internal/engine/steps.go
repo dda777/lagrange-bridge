@@ -285,7 +285,8 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		s.left -= d.Runs
 		e.started[s.RecipeID] += d.Runs
 		*known = memo{noItems: known.noItems, bare: known.bare}
-		delete(e.unconfirmed, m.ID)
+		e.forget(m.ID)
+		e.failOthers(m.ID, e.now())
 		id := string(reply.JobID)
 		e.own[m.ID] = id
 		// It counts as running until the next reading says how long it takes.

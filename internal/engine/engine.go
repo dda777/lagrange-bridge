@@ -152,8 +152,7 @@ type Engine struct {
 	lostCollect map[string]string  // the last job collected without an answer
 	unconfirmed map[string][]Attempt
 	restored    bool            // no reading since Restore
-	readAt      time.Time       // of the last good reading
-	wasIdle     bool            // not running all the time since then
+	wasIdle     bool            // not running all the time since the last good reading
 	wasExcluded map[string]bool // at some moment since then
 	saved       State           // as Config.Persist last took it
 	observed    bool            // the industry was read at least once
@@ -284,8 +283,9 @@ func (e *Engine) readControl() Control {
 	return control
 }
 
-// Tick reads the production once and does at most one action. It never waits: an action whose time has not come is left to a later
-// tick, see NotBefore. done means the goal is reached and every module is free.
+// Tick reads the production once and does at most one action. It never waits: an
+// action whose time has not come is left to a later tick, see NotBefore. done
+// means the goal is reached and every module is free.
 // An error means the production could not be read or ctx is done; the caller
 // may tick less often while it lasts.
 func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
@@ -324,7 +324,7 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 		e.excluded, e.replanDue = maps.Clone(control.Excluded), true
 	}
 	e.account(modules, now)
-	e.readAt, e.wasIdle = now, !running
+	e.wasIdle = !running
 	clear(e.wasExcluded)
 	if running && !jumped && e.stack(ctx, now) {
 		return false, ctx.Err()
@@ -364,7 +364,6 @@ func (e *Engine) turnBack(now time.Time) {
 	}
 	limit(&e.acted, now)
 	limit(&e.stacked, now)
-	limit(&e.readAt, now)
 	limit(&e.calmUntil, now.Add(TCalmMax))
 	for command, until := range e.stoppedUntil {
 		limit(&until, now.Add(e.lostActionsPause()))

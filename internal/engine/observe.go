@@ -126,8 +126,7 @@ func (e *Engine) account(modules []module, now time.Time) {
 		if !e.owns(m) {
 			e.meet(m, now)
 		}
-		// A module has one job, so no other start in it has succeeded.
-		delete(e.unconfirmed, m.ID)
+		e.failOthers(m.ID, now)
 		e.seen[m.ID] = seenJob{Job: *m.Job, at: now, left: m.left}
 	}
 	e.expire(now)
@@ -142,7 +141,7 @@ func (e *Engine) owns(m module) bool {
 // meet decides whose job it is.
 func (e *Engine) meet(m module, now time.Time) {
 	job := m.Job
-	a, tried := e.match(m.ID, job.RecipeID, job.Runs, e.settleFor(m.ID, now), now)
+	a, tried := e.match(m.ID, job.RecipeID, job.Runs, e.settleFor(m.ID), now)
 	switch {
 	case job.ID == "" || !m.startedByYou:
 	case tried:

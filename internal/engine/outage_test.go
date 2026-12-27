@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -139,7 +140,10 @@ func TestRefusalsDoNotPushOutALostStart(t *testing.T) {
 	}
 	r.tick()
 	r.planner.err = errDown
-	r.run(170 * time.Second)
+	r.after(TCalm)
+	for range 8 { // At the full pace: more refusals than fit into the list.
+		r.after(TAct)
+	}
 	starts := r.game.all("start_job")
 	if len(starts) < 6 {
 		t.Fatalf("%d starts", len(starts))
@@ -151,6 +155,11 @@ func TestRefusalsDoNotPushOutALostStart(t *testing.T) {
 	}
 	if a := r.unconfirmed["1"]; len(a) != maxAttempts || !a[0].Lost {
 		t.Errorf("%+v", a)
+	}
+	for _, d := range r.kinds(Errors) {
+		if strings.Contains(d.Text, "forgotten") {
+			t.Errorf("%+v", d)
+		}
 	}
 }
 
@@ -279,5 +288,123 @@ func TestBusyWithoutALostStartIsForeign(t *testing.T) {
 		r.wantKind(ForeignJob, 1)
 		r.wantKind(Started, 0)
 		r.wantCalls("collect_output", 0)
+	}
+}
+
+// The attempt is young at the last good reading and too old at the next one,
+// although the outage itself is shorter than its limit.
+func TestOurJobIsRecognizedAfterAShortOutage(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.on("start_job", lost(nil))
+	r.tick()
+	r.planner.err = errDown
+	r.run(150 * time.Second) // Read as free all this time.
+	r.put("1", job("50", "7", "running", 5, true))()
+	r.outage(3 * Tick)
+	r.run(TCalmMax)
+	r.wantKind(ForeignJob, 0)
+	r.wantKind(Started, 1)
+}
+
+func TestRefusedAttemptDoesNotShortenTheWindowOfALostOne(t *testing.T) {
+	r := newRig(t, step7(5), recipe8(1))
+	r.game.recipes["8"] = recipe{covered: 9, maxRuns: 5}
+	r.game.on("start_job", answer{raw: gameError("offline", "")}, lost(r.put("1", job("50", "8", "running", 1, true))))
+	r.tick()
+	r.after(TAct)
+	r.wantCalls("start_job", 2)
+	r.outage(6 * time.Minute)
+	r.run(3 * TCalmMax)
+	r.wantKind(ForeignJob, 0)
+}
+
+// With remote calls a lost start may still run after another job of the module
+// has come and gone.
+func TestHoldForOutlivesAnotherJobInTheModule(t *testing.T) {
+	for name, second := range map[string]answer{
+		"started":   {raw: `{"job_id":60,"runs":1}`},
+		"confirmed": lost(nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, step7(5), recipe8(1))
+			r.Config.HoldFor = DefaultUnconfirmedFor
+			r.game.recipes["8"] = recipe{covered: 9, maxRuns: 5}
+			second.then = r.put("1", job("60", "8", "ready", 1, true))
+			r.game.on("start_job", lost(nil), second)
+			r.tick()
+			r.planner.err = errDown // The steps stay.
+			r.after(TCalm)
+			r.run(TCalm + 5*Tick)
+			r.wantCalls("start_job", 2)
+			r.wantCalls("collect_output", 1)
+			if !r.held("7", r.clock.now) {
+				t.Error("the hold has ended")
+			}
+			r.put("1", job("50", "7", "running", 5, true))()
+			r.after(Tick)
+			r.wantKind(ForeignJob, 0)
+			r.wantKind(Started, 2)
+		})
+	}
+}
+
+func TestHoldForExtendsAShortLimit(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.Config.UnconfirmedFor, r.Config.HoldFor = time.Minute, 5*time.Minute
+	r.game.on("start_job", lost(nil))
+	r.tick()
+	r.run(4 * time.Minute)
+	r.wantCalls("start_job", 1)
+	r.put("1", job("50", "7", "running", 5, true))()
+	r.after(Tick)
+	r.wantKind(Started, 1)
+}
+
+func TestIdleAfterARestartKeepsTheLongWindow(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.on("start_job", lost(r.put("1", job("50", "7", "running", 5, true))))
+	r.tick()
+	r.restart()
+	r.control.State = StateIdle
+	r.run(time.Hour)
+	r.control.State = StateRunning
+	r.run(3 * Tick)
+	r.wantKind(ForeignJob, 0)
+	r.wantKind(Started, 1)
+}
+
+func TestEarlierIdlenessDoesNotCount(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.control = Control{State: StateRunning, Excluded: map[string]bool{"1": true}}
+	r.once()
+	r.control = Control{State: StateIdle}
+	r.next(Tick)
+	r.control = Control{State: StateRunning}
+	r.game.on("start_job", lost(r.put("1", job("50", "7", "running", 5, true))))
+	r.after(Tick)
+	r.wantCalls("start_job", 1)
+	r.outage(5 * time.Minute)
+	r.run(2 * TCalmMax)
+	r.wantKind(ForeignJob, 0)
+}
+
+func TestHoldForKeepsOnlyLostAttempts(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.Config.HoldFor = DefaultUnconfirmedFor
+	r.game.on("start_job", answer{raw: gameError("offline", "")})
+	r.tick()
+	r.put("1", job("60", "8", "running", 1, true))()
+	r.after(Tick)
+	if len(r.unconfirmed) != 0 {
+		t.Errorf("refused: %+v", r.unconfirmed)
+	}
+
+	r = newRig(t, step7(5))
+	r.Config.HoldFor = DefaultUnconfirmedFor
+	r.game.on("start_job", lost(r.put("1", job("50", "7", "running", 5, true))))
+	r.tick()
+	r.after(TCalm)
+	if len(r.unconfirmed) != 0 {
+		t.Errorf("confirmed: %+v", r.unconfirmed)
 	}
 }

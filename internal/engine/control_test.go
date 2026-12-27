@@ -103,3 +103,16 @@ func TestGoalChangedBeforeAnActionStopsIt(t *testing.T) {
 	r.wantCalls("list_recipes", 1)
 	r.wantCalls("start_job", 0)
 }
+
+func TestLowerResumeMeansNothing(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.control.Resume = 7
+	for range 10 {
+		r.game.on("start_job", lost(nil))
+	}
+	r.tick()
+	r.run(5 * time.Minute)
+	r.control.Resume = 3
+	r.run(4 * time.Minute)
+	r.wantCalls("start_job", 3)
+}

@@ -34,12 +34,12 @@ func (e *Engine) unconfirmedFor() time.Duration {
 }
 
 // settleFor is how old a lost attempt may be to have started a job that is seen
-// now. While the engine was off, or ran without a reading, nobody could see the
-// job earlier. While it was idle, or the module excluded, the pilot may have
-// started one by hand.
-func (e *Engine) settleFor(moduleID string, now time.Time) time.Duration {
-	blind := !e.readAt.IsZero() && now.Sub(e.readAt) > e.unconfirmedFor() && !e.wasIdle && !e.wasExcluded[moduleID]
-	if e.restored || blind {
+// now. An attempt too old at a good reading is dropped there, so one still here
+// was young at the last good reading: if the engine was off or got no reading
+// since, nobody could see the job earlier. While it was idle, or the module
+// excluded, the pilot may have started one by hand.
+func (e *Engine) settleFor(moduleID string) time.Duration {
+	if e.restored || !e.wasIdle && !e.wasExcluded[moduleID] {
 		return max(restoredFor, e.unconfirmedFor())
 	}
 	return e.unconfirmedFor()
@@ -79,24 +79,40 @@ func (e *Engine) forget(moduleID string) {
 // as old as limit.
 func (e *Engine) match(moduleID, recipeID string, runs int, limit time.Duration, now time.Time) (Attempt, bool) {
 	for _, a := range e.unconfirmed[moduleID] {
+		allowed := limit
 		if !a.Lost {
-			limit = min(limit, e.unconfirmedFor())
+			allowed = min(limit, e.unconfirmedFor())
 		}
-		if a.RecipeID == recipeID && runs <= a.Runs && now.Sub(a.At) <= limit {
+		if a.RecipeID == recipeID && runs <= a.Runs && now.Sub(a.At) <= allowed {
 			return a, true
 		}
 	}
 	return Attempt{}, false
 }
 
-// confirm takes a job over as the one an attempt has started. The module had
-// one job only, so its other attempts have failed.
+// failOthers drops the attempts of a module that got a job by another call: it
+// has one job at a time. Only a call that may still be on its way to the game is
+// kept, since it can start its job after this one.
+func (e *Engine) failOthers(moduleID string, now time.Time) {
+	e.keepAttempts(moduleID, func(a Attempt) bool { return a.Lost && now.Sub(a.At) < e.Config.HoldFor })
+}
+
+func (e *Engine) keepAttempts(moduleID string, keep func(Attempt) bool) {
+	list := slices.DeleteFunc(e.unconfirmed[moduleID], func(a Attempt) bool { return !keep(a) })
+	e.unconfirmed[moduleID] = list
+	if len(list) == 0 {
+		delete(e.unconfirmed, moduleID)
+	}
+}
+
+// confirm takes a job over as the one an attempt has started.
 func (e *Engine) confirm(moduleID string, a Attempt, jobID, recipe string, runs int) {
 	if runs < 1 {
 		runs = a.Runs
 	}
 	e.own[moduleID] = jobID
-	delete(e.unconfirmed, moduleID)
+	e.keepAttempts(moduleID, func(b Attempt) bool { return a != b })
+	e.failOthers(moduleID, e.now())
 	e.failures["start_job"] = 0
 	e.answered("start_job")
 	e.started[a.RecipeID] += runs
@@ -126,12 +142,8 @@ func (e *Engine) take(moduleID, recipeID string, runs int) {
 
 // expire drops the attempts that are too old to start a job any more.
 func (e *Engine) expire(now time.Time) {
-	for id, list := range e.unconfirmed {
-		list = slices.DeleteFunc(list, func(a Attempt) bool { return now.Sub(a.At) > e.unconfirmedFor() })
-		e.unconfirmed[id] = list
-		if len(list) == 0 {
-			delete(e.unconfirmed, id)
-		}
+	for id := range e.unconfirmed {
+		e.keepAttempts(id, func(a Attempt) bool { return now.Sub(a.At) <= e.unconfirmedFor() })
 	}
 }
 

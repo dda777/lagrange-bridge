@@ -117,3 +117,24 @@ func TestJobThatEndedOutOfSightIsReported(t *testing.T) {
 	r.run(time.Minute)
 	r.wantKind(Stuck, 1)
 }
+
+func TestLaterFailedSaveDoesNotNameAnOldStart(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.Config.Persist = func(State) error { return nil }
+	r.tick()
+	r.Config.Persist = func(State) error { return errDown }
+	r.game.finish("1")
+	r.after(TAct)
+	if d := r.wantKind(Errors, 1)[0]; strings.Contains(d.Text, "tracked") {
+		t.Errorf("%+v", d)
+	}
+}
+
+func TestForeignReadyJobInAnExcludedModuleIsNotReported(t *testing.T) {
+	r := newRig(t)
+	r.tick()
+	r.control.Excluded = map[string]bool{"1": true}
+	r.put("1", job("50", "8", "ready", 1, true))()
+	r.run(time.Minute)
+	r.wantKind(Stuck, 0)
+}
