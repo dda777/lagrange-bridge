@@ -17,10 +17,16 @@ const (
 	DefaultGoneAfter = 3
 	// dueDrift is the change of a finish time worth saving.
 	dueDrift = time.Minute
+	// maxForeign is how many foreign jobs are kept. A module has one at most, so
+	// only one after another ship could bring more.
+	maxForeign = 100
+	// maxForeignWait is the longest time a foreign job is believed to run on after
+	// its module went out of sight.
+	maxForeignWait = 7 * 24 * time.Hour
 )
 
-// KnownJob is a job of the engine that is thought to be in its module still. It
-// lets the planner count on the job while the module is not listed.
+// KnownJob is a job that is thought to be in its module still. It lets the planner
+// count on the job while no reading shows it.
 type KnownJob struct {
 	JobID string
 	State string
@@ -34,6 +40,11 @@ type KnownJob struct {
 	// GivenUp: the module stayed away for too long. The job is not counted on
 	// any more, but it is recognized if it turns up.
 	GivenUp bool
+
+	// foreign: the engine did not start it. It is kept for the planner only, never
+	// collected or taken for ours, and forgotten instead of GivenUp. State keeps
+	// these apart, in Others.
+	foreign bool
 }
 
 // output is a product of one run.
@@ -43,11 +54,15 @@ type output struct {
 	PerRun float64         `json:"per_run"`
 }
 
-// know keeps the job of ours in m as it was read.
-func (e *Engine) know(m module, now time.Time) {
+// know keeps the job in m as it was read.
+func (e *Engine) know(m module, foreign bool, now time.Time) {
 	due := now.Add(m.left)
 	old, ok := e.jobs[m.ID]
-	if ok = ok && old.JobID == m.Job.ID && old.Read && !old.GivenUp; ok && m.Job.State == jobReady {
+	if ok && m.Job.ID == "" { // Another job may have none either.
+		was, _ := readEntry(old.Entry)
+		ok = ok && was.RecipeID == m.Job.RecipeID && was.Runs == m.Job.Runs
+	}
+	if ok = ok && old.JobID == m.Job.ID && old.foreign == foreign && old.Read && !old.GivenUp; ok && m.Job.State == jobReady {
 		due = old.Due
 		if due.After(now) {
 			due = now
@@ -56,7 +71,22 @@ func (e *Engine) know(m module, now time.Time) {
 	if ok && old.State == m.Job.State && due.Sub(old.Due).Abs() <= dueDrift {
 		return // Every reading would be saved otherwise.
 	}
-	e.jobs[m.ID] = KnownJob{JobID: m.Job.ID, State: m.Job.State, Entry: m.entry, Read: true, Due: due}
+	e.jobs[m.ID] = KnownJob{JobID: m.Job.ID, State: m.Job.State, Entry: m.entry, Read: true, Due: due, foreign: foreign}
+	e.capForeign()
+}
+
+// capForeign forgets the foreign jobs above maxForeign, those that end first.
+func (e *Engine) capForeign() {
+	var ids []string
+	for _, id := range slices.Sorted(maps.Keys(e.jobs)) {
+		if e.jobs[id].foreign {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortStableFunc(ids, func(a, b string) int { return e.jobs[a].Due.Compare(e.jobs[b].Due) })
+	for _, id := range ids[:max(0, len(ids)-maxForeign)] {
+		delete(e.jobs, id)
+	}
 }
 
 // takes returns how long a job runs, or 0 if list_recipes has not said.
@@ -65,7 +95,7 @@ func (e *Engine) takes(m module, recipeID string, runs int) time.Duration {
 	return max(0, time.Duration(float64(runs)*c.runSeconds*float64(time.Second)))
 }
 
-// expect keeps a job of ours that was not read yet. takes is 0 if not known.
+// expect keeps a job that was not read yet, as one of ours. takes is 0 if not known.
 func (e *Engine) expect(m module, job observe.Job, takes time.Duration, now time.Time) {
 	c := e.checks[checkKey{m.Name, job.RecipeID}]
 	left := takes
@@ -105,8 +135,12 @@ func (e *Engine) outOfSightFor() time.Duration {
 
 // jobEnd is when a job whose module is missing since first is given up.
 func (e *Engine) jobEnd(known KnownJob, first time.Time) time.Time {
+	latest := first.Add(maxForeignWait)
 	if known.Due.After(first) {
 		first = known.Due
+	}
+	if known.foreign && first.After(latest) {
+		first = latest
 	}
 	return first.Add(e.outOfSightFor())
 }
@@ -126,7 +160,7 @@ func (e *Engine) resumeReading(now time.Time) {
 	e.lastRead = now
 }
 
-// missing follows the modules with work of ours that are not listed.
+// missing follows the modules with a known job or a lost start that are not listed.
 func (e *Engine) missing(modules []module, now time.Time) {
 	for _, m := range modules {
 		delete(e.missingSince, m.ID)
@@ -149,15 +183,15 @@ func (e *Engine) missing(modules []module, now time.Time) {
 }
 
 // outOfReach is called when a module is not there: it is not listed, or the game
-// does not know it although it is. The job of ours in it and the starts without
-// an answer are kept for the window, which begins with the first such call, but
-// not before the job could have finished: until then its work must not be started
+// does not know it although it is. The job in it, whoever started it, and the
+// starts without an answer are kept for the window, which begins with the first such
+// call, but not before the job could have finished: until then its work must not be started
 // again. What is given up is reported a tick before its work may start.
 func (e *Engine) outOfReach(moduleID string, now time.Time, listed bool) {
-	known, ours := e.jobs[moduleID]
-	ours = ours && !known.GivenUp
+	known, kept := e.jobs[moduleID]
+	kept = kept && !known.GivenUp
 	attempts := lostOnly(e.unconfirmed[moduleID])
-	if !ours && len(attempts) == 0 {
+	if !kept && len(attempts) == 0 {
 		return
 	}
 	first, enough := since(e.missingSince, moduleID, now), e.unlisted[moduleID] >= e.goneAfter()
@@ -165,24 +199,32 @@ func (e *Engine) outOfReach(moduleID string, now time.Time, listed bool) {
 	for i := range e.unconfirmed[moduleID] {
 		e.unconfirmed[moduleID][i].free = 0
 	}
-	if ours {
+	if kept {
 		job, counted := readEntry(known.Entry)
+		whose := "our job"
+		if known.foreign {
+			whose = "a job that is not known as ours"
+		}
 		d := Decision{Kind: Stuck, ModuleID: moduleID, Recipe: job.Recipe, Runs: job.Runs}
 		switch end := e.jobEnd(known, first); {
 		case enough && now.After(end):
-			ours = false
-			known.GivenUp = true
-			e.jobs[moduleID] = known
-			delete(e.own, moduleID)
-			delete(e.seen, moduleID)
+			kept = false
+			if known.foreign {
+				delete(e.jobs, moduleID) // If it turns up, it is met like a new one.
+			} else {
+				known.GivenUp = true
+				e.jobs[moduleID] = known
+				delete(e.own, moduleID)
+				delete(e.seen, moduleID)
+			}
 			e.replanDue, e.gaveUp = true, true
-			d.Text = fmt.Sprintf("module %s with our job did not come back, the job is given up and its work may be planned again", moduleID)
+			d.Text = fmt.Sprintf("module %s with %s did not come back, the job is given up and its work may be planned again", moduleID, whose)
 			e.emit(d)
 		case listed:
-			d.Text = unknownText(moduleID) + ": our job in it waits"
+			d.Text = unknownText(moduleID) + ": " + whose + " in it waits"
 			e.alert("unknown:"+moduleID, d)
 		default:
-			d.Text = fmt.Sprintf("module %s with our job is no longer listed: the goal is not complete without the job; if it stays away, its work is planned again after %s", moduleID, stamp(end))
+			d.Text = fmt.Sprintf("module %s with %s is no longer listed: the goal is not complete without the job; if it stays away, its work is planned again after %s", moduleID, whose, stamp(end))
 			if !counted {
 				d.Text += fmt.Sprintf("; the output is not known, so %s is not started again until then", job.Recipe)
 			}
@@ -201,7 +243,7 @@ func (e *Engine) outOfReach(moduleID string, now time.Time, listed bool) {
 		}
 	}
 	e.keepAttempts(moduleID, func(a Attempt) bool { return !over(a) })
-	if !ours && len(lostOnly(e.unconfirmed[moduleID])) == 0 {
+	if !kept && len(lostOnly(e.unconfirmed[moduleID])) == 0 {
 		delete(e.missingSince, moduleID)
 	}
 }

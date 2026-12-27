@@ -81,8 +81,8 @@ func parseModules(raw json.RawMessage) ([]module, error) {
 
 // forPlanner returns the reply of list_industry for the planner. A free module
 // the engine is kept out of is left out. The planner counts on the output of every
-// job of ours and on that in modules it is kept out of, listed or not, so those stay; but without a name,
-// by which the planner would find work for the module.
+// known job, ours or not, listed or not, so those stay; but if the module is barred
+// or not listed, without a name, by which the planner would find work for it.
 func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 	var reply map[string]json.RawMessage
 	var modules []map[string]json.RawMessage
@@ -128,7 +128,9 @@ func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 }
 
 // account compares the reading with what is known: a job that is gone was
-// collected, a new one is either a start that brought no answer or foreign.
+// collected, a new one is either a start that brought no answer or foreign. Every
+// job is kept in jobs, ours or not: while a later reading lacks it or its module, its
+// work is being done all the same.
 func (e *Engine) account(modules []module, now time.Time) {
 	for _, m := range modules {
 		if m.Job == nil && e.absent(m.ID, now) {
@@ -155,11 +157,9 @@ func (e *Engine) account(modules []module, now time.Time) {
 			e.take(m.ID, m.Job.RecipeID, m.Job.Runs)
 			e.replanDue = true
 		}
-		if e.owns(m) {
-			e.know(m, now)
-		} else {
-			delete(e.jobs, m.ID)
-		}
+		// Also while away: home follows its modules, so one of the same ship that
+		// comes back after all others may look like another ship.
+		e.know(m, !e.owns(m), now)
 		e.failOthers(m.ID, now)
 		e.seen[m.ID] = seenJob{Job: *m.Job, at: now, left: m.left}
 	}
@@ -180,7 +180,7 @@ func (e *Engine) meet(m module, now time.Time) {
 	known, ok := e.jobs[m.ID]
 	switch {
 	case job.ID == "" || !m.startedByYou:
-	case ok && known.JobID == job.ID: // It was given up while its module was away.
+	case ok && !known.foreign && known.JobID == job.ID: // It was given up while its module was away.
 		e.own[m.ID] = job.ID
 		// The plan may have its work in it again.
 		e.take(m.ID, job.RecipeID, job.Runs)
@@ -268,7 +268,10 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 	}
 	if r.outcome == refused && r.reason == "not_yours" {
 		delete(e.own, m.ID)
-		delete(e.jobs, m.ID)
+		if known, ok := e.jobs[m.ID]; ok {
+			known.foreign = true
+			e.jobs[m.ID] = known
+		}
 		e.disown(m.ID, *m.Job, "the game does not let this job be collected ("+r.reason+"): it counts as not started by this engine and is left alone")
 		return false
 	}

@@ -21,8 +21,12 @@ type State struct {
 	Own         map[string]string    // module id -> job id
 	Unconfirmed map[string][]Attempt // module id -> lost attempts
 	Jobs        map[string]KnownJob  // module id -> the job of Own in it
+	// Others: module id -> the job in it that the engine did not start. A program
+	// that does not know this field only forgets these jobs.
+	Others map[string]KnownJob
 	// MissingSince: module id -> the first reading without the module. It holds
-	// only modules with a job in Jobs that is not given up, or with a lost attempt.
+	// only modules with a job in Jobs that is not given up, or in Others, or with a
+	// lost attempt.
 	MissingSince map[string]time.Time
 	// Modules holds the ids of the last good reading at home, sorted. A reading
 	// that has none of them is of another place, as a rule another ship.
@@ -64,7 +68,8 @@ func (e *Engine) Snapshot() State {
 		Version:      StateVersion,
 		Own:          maps.Clone(e.own),
 		Unconfirmed:  map[string][]Attempt{},
-		Jobs:         maps.Clone(e.jobs),
+		Jobs:         map[string]KnownJob{},
+		Others:       map[string]KnownJob{},
 		MissingSince: maps.Clone(e.missingSince),
 		Modules:      slices.Clone(e.home),
 		Away:         e.away,
@@ -84,6 +89,14 @@ func (e *Engine) Snapshot() State {
 		WaitingAway:  e.told,
 		Goal:         e.goal,
 		Resume:       e.resumed,
+	}
+	for id, known := range e.jobs {
+		if known.foreign {
+			known.foreign = false // The field says so.
+			s.Others[id] = known
+		} else {
+			s.Jobs[id] = known
+		}
 	}
 	for id, list := range e.unconfirmed {
 		if list = lostOnly(list); len(list) > 0 {
@@ -117,6 +130,10 @@ func (e *Engine) Restore(s State) {
 		return
 	}
 	maps.Copy(e.own, s.Own)
+	for id, known := range s.Others {
+		known.foreign = true
+		e.jobs[id] = known
+	}
 	maps.Copy(e.jobs, s.Jobs)
 	maps.Copy(e.missingSince, s.MissingSince)
 	e.home, e.away = slices.Clone(s.Modules), s.Away

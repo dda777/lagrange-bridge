@@ -147,16 +147,15 @@ type Config struct {
 	// Then set it to UnconfirmedFor. A longer HoldFor extends UnconfirmedFor. 0
 	// is right if the end of a call is known here.
 	HoldFor time.Duration
-	// OutOfSightFor is how long a job of ours, or a start that brought no answer,
-	// is still counted on while its module is not listed. The time runs from the
+	// OutOfSightFor is how long a job, whoever started it, or a start that brought no
+	// answer is still counted on while its module is not listed. The time runs from the
 	// first reading without the module, or from the finish time of the job if that
 	// is later. For such a start the time its job takes, if known, is added.
 	// DefaultOutOfSightFor if not set, and at least UnconfirmedFor.
 	OutOfSightFor time.Duration
-	// GoneAfter is how many good readings in a row must show a module of ours
-	// without its unfinished job before the job counts as cancelled. As many must
-	// show the module of a start without an answer free before its work may start
-	// again, and as many without a module are needed to give up what is in it.
+	// GoneAfter is how many good readings in a row must show a module without its
+	// unfinished job before the job counts as cancelled. As many must show the module
+	// of a start without an answer free before its work may start again, and as many without a module are needed to give up what is in it.
 	// DefaultGoneAfter if not set.
 	GoneAfter int
 	// MaxChecksPerTick is how many calls of list_recipes a tick may make. The steps
@@ -201,10 +200,10 @@ type Engine struct {
 	collected    map[string]string  // the last job reported as collected
 	lostCollect  map[string]string  // the last job collected without an answer
 	unconfirmed  map[string][]Attempt
-	jobs         map[string]KnownJob // ours, not collected yet
+	jobs         map[string]KnownJob // not collected yet, ours or not
 	missingSince map[string]time.Time
-	lacking      map[string]int         // readings in a row without our job in its module
-	uncounted    map[string]observe.Job // by module: ours, not in the last plan because their output is not known
+	lacking      map[string]int         // readings in a row without the known job in its module
+	uncounted    map[string]observe.Job // by module: known, not in the last plan because their output is not known
 	unlisted     map[string]int         // readings in a row without the module, for one in missingSince
 	lastRead     time.Time              // the last good reading
 	gaveUp       bool                   // something out of sight was given up in this tick
@@ -581,9 +580,10 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 			e.counted[m.ID] = m.Job.ID
 		}
 	}
-	for _, known := range e.jobs {
+	for id, known := range e.jobs {
 		if !known.GivenUp {
 			e.clean = false
+			e.counted[id] = known.JobID // For one of unknown output, see correct.
 		}
 	}
 	e.dropUnknown(modules, false)
