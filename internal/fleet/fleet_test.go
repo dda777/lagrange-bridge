@@ -522,3 +522,18 @@ func TestAHoldOfTheAPIStopsStartsOnly(t *testing.T) {
 		}
 	})
 }
+
+// With a wrong secret the api refuses the list for ever. The program goes on, as
+// a restart would not help, but its log says so again and again.
+func TestARefusedListIsRepeatedInTheLog(t *testing.T) {
+	r := newRig(t)
+	r.start(t.TempDir(), func(f *Fleet) { f.Client.secret = testSecret + "x" })
+	r.pass(30 * time.Minute)
+	n := strings.Count(r.log.String(), "level=ERROR")
+	if n < 4 || n > 7 || !strings.Contains(r.log.String(), "API_BRIDGE_ENGINE_SECRET") || strings.Contains(r.log.String(), testSecret) {
+		t.Errorf("%d lines\n%s", n, r.log)
+	}
+	if !r.fleet.Health().OK {
+		t.Error("unhealthy")
+	}
+}

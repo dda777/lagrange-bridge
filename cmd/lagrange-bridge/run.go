@@ -147,9 +147,8 @@ func runBridge(ctx context.Context, args []string, stdout, stderr io.Writer) (er
 		return errors.New("lagrange-bridge run is already running for this game (LAGRANGE_GP)")
 	}
 	defer unlockGame()
-	exec.Produce = options.produce
 	source := &auth.Source{Store: store, Client: client}
-	loop.GP, loop.Clients, loop.Events, loop.Site = exec, gp.Clients, exec, client
+	loop.Clients, loop.Events, loop.Site = gp.Clients, exec, client
 	loop.Auth, loop.Journal = source, j
 	if err := setUpProduction(loop, options, dir, exec, client, source, j); err != nil {
 		return err

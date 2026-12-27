@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/auth"
+	"github.com/dda777/lagrange-bridge/internal/bridge"
+	"github.com/dda777/lagrange-bridge/internal/gp"
 	"github.com/dda777/lagrange-bridge/internal/journal"
 	"github.com/dda777/lagrange-bridge/internal/wallclock"
 )
@@ -267,6 +269,40 @@ func TestStatusShowsTheLayers(t *testing.T) {
 	for _, want := range []string{"production: not producing: paused on the site\n", "pairing in the game: ok\n", "link to the site: ok\n", "this computer: on, engine in this bridge\n", "on the site: paused, mode local\n", "only in modules: 7, 8\n", "Lens x2: sta rted\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q: %s", want, out)
+		}
+	}
+}
+
+// Three switches keep a bridge from acting, and each must follow --produce by
+// itself: one that is always on would go unnoticed behind the others.
+func TestOnlyTheFlagLetsTheBridgeAct(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{nil, false}, {[]string{"--produce"}, true}, {[]string{"--produce", "--engine", "local"}, true},
+	} {
+		options, err := runFlags(c.args, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		loop := &bridge.Loop{}
+		if err := setUpProduction(loop, options, dir, gp.Exec{Command: []string{"none"}}, nil, &auth.Source{Store: auth.OpenStore(dir)}, journal.New(dir)); err != nil {
+			t.Fatal(err)
+		}
+		if got := loop.Produce.Caller.Game.(gp.Exec).Produce; got != c.want {
+			t.Errorf("%q: gp.Exec.Produce is %v", c.args, got)
+		}
+		if loop.Calls.Produce != c.want {
+			t.Errorf("%q: remote.Calls.Produce is %v", c.args, loop.Calls.Produce)
+		}
+		if loop.Produce.Gate.Local != c.want {
+			t.Errorf("%q: Gate.Local is %v", c.args, loop.Produce.Gate.Local)
+		}
+		// The bridge's own readings never need to act.
+		if loop.GP.(gp.Exec).Produce {
+			t.Errorf("%q: the readings may act", c.args)
 		}
 	}
 }

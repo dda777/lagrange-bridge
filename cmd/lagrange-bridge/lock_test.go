@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -34,5 +36,35 @@ func TestOneBridgeForOneGame(t *testing.T) {
 	defer other()
 	if err := runBridge(ctx, nil, &out, io.Discard); err != nil {
 		t.Error(err)
+	}
+}
+
+// A bare name is found through PATH, whatever the current folder is.
+func TestOneBridgeForAGameNamedWithoutItsFolder(t *testing.T) {
+	defer func(dir string) { gameLocks = dir }(gameLocks)
+	gameLocks = t.TempDir()
+	bin := t.TempDir()
+	name := "ghostprotocol-test"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Chdir(t.TempDir())
+	unlock, ok, err := lockGame([]string{name})
+	if !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	defer unlock()
+	t.Chdir(t.TempDir())
+	for _, command := range []string{name, filepath.Join(bin, name)} {
+		if again, ok, err := lockGame([]string{command}); ok || err != nil {
+			t.Error(command, ok, err)
+			if ok {
+				again()
+			}
+		}
 	}
 }

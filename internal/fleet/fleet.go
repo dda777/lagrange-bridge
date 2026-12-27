@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dda777/lagrange-bridge/internal/site"
 	"github.com/dda777/lagrange-bridge/internal/wallclock"
 )
 
@@ -23,6 +24,8 @@ const (
 
 	listEvery    = 5 * time.Second
 	listRetryMax = time.Minute
+	// refusedEvery is how often the log repeats that the api refuses the list.
+	refusedEvery = 5 * time.Minute
 	// defaultLinger is how long an account may be off the list, as while its
 	// bridge connects again, before its goroutine ends.
 	defaultLinger = 30 * time.Second
@@ -105,6 +108,7 @@ func (f *Fleet) Run(ctx context.Context) {
 	defer giveUp()
 
 	failures, full := 0, false
+	var refusedAt time.Time // when the log last said so
 	for ctx.Err() == nil {
 		f.lastRound.Store(f.Clock.Now().UnixMilli())
 		asked := f.Clock.Now()
@@ -113,7 +117,13 @@ func (f *Fleet) Run(ctx context.Context) {
 		switch {
 		case ctx.Err() != nil:
 		case err != nil:
-			if failures == 0 {
+			if status := site.StatusOf(err); status >= 400 && status < 500 {
+				// It does not end by itself, and the health check does not show it.
+				if refusedAt.IsZero() || asked.Sub(refusedAt) >= refusedEvery {
+					refusedAt = asked
+					f.Log.Error("the api refuses the list of accounts, no production runs until that is repaired: API_BRIDGE_ENGINE_SECRET must be the same for the api and the engine", "error", err.Error())
+				}
+			} else if failures == 0 {
 				f.Log.Warn("the list of accounts is not available, the running ones go on by themselves", "error", err.Error())
 			}
 			wait = backoff(listEvery, listRetryMax, failures)
@@ -122,7 +132,7 @@ func (f *Fleet) Run(ctx context.Context) {
 			if failures > 0 {
 				f.Log.Info("the list of accounts is available again")
 			}
-			failures = 0
+			failures, refusedAt = 0, time.Time{}
 			f.listed.Store(f.Clock.Now().UnixMilli())
 			if unread > 0 {
 				f.Log.Warn("rows of the list of accounts cannot be read", "rows", unread)

@@ -619,3 +619,24 @@ func TestAHoldGoesByTheMonotonicClock(t *testing.T) {
 		}
 	}
 }
+
+// The engine looks at the excluded modules too, but its list may be a few seconds
+// old, and a call of the site may have waited.
+func TestAnExcludedModuleIsRefusedRightBeforeTheAction(t *testing.T) {
+	for _, mode := range []string{site.ModeLocal, site.ModeServer} {
+		p := running() // It excludes module 9.
+		p.Mode = mode
+		r := newRig(p)
+		r.gate.Engine = mode
+		g := &game{reply: `{}`}
+		c := &Caller{Game: g, Gate: r.gate, Clock: r.clock}
+		for _, command := range []string{"start_job", "collect_output", "pause_job", "resume_job"} {
+			if _, err := c.Call(context.Background(), command, map[string]json.RawMessage{"module_id": json.RawMessage(`"9"`)}); !errors.Is(err, allow.ErrProduceOff) || len(g.calls) != 0 {
+				t.Errorf("%s, %s: %v %q", mode, command, err, g.calls)
+			}
+		}
+		if _, err := c.Call(context.Background(), "start_job", map[string]json.RawMessage{"module_id": json.RawMessage(`7`)}); err != nil {
+			t.Error(err)
+		}
+	}
+}

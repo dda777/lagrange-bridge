@@ -274,6 +274,8 @@ func (g *Gate) may(command, moduleID string) error {
 		return off("--only: the cargo is not stacked")
 	case moduleID != "" && len(g.Only) > 0 && !slices.Contains(g.Only, moduleID):
 		return off("the module is not among those of --only")
+	case moduleID != "" && slices.Contains(g.site.Excluded, moduleID):
+		return off("the module is excluded on the site")
 	}
 	return nil
 }

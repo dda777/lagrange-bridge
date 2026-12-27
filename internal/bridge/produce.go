@@ -18,8 +18,8 @@ import (
 // get_ship_state for the snapshot, more after a job has changed, and what the
 // work takes: up to 4 actions 15 s apart, each after a `control status`, a
 // list_recipes per recipe whose input changed, and a list_cargo per plan.
-// TestLocalEngineCallBudget measures 11 calls a minute while two long jobs run
-// and 23 with a short job every 46 s.
+// TestLocalEngineCallBudget measures it, from 11 calls a minute with two long jobs
+// to 44 with 60 recipes that wait; the README has the table.
 
 // engineReadingFor is how long the engine's reading stands for the bridge's own.
 const engineReadingFor = 20 * time.Second

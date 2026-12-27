@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -32,6 +33,10 @@ func lockDir() string {
 // game, which command names.
 func lockGame(command []string) (unlock func(), ok bool, err error) {
 	path := strings.Join(command, "\x00")
+	// As exec does: a bare name is looked for in PATH, not in the current folder.
+	if found, err := exec.LookPath(path); err == nil {
+		path = found
+	}
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}

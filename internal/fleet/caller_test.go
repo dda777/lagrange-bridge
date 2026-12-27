@@ -262,3 +262,15 @@ func TestNoProxyIsUsed(t *testing.T) {
 		t.Error("the environment may name a proxy", err)
 	}
 }
+
+// The api closes a connection after 5 s without a request. A call written into it
+// at that moment would have no outcome.
+func TestIdleConnectionsAreDroppedBeforeTheAPIDoes(t *testing.T) {
+	c, err := NewClient("http://api:8788", testSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.http.Transport.(*http.Transport).IdleConnTimeout; got <= 0 || got > 4*time.Second {
+		t.Error(got)
+	}
+}

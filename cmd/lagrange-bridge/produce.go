@@ -57,10 +57,12 @@ func runFlags(args []string, stderr io.Writer) (runOptions, error) {
 	return o, nil
 }
 
-// setUpProduction gives the loop what may act in the game. Without --produce
-// that is nothing: the gate stays shut and calls of the site are refused.
+// setUpProduction gives the loop its way to the game, exec, for its own readings
+// and for what may act. Without --produce nothing may: the gate stays shut and
+// calls of the site are refused.
 func setUpProduction(loop *bridge.Loop, o runOptions, dir string, exec gp.Exec, client *site.Client, source *auth.Source, j *journal.Journal) error {
-	loop.Clock = clock
+	loop.Clock, loop.GP = clock, exec
+	exec.Produce = o.produce // Not for the readings, which have their copy.
 	gate := &produce.Gate{Local: o.produce, Engine: o.engine, Only: o.only, Scope: source.Scope, Clock: clock}
 	caller := &produce.Caller{Game: exec, Gate: gate, Clock: clock}
 	feed := &produce.Feed{Clock: clock, Post: func(ctx context.Context, decisions []site.Decision) (int, error) {
