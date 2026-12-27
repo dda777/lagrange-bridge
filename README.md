@@ -435,6 +435,29 @@ is in every snapshot and grows with the number of modules and jobs.
 If the site refuses a gzipped snapshot (status 415), the bridge sends it once
 more uncompressed and stops compressing until you restart it.
 
+## The engine on the site
+
+`cmd/lagrange-engine` is not for pilots. It is the program that runs next to the
+site for those who left `--engine` at `server`: the same engine as in the bridge,
+one for each pilot, whose calls the bridges execute. It speaks only to
+`/bridge/engine/*` of the site's API, over plain HTTP inside a private network, and
+refuses a public address.
+
+- A call that may have reached the game counts as executed until the game shows
+  otherwise. The same recipe is not started again for 170 seconds and until three
+  readings in a row have shown the module free.
+- The state of each pilot is on the disk before a start is sent
+  (`accounts/<id>/engine.json`), so a killed engine does not start a job twice. A
+  state that cannot be read stops that pilot's production, and only his.
+- On SIGTERM nothing new begins, and an action that was sent has 20 seconds to be
+  answered.
+
+`lagrange-engine` without arguments lists its settings. I measured 1000 made-up
+accounts with short jobs and 100 KB of cargo each: 183 ticks a second, 53 MiB at
+the peak. Your numbers will differ.
+
+    ENGINE_LOAD=1 go test ./internal/fleet -run TestLoad -v
+
 ## Unlinking and removal
 
 1. In the site's Settings, under Linked programs, click Disconnect. A running
@@ -466,6 +489,7 @@ more uncompressed and stops compressing until you restart it.
 ## Building and tests
 
     go build ./cmd/lagrange-bridge
+    go build ./cmd/lagrange-engine
     go vet ./...
     go test ./...
 
