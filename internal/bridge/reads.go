@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/gp"
@@ -43,29 +44,39 @@ var advice = map[gp.ErrKind]string{
 func (l *Loop) read(ctx context.Context, command string) (gp.Reply, outcome) {
 	l.keepStatusFresh()
 	reply, err := l.GP.Call(ctx, command, nil)
+	return reply, l.classify(ctx, command, reply, err)
+}
+
+// classify tells what an answer to a reading means and notes it.
+func (l *Loop) classify(ctx context.Context, command string, reply gp.Reply, err error) outcome {
 	if ctx.Err() != nil {
-		return reply, readRefused
+		return readRefused
 	}
 	switch kind := gp.Kind(reply, err); kind {
 	case gp.OK:
-		return reply, readOK
+		return readOK
 	case gp.NoClient, gp.NoCharacter:
-		return reply, readClosed
+		return readClosed
 	case gp.NotPaired, gp.ScopeDenied, gp.ProtocolMismatch:
 		l.gameAfter = l.now().Add(blockedFor)
 		l.unreadable = true
-		l.setGame("cannot read the game: " + kind.String() + ", " + advice[kind])
-		return reply, readBlocked
+		what := advice[kind]
+		if l.Produce != nil && l.Produce.Gate.Local {
+			// Pairing without --produce would take the right to produce away.
+			what = strings.Replace(what, "`lagrange-bridge pair`", "`lagrange-bridge pair --produce`", 1)
+		}
+		l.setGame("cannot read the game: " + kind.String() + ", " + what)
+		return readBlocked
 	case gp.Pipe:
 		reason := gp.Reason(reply)
 		if err != nil {
 			reason = err.Error()
 		}
 		l.setGame("cannot read the game: " + reason)
-		return reply, readPipe
+		return readPipe
 	default:
 		l.setGame("the game refused " + command + ": " + gp.Reason(reply))
-		return reply, readRefused
+		return readRefused
 	}
 }
 
@@ -95,54 +106,14 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 	}
 	l.unreadable = false
 
-	reply, result := l.read(ctx, "list_industry")
-	var modules []observe.Module
-	var normalized []byte
-	if result == readOK {
-		var err error
-		if modules, err = observe.ParseIndustry(reply.Raw); err == nil {
-			normalized, err = normalizeIndustry(reply.Raw)
+	if !l.engineReads() {
+		reply, result := l.read(ctx, "list_industry")
+		if s, wait, ok := l.takeIndustry(ctx, reply, result); !ok {
+			return s, wait
 		}
-		if err != nil {
-			l.setGame("cannot read the game: " + err.Error())
-			result = readPipe
-		}
-	}
-	switch result {
-	case readClosed:
-		return l.closed(), closedEvery
-	case readBlocked:
-		l.stopEvents()
-		return l.lastReading(), closedEvery
-	case readPipe:
-		return l.lastReading(), min(closedEvery, l.backOff())
-	case readRefused:
-		// The game answered, so the pipe is fine. The next reading comes at the
-		// usual time.
-		l.backoff = 0
-		l.gameAfter = l.now().Add(max(l.poll, minPoll))
-		return l.lastReading(), closedEvery
 	}
 
-	now := l.now()
-	if l.game == gameClosed {
-		l.pushEvent(now, "game_opened", nil)
-	}
-	l.game = gameOpen
-	events := observe.Diff(l.modules, modules, now)
-	l.modules = modules
-	for _, e := range events {
-		l.pushEvent(e.At, e.Kind, e.Data)
-		if e.Kind != observe.ModuleOffline {
-			l.cargoRead = time.Time{}
-		}
-	}
-	l.eventsCount()
-	l.startEvents(ctx)
-	at := now.UnixMilli()
-	l.industry, l.industryAt = normalized, &at
-
-	result = readOK
+	now, result := l.now(), readOK
 	if l.cargoRead.IsZero() || !now.Before(l.cargoRead.Add(cargoEvery)) {
 		result = l.readCargoAndShip(ctx)
 	}
@@ -166,6 +137,57 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 		l.backoff = 0
 	}
 	return l.lastReading(), wait
+}
+
+// takeIndustry takes over a reading of the industry, the bridge's own or the
+// engine's. Unless it is a good one, ok is false and the rest is for this cycle.
+func (l *Loop) takeIndustry(ctx context.Context, reply gp.Reply, result outcome) (s *site.Snapshot, wait time.Duration, ok bool) {
+	var modules []observe.Module
+	var normalized []byte
+	if result == readOK {
+		var err error
+		if modules, err = observe.ParseIndustry(reply.Raw); err == nil {
+			normalized, err = normalizeIndustry(reply.Raw)
+		}
+		if err != nil {
+			l.setGame("cannot read the game: " + err.Error())
+			result = readPipe
+		}
+	}
+	switch result {
+	case readClosed:
+		return l.closed(), closedEvery, false
+	case readBlocked:
+		l.stopEvents()
+		return l.lastReading(), closedEvery, false
+	case readPipe:
+		return l.lastReading(), min(closedEvery, l.backOff()), false
+	case readRefused:
+		// The game answered, so the pipe is fine. The next reading comes at the
+		// usual time.
+		l.backoff = 0
+		l.gameAfter = l.now().Add(max(l.poll, minPoll))
+		return l.lastReading(), closedEvery, false
+	}
+
+	now := l.now()
+	if l.game == gameClosed {
+		l.pushEvent(now, "game_opened", nil)
+	}
+	l.game = gameOpen
+	events := observe.Diff(l.modules, modules, now)
+	l.modules = modules
+	for _, e := range events {
+		l.pushEvent(e.At, e.Kind, e.Data)
+		if e.Kind != observe.ModuleOffline {
+			l.cargoRead = time.Time{}
+		}
+	}
+	l.eventsCount()
+	l.startEvents(ctx)
+	at := now.UnixMilli()
+	l.industry, l.industryAt = normalized, &at
+	return nil, 0, true
 }
 
 // lastReading is the snapshot of what was read last, each part with the time it

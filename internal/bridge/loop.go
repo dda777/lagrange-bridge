@@ -1,5 +1,6 @@
-// Package bridge is the read-only main loop: it reads the game, derives events,
-// sends snapshots to the site and listens to the site's event stream.
+// Package bridge is the main loop: it reads the game, derives events, sends
+// snapshots to the site and listens to the site's event stream. By itself it only
+// reads the game; what may act is in produce.go.
 package bridge
 
 import (
@@ -11,6 +12,8 @@ import (
 	"github.com/dda777/lagrange-bridge/internal/gp"
 	"github.com/dda777/lagrange-bridge/internal/journal"
 	"github.com/dda777/lagrange-bridge/internal/observe"
+	"github.com/dda777/lagrange-bridge/internal/produce"
+	"github.com/dda777/lagrange-bridge/internal/remote"
 	"github.com/dda777/lagrange-bridge/internal/site"
 	"github.com/dda777/lagrange-bridge/internal/wallclock"
 )
@@ -94,6 +97,10 @@ type Loop struct {
 	// StateDir gets status.json.
 	StateDir string
 	Version  string
+	// Produce is what may act in the game; nil means the bridge only reads.
+	Produce *produce.Unit
+	// Calls takes the calls the site's server sends; nil means they are ignored.
+	Calls *remote.Calls
 
 	// The state below belongs to the goroutine of Run.
 	nextTick time.Time
@@ -132,6 +139,8 @@ type Loop struct {
 	// cargoNotes are the latest notes about the cargo, by kind.
 	cargoNotes [cargoNoteKinds]string
 	queue      []site.Event
+	// engineRead is when the engine last read the industry.
+	engineRead time.Time
 
 	gameEvents    <-chan gp.Event
 	eventsCancel  context.CancelFunc
@@ -182,7 +191,11 @@ func (l *Loop) Run(parent context.Context) (err error) {
 	}
 	wake := make(chan struct{}, 1)
 	streamDone := make(chan struct{})
+	l.prepare()
 	l.writeStatus(true)
+	if l.Calls != nil {
+		l.Calls.Start(ctx)
+	}
 	go func() {
 		defer close(streamDone)
 		l.follow(ctx, wake, stop)
@@ -191,10 +204,15 @@ func (l *Loop) Run(parent context.Context) (err error) {
 		stop(nil)
 		l.stopEvents()
 		<-streamDone
+		if l.Calls != nil {
+			l.Calls.Wait()
+		}
 		l.stopped(err)
 	}()
 
 	for first := true; ; {
+		l.serve(ctx)
+		l.work(ctx)
 		if !l.now().Before(l.nextTick) {
 			if err := l.tick(ctx); err != nil && ctx.Err() == nil {
 				return err
@@ -206,11 +224,17 @@ func (l *Loop) Run(parent context.Context) (err error) {
 		// The result of the first cycle is not held back by the write at start.
 		l.writeStatus(first)
 		first = false
-		timer := l.clock().NewTimer(min(l.nextTick.Sub(l.now()), wakeAtLeast))
+		next := l.nextTick
+		if at, ok := l.nextWork(); ok && at.Before(next) {
+			next = at
+		}
+		timer := l.clock().NewTimer(min(next.Sub(l.now()), wakeAtLeast))
 		select {
 		case <-ctx.Done():
 		case <-wake:
 			l.polled()
+		case call := <-l.calls():
+			l.execute(ctx, call)
 		case event, ok := <-l.gameEvents:
 			if ok {
 				l.gameEvent(event)
@@ -264,6 +288,9 @@ func (l *Loop) tick(ctx context.Context) error {
 		return nil
 	}
 	err := l.post(ctx, *snapshot)
+	if err == nil {
+		l.tell(ctx)
+	}
 	// Zero is the usual interval, which the reply to the post may have changed.
 	if wait == 0 {
 		wait = max(l.poll, minPoll)

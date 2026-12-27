@@ -1,0 +1,424 @@
+package produce
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dda777/lagrange-bridge/internal/allow"
+	"github.com/dda777/lagrange-bridge/internal/engine"
+	"github.com/dda777/lagrange-bridge/internal/gp"
+	"github.com/dda777/lagrange-bridge/internal/site"
+	"github.com/dda777/lagrange-bridge/internal/wallclock/clocktest"
+)
+
+func running() *site.Production {
+	return &site.Production{State: "running", Mode: "local", Goal: "g", Excluded: []string{"9"}, Resume: 2}
+}
+
+type rig struct {
+	clock *clocktest.Clock
+	gate  *Gate
+	scope []string
+	fail  error
+}
+
+func newRig(p *site.Production) *rig {
+	r := &rig{clock: clocktest.New(), scope: []string{"bridge:read", "bridge:produce"}}
+	r.gate = &Gate{Local: true, Engine: site.ModeLocal, Clock: r.clock, Scope: func() ([]string, error) { return r.scope, r.fail }}
+	r.gate.CheckLink(0)
+	r.gate.Heard(p)
+	return r
+}
+
+func TestEveryLayerMustHold(t *testing.T) {
+	const idle, paused, run = engine.StateIdle, engine.StatePaused, engine.StateRunning
+	for name, c := range map[string]struct {
+		change                func(r *rig)
+		state                 string
+		plans, start, collect bool
+	}{
+		"all hold":                {func(*rig) {}, run, true, true, true},
+		"no local switch":         {func(r *rig) { r.gate.Local = false }, idle, false, false, false},
+		"no right in the link":    {func(r *rig) { r.scope = r.scope[:1]; r.gate.CheckLink(0) }, idle, false, false, false},
+		"link not readable":       {func(r *rig) { r.fail = errors.New("x"); r.gate.CheckLink(0) }, idle, false, false, false},
+		"site silent since start": {func(r *rig) { r.gate.site = nil }, idle, false, false, false},
+		"site says nothing of it": {func(r *rig) { r.gate.Heard(nil) }, idle, false, false, false},
+		"site idle":               {func(r *rig) { r.gate.site.State = "idle" }, idle, false, false, false},
+		"site in a new state":     {func(r *rig) { r.gate.site.State = "turbo" }, idle, false, false, false},
+		"site paused":             {func(r *rig) { r.gate.site.State = "paused" }, paused, false, false, false},
+		"engine on the site":      {func(r *rig) { r.gate.site.Mode = "server" }, idle, false, false, false},
+		"mode unknown":            {func(r *rig) { r.gate.site.Mode = "" }, idle, false, false, false},
+		"saved state damaged":     {func(r *rig) { r.gate.Broken = "x" }, idle, false, false, false},
+		"scope denied":            {func(r *rig) { r.gate.deny() }, paused, false, false, false},
+		"plan refused":            {func(r *rig) { r.gate.halt() }, paused, false, false, false},
+		"no goal":                 {func(r *rig) { r.gate.site.Goal = "" }, run, false, false, true},
+		"site silent for 2 min":   {func(r *rig) { r.clock.Advance(SiteSilence) }, run, false, false, true},
+		"site silent for less":    {func(r *rig) { r.clock.Advance(SiteSilence - time.Second) }, run, true, true, true},
+		"paused, then silent": {func(r *rig) {
+			r.gate.site.State = "paused"
+			r.clock.Advance(time.Hour)
+		}, paused, false, false, false},
+	} {
+		r := newRig(running())
+		c.change(r)
+		control := r.gate.Control()
+		if control.State != c.state || (control.Goal != "") != c.plans {
+			t.Errorf("%s: %+v", name, control)
+		}
+		if (r.gate.may("start_job", "7") == nil) != c.start || (r.gate.may("collect_output", "7") == nil) != c.collect || (r.gate.may("stack_all", "") == nil) != c.start {
+			t.Errorf("%s: %v", name, r.gate.may("start_job", "7"))
+		}
+		if err := r.gate.may("start_job", "7"); err != nil && !errors.Is(err, allow.ErrProduceOff) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if status := r.gate.status(); (status.Engine == "producing") != c.start {
+			t.Errorf("%s: %+v", name, status)
+		}
+	}
+	c := newRig(running()).gate.Control()
+	if !reflect.DeepEqual(c.Excluded, map[string]bool{"9": true}) || c.Resume != 2 || c.Goal != "g" {
+		t.Errorf("%+v", c)
+	}
+}
+
+func TestDeniedScopeEndsWithContinue(t *testing.T) {
+	for name, c := range map[string]struct {
+		next []*site.Production
+		on   bool
+	}{
+		"nothing new":  {[]*site.Production{running()}, false},
+		"continue":     {[]*site.Production{{State: "running", Mode: "local", Goal: "g", Resume: 3}}, true},
+		"started anew": {[]*site.Production{{State: "idle", Mode: "local", Goal: "g", Resume: 2}, running()}, true},
+	} {
+		r := newRig(running())
+		r.gate.deny()
+		for _, p := range c.next {
+			r.gate.Heard(p)
+		}
+		if (r.gate.may("start_job", "7") == nil) != c.on {
+			t.Errorf("%s: %+v", name, r.gate.verdict())
+		}
+	}
+}
+
+func TestOnlyLimitsTheModules(t *testing.T) {
+	r := newRig(running())
+	r.gate.Only = []string{"7", "8"}
+	for id, ok := range map[string]bool{"7": true, "8": true, "5": false, "": true} {
+		for _, command := range []string{"start_job", "collect_output"} {
+			if (r.gate.may(command, id) == nil) != ok {
+				t.Errorf("%s %q", command, id)
+			}
+		}
+	}
+	for in, want := range map[string][]string{"": nil, "7": {"7"}, "7, 8": {"7", "8"}} {
+		if got, err := ParseOnly(in); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: %q %v", in, got, err)
+		}
+	}
+	for _, in := range []string{",", "7,", "x", "7;8", "-1"} {
+		if _, err := ParseOnly(in); err == nil {
+			t.Errorf("%q was taken", in)
+		}
+	}
+}
+
+func TestServeCallsOfTheSite(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		change     func(r *rig)
+		read, make bool
+	}{
+		"runs on the site":     {func(*rig) {}, true, true},
+		"not heard of yet":     {func(r *rig) { r.gate.site = nil }, true, false},
+		"paused":               {func(r *rig) { r.gate.site.State = "paused" }, true, false},
+		"engine here":          {func(r *rig) { r.gate.Engine = site.ModeLocal }, false, false},
+		"site in local mode":   {func(r *rig) { r.gate.site.Mode = "local" }, true, false},
+		"off here":             {func(r *rig) { r.gate.Local = false }, false, false},
+		"no right in the link": {func(r *rig) { r.scope = nil; r.gate.CheckLink(0) }, false, false},
+		"scope denied":         {func(r *rig) { r.gate.deny() }, true, false},
+		"site silent":          {func(r *rig) { r.clock.Advance(SiteSilence) }, true, false},
+	} {
+		p := running()
+		p.Mode = site.ModeServer
+		r := newRig(p)
+		r.gate.Engine = site.ModeServer
+		c.change(r)
+		if got := r.gate.Serve(ctx, "list_industry") == nil; got != c.read {
+			t.Errorf("%s: read %v", name, got)
+		}
+		for _, command := range []string{"start_job", "collect_output", "stack_all"} {
+			if got := r.gate.Serve(ctx, command) == nil; got != c.make {
+				t.Errorf("%s: %s %v", name, command, got)
+			}
+		}
+	}
+}
+
+type game struct {
+	reply string
+	err   error
+	calls []string
+}
+
+func (g *game) Call(_ context.Context, command string, _ map[string]json.RawMessage) (gp.Reply, error) {
+	g.calls = append(g.calls, command)
+	return gp.Reply{Raw: json.RawMessage(g.reply)}, g.err
+}
+
+func TestCallerChecksRightBeforeTheAction(t *testing.T) {
+	r := newRig(running())
+	g := &game{reply: `{"job_id":1}`}
+	c := &Caller{Game: g, Gate: r.gate, Clock: r.clock}
+	args := map[string]json.RawMessage{"module_id": json.RawMessage(`7`)}
+	if _, err := c.Call(context.Background(), "start_job", args); err != nil || r.gate.status().Pairing != "ok" {
+		t.Error(err)
+	}
+	// The pilot linked again without production a moment ago.
+	r.scope = r.scope[:1]
+	reply, err := c.Call(context.Background(), "start_job", args)
+	if gp.Kind(reply, err) != gp.NotSent || len(g.calls) != 1 {
+		t.Error(err, g.calls)
+	}
+	if _, err := c.Call(context.Background(), "list_industry", nil); err != nil || c.reading == nil || c.silent {
+		t.Error("a reading was not taken")
+	}
+	r.scope = append(r.scope, "bridge:produce")
+	g.reply = `{"code":"scope_denied"}`
+	_, _ = c.Call(context.Background(), "stack_all", nil)
+	if _, err := c.Call(context.Background(), "start_job", args); gp.Kind(gp.Reply{}, err) != gp.NotSent || len(g.calls) != 3 || !strings.HasPrefix(r.gate.status().Pairing, "refused") {
+		t.Error(err, g.calls)
+	}
+}
+
+func TestPlanner(t *testing.T) {
+	ctx := context.Background()
+	golden, err := os.ReadFile("../engine/testdata/engine-plan.golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(running())
+	asked := 0
+	var reply json.RawMessage
+	var fail error
+	p := &Planner{Gate: r.gate, Ask: func(_ context.Context, cargo, industry json.RawMessage) (json.RawMessage, error) {
+		asked++
+		if string(cargo) != `{"c":1}` || string(industry) != `{"i":1}` {
+			t.Errorf("%s %s", cargo, industry)
+		}
+		return reply, fail
+	}}
+	plan := func() (engine.Plan, error) {
+		return p.Plan(ctx, json.RawMessage(`{"c":1}`), json.RawMessage(`{"i":1}`))
+	}
+
+	reply = golden
+	// The goal of the plan is newer than the last word of the site.
+	if got, err := plan(); err != nil || len(got.Steps) != 4 || r.gate.Control().Goal != "1700000000000" {
+		t.Errorf("%+v %v", got, err)
+	}
+	fail = &site.APIError{Status: 503}
+	if _, err := plan(); err == nil || r.gate.Control().Goal == "" {
+		t.Error("an error of the site is not an answer", err)
+	}
+	fail = &site.APIError{Status: 409, Code: "not_running"}
+	before := asked
+	for range 3 {
+		if _, err := plan(); err == nil {
+			t.Error("a plan although nothing runs")
+		}
+	}
+	if asked != before+1 || r.gate.Control().State != engine.StatePaused {
+		t.Errorf("asked %d times", asked-before)
+	}
+	if !r.gate.Heard(running()) || r.gate.Control().State != engine.StateRunning {
+		t.Error("the site's next word does not count")
+	}
+	fail = &site.APIError{Status: 404, Code: "no_draft"}
+	if got, err := plan(); err != nil || !got.Incomplete || len(got.Steps) != 0 || r.gate.Control().Goal != "" {
+		t.Errorf("%+v %v", got, err)
+	}
+	r.gate.Heard(running())
+	fail = &site.APIError{Status: 404, Code: "not_found"}
+	if _, err := plan(); err == nil || r.gate.Control().Goal == "" {
+		t.Error("a site without the route is not an empty planner")
+	}
+}
+
+func TestFeed(t *testing.T) {
+	clock := clocktest.New()
+	var batches [][]site.Decision
+	var fail error
+	var notes []string
+	f := &Feed{Clock: clock, Note: func(s string) { notes = append(notes, s) }, Post: func(_ context.Context, d []site.Decision) error {
+		batches = append(batches, d)
+		return fail
+	}}
+	flush := func() { f.Flush(context.Background()) }
+	flush()
+	f.Add(engine.Decision{Kind: "started", ModuleID: "7", Recipe: strings.Repeat("я", 300), Runs: 2, Text: strings.Repeat("ю", 300)})
+	f.Add(engine.Decision{Kind: "errors", ModuleID: "x", Runs: -1, Text: "a"})
+	flush()
+	if len(batches) != 1 || len(batches[0]) != 2 {
+		t.Fatalf("%+v", batches)
+	}
+	d := batches[0][0]
+	if d.At != clock.Now().UnixMilli() || d.ModuleID != "7" || d.Runs != 2 || len([]rune(d.Text)) != 200 || len([]rune(d.Recipe)) != 200 {
+		t.Errorf("%+v", d)
+	}
+	if d := batches[0][1]; d.ModuleID != "" || d.Runs != 0 {
+		t.Errorf("%+v", d)
+	}
+
+	for i := range 260 {
+		f.Add(engine.Decision{Kind: "started", Text: fmt.Sprint(i)})
+	}
+	flush()
+	if len(batches) != 1 {
+		t.Error("two posts within 10 s")
+	}
+	clock.Advance(flushEvery)
+	fail = &site.NetworkError{Err: errors.New("x")}
+	flush()
+	fail = nil
+	clock.Advance(flushEvery)
+	flush()
+	if a, b := batches[1], batches[2]; len(a) != 50 || a[0].Text != "60" || !reflect.DeepEqual(a, b) {
+		t.Errorf("the oldest are dropped, a lost batch is sent again: %q %q", a[0].Text, b[0].Text)
+	}
+	clock.Advance(flushEvery)
+	fail = &site.APIError{Status: 429}
+	flush()
+	clock.Advance(flushEvery)
+	flush()
+	if len(batches) != 4 {
+		t.Error("asked again within a minute after 429")
+	}
+	clock.Advance(busyFor)
+	fail = &site.APIError{Status: 400}
+	flush()
+	fail = nil
+	clock.Advance(flushEvery)
+	flush()
+	if last := batches[len(batches)-1]; last[0].Text != "160" {
+		t.Errorf("a batch the site will never take blocks the rest: %q", last[0].Text)
+	}
+	if len(notes) != 263 || f.last.Text != "259" {
+		t.Error(len(notes), f.last)
+	}
+}
+
+func TestStateFile(t *testing.T) {
+	dir := t.TempDir()
+	f := NewStateFile(dir)
+	if s, err := f.Load(); err != nil || s.Version != 0 {
+		t.Error(s, err)
+	}
+	at := time.Unix(1_700_000_000, 0).UTC()
+	want := engine.State{Version: engine.StateVersion, Own: map[string]string{"7": "5"}, Acted: at, Goal: "g", Resume: 3,
+		Unconfirmed: map[string][]engine.Attempt{"7": {{RecipeID: "1", Runs: 2, At: at, Lost: true}}},
+		Jobs:        map[string]engine.KnownJob{"7": {JobID: "5", Entry: json.RawMessage(`{"module_id":7}`), Due: at}}}
+	if err := f.Save(want); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.Load(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v %v", got, err)
+	}
+	path := filepath.Join(dir, "engine.json")
+	for _, damaged := range []string{"", "{", "{}", "[]", `{"Version":99}`} {
+		os.WriteFile(path, []byte(damaged), 0o600)
+		if _, err := f.Load(); err == nil || !strings.Contains(err.Error(), "delete "+path) {
+			t.Errorf("%q: %v", damaged, err)
+		}
+	}
+	if NewStateFile(filepath.Join(path, "x")).Save(want) == nil {
+		t.Error("a failed write went unnoticed")
+	}
+}
+
+func TestControllerIDIsStable(t *testing.T) {
+	dir := t.TempDir()
+	first, err := ControllerID(dir)
+	again, _ := ControllerID(dir)
+	other, _ := ControllerID(t.TempDir())
+	if err != nil || first != again || first == other || !controllerForm.MatchString(first) {
+		t.Error(first, again, other, err)
+	}
+}
+
+func TestWriter(t *testing.T) {
+	ctx := context.Background()
+	var asked []string
+	var reply string
+	var fail error
+	w := &Writer{ID: "lagrange-bridge-0", Control: func(_ context.Context, subcommand, id string) (gp.Reply, error) {
+		asked = append(asked, subcommand+" "+id)
+		return gp.Reply{Raw: json.RawMessage(reply)}, fail
+	}}
+	reply = `{"draining":false,"required":true,"writer":null}`
+	if s, err := w.Status(ctx); err != nil || !s.Required || s.Draining {
+		t.Error(s, err)
+	}
+	for _, reply = range []string{`{}`, `{"required":false}`, `{"required":"no","draining":false}`, `{"code":"pipe_error"}`} {
+		if _, err := w.Status(ctx); err == nil {
+			t.Errorf("%s was taken for a status", reply)
+		}
+	}
+	reply = `{"data":{"code":"game_error","detail":{"reason":"held"}}}`
+	if err := w.Claim(ctx); !errors.Is(err, engine.ErrWriterBusy) || w.held {
+		t.Error(err)
+	}
+	reply, fail = ``, gp.ErrTimeout
+	if err := w.Claim(ctx); err == nil || errors.Is(err, engine.ErrWriterBusy) {
+		t.Error("the claim may be held:", err)
+	}
+	reply, fail = `{}`, nil
+	if err := w.Claim(ctx); err != nil || !w.held || w.carry(ctx) == ctx {
+		t.Error(err)
+	}
+	if err := w.Release(ctx); err != nil || w.held || w.carry(ctx) != ctx {
+		t.Error(err)
+	}
+	if asked[0] != "status lagrange-bridge-0" || asked[len(asked)-1] != "release lagrange-bridge-0" {
+		t.Errorf("%q", asked)
+	}
+}
+
+func TestStopsAreToldOnce(t *testing.T) {
+	r := newRig(running())
+	var notes []string
+	u := &Unit{Gate: r.gate, Feed: &Feed{Clock: r.clock, Note: func(s string) { notes = append(notes, s) }}}
+	report := func() { u.Report(); u.Report() }
+	report()
+	r.clock.Advance(SiteSilence)
+	report()
+	r.gate.Heard(running())
+	report()
+	server := running()
+	server.Mode = "server"
+	r.gate.Heard(server)
+	report()
+	r.gate.Heard(&site.Production{State: "idle", Mode: "server"})
+	report()
+	want := []string{"no_plan, the site has not answered", "goes on", "errors, the site is set to run the engine itself"}
+	if len(notes) != len(want) {
+		t.Fatalf("%q", notes)
+	}
+	for i := range want {
+		if !strings.HasPrefix(notes[i], want[i]) {
+			t.Errorf("%q", notes[i])
+		}
+	}
+	if len(u.Feed.queue) != 2 || u.Status().Last == nil {
+		t.Errorf("%+v", u.Feed.queue)
+	}
+}

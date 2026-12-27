@@ -131,6 +131,13 @@ func (l *Loop) connect(ctx context.Context, token string, wake chan<- struct{}) 
 			switch e.Name {
 			case "hello":
 				c.hello = true
+				if l.Calls != nil {
+					l.Calls.Hello(e.Data, opened)
+				}
+			case "call":
+				if l.Calls != nil {
+					l.Calls.Accept(e)
+				}
 			case "poll":
 				select {
 				case wake <- struct{}{}:

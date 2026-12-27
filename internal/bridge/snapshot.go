@@ -21,10 +21,14 @@ const (
 
 // heartbeat is the snapshot without anything read from the game.
 func (l *Loop) heartbeat() *site.Snapshot {
+	engine := "none"
+	if l.Produce != nil {
+		engine = l.Produce.Name()
+	}
 	return &site.Snapshot{
 		V:      1,
 		At:     l.now().UnixMilli(),
-		Bridge: site.Bridge{Version: truncate(l.Version, maxVersion), Platform: runtime.GOOS + "/" + runtime.GOARCH, Engine: "none"},
+		Bridge: site.Bridge{Version: truncate(l.Version, maxVersion), Platform: runtime.GOOS + "/" + runtime.GOARCH, Engine: engine},
 		Game:   "closed",
 		Events: []site.Event{},
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/dda777/lagrange-bridge/internal/auth"
 	"github.com/dda777/lagrange-bridge/internal/journal"
+	"github.com/dda777/lagrange-bridge/internal/produce"
 )
 
 const (
@@ -28,6 +29,8 @@ type Status struct {
 	Version    string     `json:"version"`
 	// Events says whether game events are flowing; nil means not subscribed.
 	Events *EventsStatus `json:"events,omitempty"`
+	// Production says what the bridge may do in the game; nil means only read.
+	Production *produce.Status `json:"production,omitempty"`
 	// Stopped is set by the last write of a bridge that ends.
 	Stopped bool `json:"stopped,omitempty"`
 }
@@ -99,6 +102,9 @@ func (l *Loop) writeStatus(force bool) {
 	}
 	if s.Game == "" {
 		s.Game = "starting"
+	}
+	if l.Produce != nil {
+		s.Production = l.Produce.Status()
 	}
 	// Added here, as every post to the site sets the last error anew.
 	if s.LastError == "" && l.eventsFails >= eventsTries && s.Events != nil && s.Events.State == eventsUnavailable {
