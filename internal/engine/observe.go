@@ -98,6 +98,10 @@ func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 	for _, m := range modules {
 		id, _ := idText(m["module_id"])
 		listed[id] = true
+		m, err := e.withJob(m, id)
+		if err != nil {
+			return nil, err
+		}
 		if e.allowed.bars(id) {
 			if job := m["job"]; len(job) == 0 || string(job) == "null" {
 				continue
@@ -126,6 +130,12 @@ func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 // collected, a new one is either a start that brought no answer or foreign.
 func (e *Engine) account(modules []module, now time.Time) {
 	for _, m := range modules {
+		if m.Job == nil && e.absent(m.ID, now) {
+			delete(e.free, m.ID)
+			delete(e.startable, m.ID)
+			continue
+		}
+		delete(e.lacking, m.ID)
 		if was, ok := e.seen[m.ID]; ok && (m.Job == nil || m.Job.ID != was.ID) {
 			e.gone(m.ID, was, now)
 		}
@@ -140,6 +150,10 @@ func (e *Engine) account(modules []module, now time.Time) {
 		delete(e.startable, m.ID)
 		if !e.owns(m) {
 			e.meet(m, now)
+		} else if _, kept := e.jobs[m.ID]; !kept {
+			// It counted as gone, and the plan may have its work in it again.
+			e.take(m.ID, m.Job.RecipeID, m.Job.Runs)
+			e.replanDue = true
 		}
 		if e.owns(m) {
 			e.know(m, now)
@@ -201,7 +215,7 @@ func (e *Engine) gone(moduleID string, was seenJob, now time.Time) {
 	e.cargoVersion++
 	switch {
 	case was.ID == "" || e.own[moduleID] != was.ID:
-	case was.State == jobReady || !now.Before(was.due()):
+	case was.State == jobReady || was.State != jobPaused && !now.Before(was.due()):
 		if e.lostCollect[moduleID] == was.ID {
 			e.answered("collect_output")
 		}

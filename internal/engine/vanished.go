@@ -13,6 +13,8 @@ import (
 const (
 	// DefaultOutOfSightFor: see Config.
 	DefaultOutOfSightFor = 30 * time.Minute
+	// DefaultGoneAfter: see Config.
+	DefaultGoneAfter = 3
 	// dueDrift is the change of a finish time worth saving.
 	dueDrift = time.Minute
 )

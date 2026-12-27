@@ -125,6 +125,11 @@ type Config struct {
 	// is later. For such a start the time its job takes, if known, is added.
 	// DefaultOutOfSightFor if not set, and at least UnconfirmedFor.
 	OutOfSightFor time.Duration
+	// GoneAfter is how many good readings in a row must show a module of ours
+	// without its unfinished job before the job counts as cancelled. As many
+	// readings without a module are needed to give up what is in it.
+	// DefaultGoneAfter if not set.
+	GoneAfter int
 	// MaxLostActions is how many calls of one command (start_job, collect_output
 	// or stack_all) in a row may bring no answer before that command stops for
 	// LostActionsPause. A change of Control.Goal or Control.Resume ends the stop
@@ -166,6 +171,7 @@ type Engine struct {
 	unconfirmed  map[string][]Attempt
 	jobs         map[string]KnownJob // ours, not collected yet
 	missingSince map[string]time.Time
+	lacking      map[string]int  // readings in a row without our job in its module
 	restored     bool            // no reading since Restore
 	wasIdle      bool            // not running all the time since the last good reading
 	wasExcluded  map[string]bool // at some moment since then, for modules with attempts
@@ -250,6 +256,7 @@ func (e *Engine) init() {
 	e.unconfirmed = map[string][]Attempt{}
 	e.jobs = map[string]KnownJob{}
 	e.missingSince = map[string]time.Time{}
+	e.lacking = map[string]int{}
 	e.wasExcluded = map[string]bool{}
 	e.checks = map[checkKey]check{}
 	e.memos = map[stepKey]*memo{}

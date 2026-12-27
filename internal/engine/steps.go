@@ -86,7 +86,7 @@ func (e *Engine) work(ctx context.Context, modules []module, now time.Time, aiml
 		at := (first + i) % len(modules)
 		m, before, again := modules[at], e.acted, false
 		switch {
-		case e.allowed.bars(m.ID):
+		case e.allowed.bars(m.ID), e.lacking[m.ID] > 0:
 		case m.Job != nil:
 			if !e.stopped("collect_output", now) && e.owns(m) && m.Job.State == jobReady && !now.Before(e.collectAfter[m.ID]) {
 				again = e.collect(ctx, m, now)
