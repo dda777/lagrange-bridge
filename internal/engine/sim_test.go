@@ -45,12 +45,14 @@ type simJob struct {
 	sent       time.Time // when the engine asked for it
 	givenUp    bool
 	excused    bool // the engine may have its work done again
+	unseen     bool // its start was lost, and then its module went away
 }
 
 type simModule struct {
 	id     string
 	job    *simJob
 	hidden time.Time // not listed until then
+	missed time.Time // the first reading without it, or the first unknown_module; zero if it is listed
 	awayAt time.Time // when the engine last was not running, or not allowed here
 }
 
@@ -64,7 +66,8 @@ type simLate struct {
 type simStats struct {
 	starts, lostRun, lostNever, lateRun, lostCollects, refusals, busy  int
 	crashes, restarts, jumps, outages, pilotJobs, orphans, ticks, done int
-	vanished, gone, forfeited                                          int
+	vanished, gone, forfeited, flickers, longReady                     int
+	unknownCollects, unknownStarts, lostAway, lostBack, lostForfeited  int
 }
 
 type sim struct {
@@ -122,6 +125,7 @@ func (s *sim) module(id string) *simModule {
 }
 
 func (s *sim) execute(m *simModule, recipe string, runs int, sent time.Time) string {
+	s.checkHidden() // The tick of this start may have given up another job.
 	s.jobs++
 	m.job = &simJob{id: fmt.Sprint(5000 + s.jobs), recipe: recipe, runs: runs, end: s.time.Add(s.between(5, 600)), mine: true, sent: sent}
 	s.spent[recipe] += runs
@@ -176,6 +180,15 @@ func (s *sim) Call(_ context.Context, command string, args map[string]json.RawMe
 	if raw, ok := args["module_id"]; ok && s.control.Excluded[string(raw)] && class == allow.Produce {
 		s.fatalf("%s in the excluded module %s", command, raw)
 	}
+	if raw, ok := args["module_id"]; ok {
+		m := s.module(string(raw))
+		if !m.missed.IsZero() {
+			s.fatalf("%s in module %s, which is not there", command, m.id)
+		}
+		if command != "list_recipes" && s.chance(0.03) {
+			s.flicker(m)
+		}
+	}
 	s.pass(s.between(0, 3))
 	if s.time.Before(s.outage) || s.chance(0.02) {
 		s.pass(s.between(5, 60))
@@ -185,14 +198,40 @@ func (s *sim) Call(_ context.Context, command string, args map[string]json.RawMe
 	return gp.Reply{Raw: json.RawMessage(raw)}, err
 }
 
+// flicker hides a module for one reading or a few, and now and then for longer
+// than the engine waits.
+func (s *sim) flicker(m *simModule) {
+	s.stats.flickers++
+	m.hidden = s.time.Add(s.between(4, 12))
+	if s.rnd.Intn(3) == 0 {
+		m.hidden = s.time.Add(s.between(12, 3000))
+	}
+}
+
 func (s *sim) answer(command string, args map[string]json.RawMessage) (string, error) {
+	if raw, ok := args["module_id"]; ok {
+		if m := s.module(string(raw)); s.hidden(m) {
+			switch command {
+			case "collect_output":
+				s.stats.unknownCollects++
+			case "start_job":
+				s.stats.unknownStarts++
+			}
+			m.missed = s.time
+			return gameError("unknown_module", ""), nil
+		}
+	}
 	switch command {
 	case "list_industry":
 		var rows []string
 		for _, m := range s.modules {
 			if s.hidden(m) {
+				if m.missed.IsZero() {
+					m.missed = s.time
+				}
 				continue
 			}
+			m.missed = time.Time{}
 			rows = append(rows, fmt.Sprintf(`{"module_id":%s,"name":"Printer","online":%v,"job":%s}`, m.id, !s.chance(0.01), s.jobJSON(m.job)))
 		}
 		return `{"modules":[` + strings.Join(rows, ",") + `]}`, nil
@@ -227,9 +266,6 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 
 func (s *sim) start(id, recipe string, runs int, withItems bool) (string, error) {
 	m := s.module(id)
-	if s.hidden(m) {
-		return gameError("unknown_module", ""), nil
-	}
 	s.stats.starts++
 	if m.job != nil {
 		s.stats.busy++
@@ -248,9 +284,15 @@ func (s *sim) start(id, recipe string, runs int, withItems bool) (string, error)
 			panic(simCrash{})
 		}
 		s.stats.lostRun++
+		if s.chance(0.15) {
+			s.flicker(m)
+		}
 		s.pass(s.between(5, 60))
 		return "", gp.ErrTimeout
 	case s.chance(0.12):
+		if s.chance(0.15) {
+			s.flicker(m)
+		}
 		if s.mode.late > 0 && s.chance(0.7) {
 			s.late = append(s.late, simLate{s.time.Add(time.Duration(s.rnd.Int63n(int64(s.mode.late)))), s.time, id, recipe, runs})
 			return "", gp.ErrOutcomeUnknown
@@ -449,6 +491,13 @@ func (s *sim) disturb() {
 				m.hidden = s.time.Add(100 * 365 * 24 * time.Hour)
 			}
 		}
+		longReady := m.job != nil && !m.job.pilot && s.time.Sub(m.job.end) > DefaultOutOfSightFor
+		if !s.hidden(m) && (s.chance(0.002) || longReady && s.chance(0.1)) {
+			s.flicker(m)
+			if longReady {
+				s.stats.longReady++
+			}
+		}
 		if s.control.State != StateRunning || s.control.Excluded[m.id] {
 			m.awayAt = s.time
 		}
@@ -483,26 +532,45 @@ func (s *sim) checkOwn() {
 	}
 }
 
-// checkHidden fails if the engine forgets its job in a module that is not listed
-// before half an hour after its end. Afterwards, or if the start was lost and
-// nobody can know of the job, its work may be done again.
+// checkHidden fails if the engine forgets its job, or a lost start that has
+// become one, in a module that is not there before the window is over.
+// Afterwards the work may be done again.
 func (s *sim) checkHidden() {
 	for _, m := range s.modules {
-		if !s.hidden(m) || m.job == nil || m.job.pilot || m.job.excused {
+		if m.job != nil && m.job.unseen && m.missed.IsZero() {
+			m.job.unseen = false
+			if s.engine.own[m.id] == m.job.id {
+				s.stats.lostBack++
+			}
+		}
+		if m.missed.IsZero() || m.job == nil || m.job.pilot || m.job.excused {
 			continue
 		}
 		known, ok := s.engine.jobs[m.id]
 		if ok = ok && known.JobID == m.job.id; ok && !known.GivenUp {
 			continue
 		}
-		// The finish time is saved to the minute.
-		if ok && s.time.Sub(m.job.end) < DefaultOutOfSightFor-dueDrift {
-			s.fatalf("job %+v in the hidden module %s was given up too early: %+v", *m.job, m.id, known)
+		lost := slices.ContainsFunc(s.engine.unconfirmed[m.id], func(a Attempt) bool {
+			return a.Lost && a.RecipeID == m.job.recipe && a.Runs == m.job.runs
+		})
+		if !ok && lost {
+			if !m.job.unseen {
+				m.job.unseen = true
+				s.stats.lostAway++
+			}
+			continue
+		}
+		// The engine's now is the start of a tick, the calls in it take time.
+		if !m.job.givenUp && s.time.Sub(m.missed) < DefaultOutOfSightFor-Tick {
+			s.fatalf("job %+v in module %s, missing since %v, was given up too early: %+v", *m.job, m.id, m.missed, known)
 		}
 		if !ok && s.engine.own[m.id] == m.job.id {
 			s.fatalf("job %+v in the hidden module %s is not kept", *m.job, m.id)
 		}
 		m.job.excused = true
+		if m.job.unseen {
+			s.stats.lostForfeited++
+		}
 		if !ok && !m.job.givenUp {
 			m.job.givenUp = true
 			s.givenUp[m.job.recipe] += m.job.runs
