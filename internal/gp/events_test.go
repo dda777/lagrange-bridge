@@ -44,7 +44,7 @@ not json
 	if len(got) != 3 || got[0].Name != "industry_job_ready" || string(got[0].Payload) != `{"recipe":"Lens"}` || got[1].Name != "" || got[2].Name != "server_shutdown" {
 		t.Errorf("%+v", got)
 	}
-	want := "--program Lagrange --groups industry,cargo,ship,nav,api events --events industry_job_ready,server_shutdown"
+	want := "--program Lagrange --groups industry,messages events --events industry_job_ready,server_shutdown"
 	if argv := f.argv(); !slices.Equal(argv, []string{want}) {
 		t.Errorf("argv=%q", argv)
 	}

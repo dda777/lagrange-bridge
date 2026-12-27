@@ -31,11 +31,8 @@ type Event struct {
 func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	read, write := io.Pipe()
-	groups := e.Groups
-	if groups == "" {
-		groups = DefaultGroups
-	}
-	cmd, err := e.command(ctx, "--groups", groups, "events", "--events", strings.Join(allow.Events(), ","))
+	// Only the groups of the events: those of the calls have no place here.
+	cmd, err := e.command(ctx, "--groups", strings.Join(allow.EventGroups(), ","), "events", "--events", strings.Join(allow.Events(), ","))
 	if err == nil {
 		cmd.Stdout = write
 		dieWithParent(cmd)
