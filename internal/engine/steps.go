@@ -29,6 +29,7 @@ func (s *step) key() stepKey { return stepKey{s.ModuleID, s.RecipeID} }
 type memo struct {
 	rest    time.Time // not to be started before
 	noItems bool      // let the game pick the stacks
+	bare    bool      // a start without stacks was answered since
 	maxRuns int       // the limit the game named, if it did
 }
 
@@ -265,6 +266,8 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		return false
 	}
 	if known.noItems {
+		// Only now may a new plan bring stacks back.
+		known.bare = known.bare || r.outcome == executed || r.outcome == refused
 		e.replanDue = true
 	}
 	e.cargoVersion++
@@ -281,7 +284,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		}
 		s.left -= d.Runs
 		e.started[s.RecipeID] += d.Runs
-		*known = memo{noItems: known.noItems}
+		*known = memo{noItems: known.noItems, bare: known.bare}
 		delete(e.unconfirmed, m.ID)
 		id := string(reply.JobID)
 		e.own[m.ID] = id
@@ -306,7 +309,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		known.maxRuns = limit
 		return true
 	}
-	*known = memo{rest: now.Add(TRecheck), noItems: known.noItems}
+	*known = memo{rest: now.Add(TRecheck), noItems: known.noItems, bare: known.bare}
 	if r.reason == "not_an_input" && withItems {
 		// The plan would name the same stacks again, so a new one is asked for
 		// only after a start without them.

@@ -422,7 +422,9 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 	e.asked = now
 	plan, ok := e.askPlanner(ctx, industry)
 	if !ok {
-		e.replanDue = true
+		// Counted from the answer: a planner that is slow to fail would otherwise
+		// be asked in every tick, and no tick would act.
+		e.replanDue, e.asked = true, e.now()
 		if ctx.Err() == nil {
 			e.alert("planner", Decision{Kind: Errors, Text: "no new plan, the previous one stays"})
 		}
@@ -431,7 +433,9 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 	before := e.openSteps()
 	e.steps = nil
 	for _, m := range e.memos {
-		m.noItems = false
+		if m.bare {
+			m.noItems, m.bare = false, false
+		}
 	}
 	for _, s := range plan.Steps {
 		if s.Name == "" {

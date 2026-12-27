@@ -100,6 +100,9 @@ func (e *Engine) confirm(moduleID string, a Attempt, jobID, recipe string, runs 
 	e.failures["start_job"] = 0
 	e.answered("start_job")
 	e.started[a.RecipeID] += runs
+	if known := e.memos[stepKey{moduleID, a.RecipeID}]; known != nil && known.noItems && !a.WithItems {
+		known.bare = true
+	}
 	e.take(moduleID, a.RecipeID, runs)
 	e.emit(Decision{Kind: Started, ModuleID: moduleID, Recipe: recipe, Runs: runs, Text: "started, as the state of the module shows"})
 }
@@ -117,7 +120,7 @@ func (e *Engine) take(moduleID, recipeID string, runs int) {
 		}
 	}
 	if known := e.memos[stepKey{moduleID, recipeID}]; known != nil {
-		*known = memo{noItems: known.noItems}
+		*known = memo{noItems: known.noItems, bare: known.bare}
 	}
 }
 
