@@ -332,7 +332,8 @@ func TestStateFile(t *testing.T) {
 	want := engine.State{Version: engine.StateVersion, Own: map[string]string{"7": "5"}, Acted: at, Goal: "g", Resume: 3,
 		Unconfirmed: map[string][]engine.Attempt{"7": {{RecipeID: "1", Runs: 2, At: at, Lost: true}}},
 		Jobs:        map[string]engine.KnownJob{"7": {JobID: "5", Entry: json.RawMessage(`{"module_id":7}`), Due: at}},
-		Others:      map[string]engine.KnownJob{"8": {JobID: "6", Entry: json.RawMessage(`{"module_id":8}`), Due: at}}}
+		Others:      map[string]engine.KnownJob{"8": {JobID: "6", Entry: json.RawMessage(`{"module_id":8}`), Due: at}},
+		Ships:       [][]string{{"7", "8"}, {"9"}}}
 	if err := f.Save(want); err != nil {
 		t.Fatal(err)
 	}
