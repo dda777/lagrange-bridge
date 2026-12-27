@@ -1,0 +1,99 @@
+{
+ "summary": "2 jobs on 2 producers, about 3m 54s once materials are in place. All raw materials are in cargo or on the way from running jobs.",
+ "remaining": [
+  {
+   "item": "Capacitor",
+   "typeId": 95325,
+   "qty": 2
+  }
+ ],
+ "printOrder": [
+  {
+   "n": 1,
+   "module": "Emergency Printer #700000000001",
+   "item": "Capacitor",
+   "recipeId": 129,
+   "runs": 1,
+   "maxRunsPerJob": 5,
+   "part": "1 of 2, split between producers or materials",
+   "startsAt": {
+    "seconds": 0,
+    "text": "0s"
+   },
+   "takes": {
+    "seconds": 234,
+    "text": "3m 54s"
+   },
+   "after": [],
+   "materials": [
+    {
+     "trait": "Capacitor Dielectric",
+     "use": "Pyroxene"
+    }
+   ],
+   "itemIds": [
+    720000000100,
+    720000000101,
+    720000000102,
+    720000000103
+   ]
+  },
+  {
+   "n": 2,
+   "module": "Emergency Assembler #700000000002",
+   "item": "Capacitor",
+   "recipeId": 129,
+   "runs": 1,
+   "maxRunsPerJob": 1,
+   "part": "2 of 2, split between producers or materials",
+   "startsAt": {
+    "seconds": 0,
+    "text": "0s"
+   },
+   "takes": {
+    "seconds": 234,
+    "text": "3m 54s"
+   },
+   "after": [],
+   "materials": [
+    {
+     "trait": "Capacitor Dielectric",
+     "use": "Pyroxene"
+    }
+   ],
+   "itemIds": [
+    720000000100,
+    720000000101,
+    720000000102,
+    720000000103
+   ]
+  }
+ ],
+ "finishesAt": {
+  "seconds": 234,
+  "text": "3m 54s",
+  "at": "2026-12-27T00:28:47.434Z"
+ },
+ "missing": {
+  "materials": [],
+  "ores": [],
+  "noSource": []
+ },
+ "blocked": [],
+ "totals": {
+  "powerOutputMW": 0,
+  "powerUsageMW": 0,
+  "capacitorMJ": 200,
+  "massKg": 54000.72
+ },
+ "notes": [
+  "Cargo rows not used in production were ignored: Oil Painting, Navigational Artefact, Bastion Program Frame, Old Neurocord, Rugged Shell, Blank Shell.",
+  "Stacks with \"Atypical properties\" can lose a trait and the plan cannot see that: if the game answers not_an_input, call list_recipes with that recipe_id and pass the response as recipeStacks.",
+  "itemIds are cargo stacks for item_ids of preview_recipe and start_job, picked in the order of n. Parts still to be printed are not in them: after they are ready ask for the plan again."
+ ],
+ "data": {
+  "version": "c8-0.8.3.4",
+  "patch": "0.8.3.4",
+  "dumped": "2026-12-24"
+ }
+}
