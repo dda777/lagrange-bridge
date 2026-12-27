@@ -27,6 +27,9 @@ type Record struct {
 	Refused bool
 	// ExitCode is -1 if no process exited by itself.
 	ExitCode int
+	// Ended marks the record of a program that has ended: its exit status is
+	// written even when it is 0.
+	Ended    bool
 	Duration time.Duration
 }
 

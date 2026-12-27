@@ -26,8 +26,27 @@ type Status struct {
 	LastPostAt *time.Time `json:"lastPostAt"`
 	LastError  string     `json:"lastError"`
 	Version    string     `json:"version"`
+	// Events says whether game events are flowing; nil means not subscribed.
+	Events *EventsStatus `json:"events,omitempty"`
 	// Stopped is set by the last write of a bridge that ends.
 	Stopped bool `json:"stopped,omitempty"`
+}
+
+const (
+	eventsOK          = "ok"
+	eventsStarting    = "starting"
+	eventsUnavailable = "unavailable"
+	// eventsWaiting: there is no stream and nothing is wrong with it.
+	eventsWaiting = "waiting"
+)
+
+// EventsStatus is the state of the game's event stream.
+type EventsStatus struct {
+	// State is "ok", "starting", "waiting" or "unavailable".
+	State string     `json:"state"`
+	Last  *time.Time `json:"last,omitempty"`
+	// Message is why the stream is unavailable.
+	Message string `json:"message,omitempty"`
 }
 
 // ReadStatus reads the status file of the bridge whose state is in dir.
@@ -80,6 +99,10 @@ func (l *Loop) writeStatus(force bool) {
 	}
 	if s.Game == "" {
 		s.Game = "starting"
+	}
+	// Added here, as every post to the site sets the last error anew.
+	if s.LastError == "" && l.eventsFails >= eventsTries && s.Events != nil && s.Events.State == eventsUnavailable {
+		s.LastError = "game events are unavailable: " + s.Events.Message
 	}
 	if err := writeFile(l.StateDir, s); err != nil {
 		l.logf("warning: writing the status: %v", err)

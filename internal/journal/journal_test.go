@@ -76,3 +76,18 @@ func TestTailSpansTheRotation(t *testing.T) {
 		t.Errorf("empty: %q %v", got, err)
 	}
 }
+
+func TestExitStatusOfAnEndedProgramIsAlwaysWritten(t *testing.T) {
+	dir := t.TempDir()
+	j := New(dir)
+	j.Record(gp.Record{Command: "events", Ended: true})
+	j.Record(gp.Record{Command: "list_industry"})
+	j.Record(gp.Record{Command: "events", ExitCode: -1})
+	lines, err := Tail(dir, 10)
+	if err != nil || len(lines) != 3 {
+		t.Fatalf("%q %v", lines, err)
+	}
+	if !strings.Contains(lines[0], `"exit":0`) || strings.Contains(lines[1], `"exit"`) || !strings.Contains(lines[2], `"exit":-1`) {
+		t.Errorf("%q", lines)
+	}
+}

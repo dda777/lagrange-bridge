@@ -133,6 +133,7 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 			l.cargoRead = time.Time{}
 		}
 	}
+	l.eventsCount()
 	l.startEvents(ctx)
 	at := now.UnixMilli()
 	l.industry, l.industryAt = reply.Raw, &at

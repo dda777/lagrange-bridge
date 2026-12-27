@@ -192,6 +192,21 @@ func TestStatus(t *testing.T) {
 			t.Errorf("lacks %q: %s", want, out)
 		}
 	}
+	last := time.Date(2026, 12, 27, 2, 31, 0, 0, time.Local)
+	for want, events := range map[string]any{
+		"events: not subscribed\n":        nil,
+		"events: waiting for the game\n":  map[string]any{"state": "waiting"},
+		"events: starting\n":              map[string]any{"state": "starting"},
+		"events: ok, none yet\n":          map[string]any{"state": "ok"},
+		"events: ok, last 02:31\n":        map[string]any{"state": "ok", "last": last},
+		"events: unavailable: no  such\n": map[string]any{"state": "unavailable", "message": "no\x1b such"},
+	} {
+		data, _ := json.Marshal(map[string]any{"at": time.Now(), "site": "ok", "game": "running", "events": events})
+		os.WriteFile(file, data, 0o600)
+		if _, out, _ := cli(t, "status"); !strings.Contains(out, want) {
+			t.Errorf("lacks %q: %q", want, out)
+		}
+	}
 	write(time.Now().Add(-61 * time.Second))
 	if _, out, _ = cli(t, "status"); !strings.HasPrefix(out, "bridge is not running") {
 		t.Errorf("%q", out)

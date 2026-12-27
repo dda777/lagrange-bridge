@@ -41,6 +41,8 @@ type Exec struct {
 	Produce bool
 	// OnCall, if set, receives every call, refused ones included.
 	OnCall func(Record)
+	// proveAfter replaces proveAfter's default in tests.
+	proveAfter time.Duration
 }
 
 var errNoCommand = errors.New("path is not set")

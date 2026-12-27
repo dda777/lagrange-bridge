@@ -29,8 +29,9 @@ type Entry struct {
 	Kind    string          `json:"kind,omitempty"`
 	Reason  string          `json:"reason,omitempty"`
 	Refused bool            `json:"refused,omitempty"`
-	// ExitCode is -1 if no process exited by itself.
-	ExitCode   int   `json:"exit,omitempty"`
+	// ExitCode is -1 if no process exited by itself. It is nil, and left out,
+	// for a line about no process and for a status of 0 nobody asks about.
+	ExitCode   *int  `json:"exit,omitempty"`
 	DurationMS int64 `json:"ms,omitempty"`
 }
 
@@ -72,10 +73,14 @@ func (j *Journal) Write(e Entry) error {
 // Record writes a game call; it is made to be gp.Exec.OnCall. A journal that
 // cannot be written does not stop the bridge.
 func (j *Journal) Record(r gp.Record) {
-	_ = j.Write(Entry{
+	e := Entry{
 		At: r.At, Command: r.Command, Args: r.Args, Kind: r.Kind.String(), Reason: r.Reason,
-		Refused: r.Refused, ExitCode: r.ExitCode, DurationMS: r.Duration.Milliseconds(),
-	})
+		Refused: r.Refused, DurationMS: r.Duration.Milliseconds(),
+	}
+	if r.ExitCode != 0 || r.Ended {
+		e.ExitCode = &r.ExitCode
+	}
+	_ = j.Write(e)
 }
 
 // Tail returns up to the last n lines of the journal in dir.

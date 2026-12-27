@@ -1052,3 +1052,276 @@ func TestPollFloodStaysInTheCallBudget(t *testing.T) {
 		t.Errorf("in a minute: %d list_industry, %d list_cargo, %d get_ship_state", industry, cargo, ship)
 	}
 }
+
+// endEvents ends the running stream as gp does, and lets the loop take it in.
+func (h *harness) endEvents(end *gp.End) {
+	h.t.Helper()
+	_, _, ch := h.events.state()
+	ch <- gp.Event{End: end}
+	close(ch)
+	for e := range h.loop.gameEvents {
+		h.loop.gameEvent(e)
+	}
+	h.loop.eventsEnded()
+	h.loop.writeStatus(true)
+}
+
+func (h *harness) status() Status {
+	h.t.Helper()
+	s, err := ReadStatus(h.loop.StateDir)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return s
+}
+
+func TestThreeFailedStartsPauseTheEvents(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	starts := func() int { n, _, _ := h.events.state(); return n }
+	notes := func() int { return strings.Count(h.log.String(), "game events are unavailable") }
+	failed := &gp.End{Failed: true, Kind: gp.Usage, ExitCode: 2, Message: "unknown event: server_shutdown", Lived: time.Second}
+	run := func(d time.Duration) {
+		for end := h.clock.Now().Add(d); h.clock.Now().Before(end); {
+			h.clock.advance(5 * second)
+			h.tick()
+		}
+	}
+	// A failure counts once the next reading finds the game.
+	fail := func() {
+		h.endEvents(failed)
+		h.clock.advance(5 * second)
+		h.tick()
+		h.loop.writeStatus(true)
+	}
+	for i := range 3 {
+		fail()
+		if i < 2 {
+			run(15 * second)
+		}
+	}
+	if starts() != 3 || notes() != 1 {
+		t.Fatalf("%d starts, %d notes: %s", starts(), notes(), h.log.String())
+	}
+	s := h.status()
+	if s.LastError != "game events are unavailable: unknown event: server_shutdown" ||
+		s.Events == nil || s.Events.State != "unavailable" || s.Events.Message != failed.Message {
+		t.Errorf("%+v %+v", s, s.Events)
+	}
+	posts := h.site.count()
+	run(10*time.Minute - 5*second)
+	if starts() != 3 || h.site.count() <= posts+20 || h.site.last(t).Industry == nil {
+		t.Fatalf("%d starts, %d posts", starts(), h.site.count()-posts)
+	}
+	run(30 * second)
+	if starts() != 4 {
+		t.Fatalf("%d starts after the pause", starts())
+	}
+	// A further failure pauses again without another line.
+	fail()
+	run(5 * time.Minute)
+	if starts() != 4 || notes() != 1 {
+		t.Errorf("%d starts, %d notes", starts(), notes())
+	}
+	run(6 * time.Minute)
+	_, _, ch := h.events.state()
+	ch <- gp.Event{Started: true}
+	h.loop.gameEvent(<-h.loop.gameEvents)
+	h.loop.writeStatus(true)
+	if s := h.status(); s.LastError != "" || s.Events == nil || s.Events.State != "ok" || s.Events.Message != "" {
+		t.Errorf("%+v %+v", s, s.Events)
+	}
+}
+
+func TestStreamedJobReachesTheSnapshot(t *testing.T) {
+	for name, stamp := range map[string]time.Duration{"sane": -time.Hour, "far": -25 * time.Hour, "none": 0} {
+		h := newHarness(t)
+		h.game.set("list_industry", `{"modules":[{"module_id":2222222,"name":"Printer","online":true,"job":{"job_id":111111,"recipe":"Lens","recipe_id":1,"state":"running","runs":25}}]}`)
+		h.tick()
+		e := gp.Event{Name: "industry_job_ready", Payload: json.RawMessage(`{"ended_early":false,"job_id":111111,"module_id":2222222,"runs":25.0,"runs_made":25.0}`)}
+		if stamp != 0 {
+			e.Time = h.clock.Now().Add(stamp)
+		}
+		h.loop.gameEvent(e)
+		h.clock.advance(5 * second)
+		h.wait()
+		events := h.site.last(t).Events
+		want := h.clock.Now().Add(-5 * second)
+		if name == "sane" {
+			want = e.Time
+		}
+		if len(events) != 1 || events[0].Kind != "industry_job_ready" || events[0].At != want.UnixMilli() ||
+			!maps.Equal(events[0].Data, map[string]any{"module": "Printer", "recipe": "Lens", "runs": 25.0}) {
+			t.Errorf("%s: %+v", name, events)
+		}
+		h.loop.writeStatus(true)
+		if s := h.status(); s.Events == nil || s.Events.State != "ok" || s.Events.Last == nil || !s.Events.Last.Equal(want) {
+			t.Errorf("%s: %+v", name, s.Events)
+		}
+	}
+}
+
+// quiet checks that nothing is held against the event stream.
+func (h *harness) quiet(state string) {
+	h.t.Helper()
+	h.loop.writeStatus(true)
+	s := h.status()
+	if h.loop.eventsFails != 0 || s.LastError != "" || s.Events == nil || s.Events.State != state || s.Events.Message != "" {
+		h.t.Errorf("fails=%d status=%+v events=%+v", h.loop.eventsFails, s, s.Events)
+	}
+	if strings.Contains(h.log.String(), "game events are unavailable") {
+		h.t.Error(h.log.String())
+	}
+}
+
+// again moves past the backoff and has the loop subscribe anew.
+func (h *harness) again() {
+	h.t.Helper()
+	h.clock.advance(time.Minute)
+	h.tick()
+}
+
+func TestNoClientAtTheEndIsNotAFailure(t *testing.T) {
+	for _, kind := range []gp.ErrKind{gp.NoClient, gp.NoCharacter} {
+		h := newHarness(t)
+		h.tick()
+		for _, lived := range []time.Duration{30 * time.Minute, second, second, second} {
+			h.endEvents(&gp.End{Failed: true, Kind: kind, Message: "no game client", Lived: lived})
+			h.quiet("waiting")
+			h.again()
+		}
+	}
+}
+
+func TestStoppingTheStreamIsNotAFailure(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.loop.stopEvents()
+	h.quiet("waiting")
+}
+
+func TestAnEndFollowedByAClosedGameIsNotAFailure(t *testing.T) {
+	closes := map[string]func(h *harness){
+		"no client":    func(h *harness) { h.game.set("list_industry", noClient) },
+		"no character": func(h *harness) { h.game.set("list_industry", `{"code":"no_character"}`) },
+	}
+	for name, closeGame := range closes {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.tick()
+			for range 4 {
+				h.endEvents(&gp.End{Failed: true, Kind: gp.Pipe, Message: "the pipe broke", Lived: second})
+				h.quiet("waiting")
+				closeGame(h)
+				h.again()
+				h.quiet("waiting")
+				h.game.set("list_industry", industry("", ""))
+				h.again()
+			}
+			h.quiet("starting")
+		})
+	}
+}
+
+func TestAnEndWithTheGameStillThereIsAFailure(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.endEvents(&gp.End{Failed: true, Kind: gp.Pipe, Message: "the pipe broke", Lived: second})
+	// A reading that fails decides nothing.
+	h.game.set("list_industry", pipeError)
+	h.again()
+	h.quiet("waiting")
+	h.game.set("list_industry", industry("", ""))
+	h.again()
+	h.loop.writeStatus(true)
+	if s := h.status(); h.loop.eventsFails != 1 || s.Events == nil || s.Events.State != "unavailable" || s.Events.Message != "the pipe broke" {
+		t.Errorf("fails=%d %+v", h.loop.eventsFails, s.Events)
+	}
+}
+
+func TestFaultOfALivingStream(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	state := func(want string) {
+		t.Helper()
+		h.loop.writeStatus(true)
+		if s := h.status(); s.Events == nil || s.Events.State != want {
+			t.Errorf("want %s: %+v", want, s.Events)
+		}
+	}
+	h.loop.gameEvent(gp.Event{Fault: &gp.End{Kind: gp.Pipe, Message: "the pipe broke"}})
+	state("unavailable")
+	h.loop.gameEvent(gp.Event{})
+	state("unavailable")
+	h.loop.gameEvent(gp.Event{Name: "server_shutdown", Payload: json.RawMessage(`{}`)})
+	state("ok")
+	h.loop.gameEvent(gp.Event{Fault: &gp.End{Kind: gp.NoClient, Message: "no game client"}})
+	state("waiting")
+	if h.loop.eventsFails != 0 {
+		t.Errorf("%d", h.loop.eventsFails)
+	}
+}
+
+// A module_id of 0 means none: the module is found by the job alone.
+func TestModuleZeroFallsBackToTheJob(t *testing.T) {
+	h := newHarness(t)
+	h.game.set("list_industry", `{"modules":[
+		{"module_id":0,"name":"Nobody","online":true},
+		{"module_id":7,"name":"Printer","online":true,"job":{"job_id":111111,"recipe":"Lens","recipe_id":1,"state":"running","runs":25}}]}`)
+	h.tick()
+	got := h.loop.jobData([]byte(`{"job_id":111111,"module_id":0,"runs_made":25.0}`))
+	if !maps.Equal(got, map[string]any{"module": "Printer", "recipe": "Lens", "runs": 25.0}) {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestThePauseOutlivesAClosedGame(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	starts := func() int { n, _, _ := h.events.state(); return n }
+	for range eventsTries {
+		h.endEvents(&gp.End{Failed: true, Kind: gp.Pipe, Message: "the pipe broke", Lived: second})
+		h.again()
+	}
+	n := starts()
+	check := func(game string) {
+		t.Helper()
+		h.loop.writeStatus(true)
+		s := h.status()
+		if s.Game != game || s.LastError != "game events are unavailable: the pipe broke" ||
+			s.Events == nil || s.Events.State != "unavailable" || s.Events.Message != "the pipe broke" || starts() != n {
+			t.Errorf("%d starts, %+v %+v", starts(), s, s.Events)
+		}
+	}
+	check("running")
+	h.game.set("list_industry", noClient)
+	h.again()
+	check("closed")
+	h.game.set("list_industry", industry("", ""))
+	h.again()
+	check("running")
+	h.clock.advance(eventsPause)
+	h.tick()
+	if starts() != n+1 {
+		t.Errorf("%d starts after the pause", starts())
+	}
+}
+
+// A tick may fall between the last item of a stream and the close of it.
+func TestAPauseIsNotCutShortByTheBackoff(t *testing.T) {
+	h := newHarness(t)
+	h.tick()
+	h.loop.eventsFails = eventsTries - 1
+	_, _, ch := h.events.state()
+	ch <- gp.Event{End: &gp.End{Failed: true, Kind: gp.Pipe, Message: "the pipe broke", Lived: second}}
+	h.loop.gameEvent(<-h.loop.gameEvents)
+	h.clock.advance(time.Minute)
+	h.tick()
+	want := h.clock.Now().Add(eventsPause)
+	close(ch)
+	<-drained(h.loop.gameEvents)
+	h.loop.eventsEnded()
+	if !h.loop.eventsRetry.Equal(want) {
+		t.Errorf("retry in %v", h.loop.eventsRetry.Sub(h.clock.Now()))
+	}
+}

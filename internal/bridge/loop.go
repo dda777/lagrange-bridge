@@ -30,6 +30,13 @@ const (
 	fullCargoEvery = 10 * time.Minute
 	restartFirst   = time.Second
 	restartMax     = time.Minute
+	// After eventsTries failed starts in a row the events program is left alone
+	// for eventsPause.
+	eventsTries = 3
+	eventsPause = 10 * time.Minute
+	// maxEventsMessage is for why the events program did not start.
+	maxEventsMessage = 200
+	maxClockSkew     = 24 * time.Hour
 )
 
 var (
@@ -143,6 +150,12 @@ type Loop struct {
 	eventsStarted time.Time
 	eventsRetry   time.Time
 	eventsBackoff time.Duration
+	// eventsFails counts the failed starts in a row.
+	eventsFails int
+	// eventsPending is a failed end that waits for the next reading to tell
+	// whether the game had just gone.
+	eventsPending *gp.End
+	eventsLast    *time.Time
 	// unknown counts the lines of that stream that were not understood.
 	unknown      int
 	unknownNoted time.Time
