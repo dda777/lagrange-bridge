@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -17,13 +18,19 @@ import (
 
 // The simulation drives the engine through whole goals in a game that loses
 // answers, refuses, sleeps and is used by the pilot at the same time.
+//
+// By default it takes a few seconds: the first simSeedsShort seeds of each mode,
+// always the same ones. All simSeeds of them, half a minute or more:
+//
+//	ENGINE_SIM=full go test ./internal/engine -run TestSimulation
 
 const (
-	simSeeds  = 150
-	simGoals  = 2
-	simRuns   = 30   // of every recipe, for every goal
-	simFaulty = 3000 // ticks of a goal with faults; then the game heals
-	simHealed = 6000 // ticks by which a goal must be reached then
+	simSeeds      = 150
+	simSeedsShort = 12
+	simGoals      = 2
+	simRuns       = 30   // of every recipe, for every goal
+	simFaulty     = 3000 // ticks of a goal with faults; then the game heals
+	simHealed     = 6000 // ticks by which a goal must be reached then
 )
 
 var simRecipes = []string{"7", "8", "9"}
@@ -663,6 +670,10 @@ func TestSimulation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("long")
 	}
+	seeds := simSeedsShort
+	if os.Getenv("ENGINE_SIM") == "full" {
+		seeds = simSeeds
+	}
 	for _, mode := range []simMode{
 		{name: "local"},
 		{name: "local with restarts", restarts: true},
@@ -673,7 +684,7 @@ func TestSimulation(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()
 			stats := &simStats{}
-			for seed := range int64(simSeeds) {
+			for seed := range int64(seeds) {
 				s := &sim{t: t, seed: seed, mode: mode, rnd: rand.New(rand.NewSource(seed)), stats: stats,
 					time: time.Unix(1_700_000_000, 0), control: Control{State: StateRunning, Goal: "goal"},
 					modules: []*simModule{{id: "1"}, {id: "2"}, {id: "3"}, {id: "4"}},
@@ -683,7 +694,7 @@ func TestSimulation(t *testing.T) {
 					s.goal(n)
 				}
 			}
-			t.Logf("%d goals: %+v", simSeeds*simGoals, *stats)
+			t.Logf("%d goals: %+v", seeds*simGoals, *stats)
 		})
 	}
 }

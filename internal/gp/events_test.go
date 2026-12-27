@@ -276,7 +276,7 @@ func TestErrorFromALivingProgram(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// The window is long enough for a slow helper to print in: it must not
 			// be proven by time while a failure stands.
-			got, records := lingerFor(t, line+"\n"+line+"\n", line+"\n", 2*time.Second, 2500*time.Millisecond)
+			got, records := lingerFor(t, line+"\n"+line+"\n", line+"\n", time.Second, 1300*time.Millisecond)
 			if len(got) != 2 || got[0].Fault == nil || got[0].Fault.Message != "the pipe broke" || got[0].Fault.Kind != Pipe ||
 				got[1].End == nil || !got[1].End.Failed || got[1].End.Message != "the pipe broke" {
 				t.Fatalf("%+v", got)
