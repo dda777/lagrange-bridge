@@ -156,6 +156,37 @@ func TestResumeNeverLowersABudget(t *testing.T) {
 	}
 }
 
+func TestResumeAsksForAPlanAndCoversEveryRecipe(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.tick()
+	r.produce(time.Hour)
+	r.after(replanSoon)
+	r.planner.plan.Steps = []Step{recipe8(2)} // Nothing of recipe 7.
+	plans := r.planner.calls
+	r.asked, r.replanDue = r.clock.now, false
+	r.control.Resume = 1
+	r.next(Tick)
+	if s := r.Snapshot(); r.planner.calls != plans+1 || s.Budget["7"] != 10 || s.Budget["8"] != 4 {
+		t.Errorf("%d plans, %+v", r.planner.calls-plans, s.Budget)
+	}
+}
+
+func TestNoGoalMakesNoPlanAndIsNotDone(t *testing.T) {
+	r := newRig(t)
+	if !r.tick() {
+		t.Fatal("not done")
+	}
+	r.control.Goal = ""
+	plans := r.planner.calls
+	if r.next(Tick) {
+		t.Error("done without a goal")
+	}
+	r.run(2 * TReplan)
+	if r.planner.calls != plans {
+		t.Errorf("%d plans", r.planner.calls-plans)
+	}
+}
+
 func TestNoGoal(t *testing.T) {
 	r := newRig(t, step7(500))
 	r.tick()

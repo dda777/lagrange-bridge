@@ -144,7 +144,7 @@ func TestVanishedModuleIsKnownAfterARestart(t *testing.T) {
 func TestModuleVanishesRightAfterTheStart(t *testing.T) {
 	r := newRig(t, step7(5))
 	r.game.add("2")
-	r.game.on("list_recipes", answer{raw: `{"recipes":[{"recipe_id":7,"name":"R7","max_runs":9,"runs_covered":9,"run_seconds":120.0,"outputs_per_run":[{"name":"Plate","type_id":88,"per_run":2.0,"unit":"units"}]}]}`})
+	r.game.on("list_recipes", answer{raw: `{"recipes":[{"recipe_id":7,"name":"R7","max_runs":9,"runs_covered":9,"run_seconds":240.0,"outputs_per_run":[{"name":"Plate","type_id":88,"per_run":2.0,"unit":"units"}]}]}`})
 	r.tick()
 	r.game.modules = r.game.modules[1:]
 	r.planner.plan.Steps = nil
@@ -175,7 +175,7 @@ func TestModuleVanishesRightAfterTheStart(t *testing.T) {
 		m.Job.Makes[0].Quantity != 10 || m.Job.Makes[0].TypeID != 88 || m.Job.Makes[0].TypeName != "Plate" {
 		t.Errorf("%s", r.planner.industry)
 	}
-	r.run(33 * time.Minute) // 10 min of work are not over yet with the half hour.
+	r.run(43 * time.Minute) // 20 min of work are not over yet with the half hour.
 	if r.Snapshot().Own["1"] == "" {
 		t.Error("given up too early")
 	}
@@ -215,6 +215,11 @@ func TestReadyJobDoesNotMoveItsFinishTime(t *testing.T) {
 	if r.Snapshot().Own["1"] != "" {
 		t.Error("a job that ended an hour ago has no window")
 	}
+	r.game.modules = append(r.game.modules, &facility{id: "1", name: "Printer", online: true, job: strings.Replace(job("9001", "7", "ready", 5, true), "60.0", "0.0", 1)})
+	r.after(Tick)
+	if s := r.Snapshot(); s.Own["1"] != "9001" || s.Jobs["1"].GivenUp {
+		t.Errorf("%+v", s)
+	}
 }
 
 func TestClockSetBackMovesTheWindow(t *testing.T) {
@@ -240,4 +245,97 @@ func TestJobThatComesBackIsTakenOffThePlan(t *testing.T) {
 	r.next(Tick)
 	r.run(TReplan)
 	r.wantCalls("start_job", 1)
+}
+
+func TestKnownJobFollowsTheReadings(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.on("list_recipes", answer{raw: `{"recipes":[{"recipe_id":7,"max_runs":9,"runs_covered":9,"run_seconds":12.0}]}`})
+	r.tick()
+	if k := r.Snapshot().Jobs["1"]; k.Read || !k.Due.Equal(r.clock.now.Add(time.Minute)) {
+		t.Errorf("%+v", k)
+	}
+	r.after(Tick)
+	if k := r.Snapshot().Jobs["1"]; !k.Read || k.State != "running" {
+		t.Errorf("%+v", k)
+	}
+	r.game.finish("1") // Sooner than it said.
+	r.control.Excluded = map[string]bool{"1": true}
+	r.after(Tick)
+	if k := r.Snapshot().Jobs["1"]; k.State != "ready" || !k.Due.Equal(r.clock.now) {
+		t.Errorf("%+v", k)
+	}
+
+	r = newRig(t, step7(5))
+	r.tick()
+	if k := r.Snapshot().Jobs["1"]; !k.Due.Equal(r.clock.now.Add(TStuck)) {
+		t.Errorf("%+v", k)
+	}
+}
+
+func TestListedJobIsPlannedForOnce(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.tick()
+	r.run(TReplan + Tick)
+	if runs, _ := jobsIn(r.planner.industry); runs != 5 {
+		t.Errorf("%s", r.planner.industry)
+	}
+}
+
+func TestAnotherJobInTheModuleThatCameBack(t *testing.T) {
+	r, all := vanished(t)
+	r.run(time.Minute)
+	r.game.modules = all
+	r.put("3", job("777", "8", "running", 1, true))()
+	r.after(Tick)
+	if s := r.Snapshot(); len(s.Jobs) != 0 {
+		t.Errorf("%+v", s.Jobs)
+	}
+}
+
+func TestJobGivenUpIsNotReportedAsCollected(t *testing.T) {
+	r, all := vanished(t)
+	r.planner.ask = nil
+	r.run(40 * time.Minute)
+	r.game.modules = all
+	r.put("3", "")()
+	r.run(3 * Tick)
+	r.wantKind(Collected, 0)
+}
+
+// Both giving a job up and finding it again change what is left to do.
+func TestGivenUpAndRecognizedJobsRequestAPlan(t *testing.T) {
+	r, all := vanished(t)
+	r.planner.ask = nil
+	r.planner.plan.Steps = []Step{{ModuleID: "2", RecipeID: "8", Runs: 1}}
+	r.game.recipes["8"] = recipe{covered: 0, maxRuns: 5}
+	r.run(29 * time.Minute)
+	quiet := func() { r.asked, r.replanDue = r.clock.now, false }
+	for range 30 {
+		quiet()
+		r.next(Tick)
+		if r.Snapshot().Own["3"] == "" {
+			break
+		}
+	}
+	if r.Snapshot().Own["3"] != "" || !r.replanDue {
+		t.Error("no plan is due after the job was given up")
+	}
+	quiet()
+	r.game.modules = all
+	r.next(Tick)
+	if r.Snapshot().Own["3"] == "" || !r.replanDue {
+		t.Error("no plan is due after the module came back")
+	}
+}
+
+func TestModuleVanishesRightAfterABusyReply(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+job("50", "7", "running", 5, true))})
+	r.tick()
+	r.after(TCalm)
+	r.wantKind(Started, 1)
+	if k := r.Snapshot().Jobs["1"]; k.JobID != "50" || !strings.Contains(string(k.Entry), `"module_id":1,`) {
+		t.Errorf("%+v", k)
+	}
 }
