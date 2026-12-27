@@ -265,6 +265,7 @@ func TestCollectOfAJobThatIsNotOurs(t *testing.T) {
 
 func TestInputIsCheckedAgainWhenTheCargoChanges(t *testing.T) {
 	r := newRig(t, step7(1), on("2", 1), recipe8(1))
+	r.Config.GoneAfter = 1
 	r.game.add("2")
 	r.game.recipes["8"] = recipe{covered: 0, maxRuns: 5}
 	r.tick()

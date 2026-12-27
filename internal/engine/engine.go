@@ -27,6 +27,9 @@ const (
 	// TRecheck is how long a check of the input holds while the cargo does not
 	// change, and how long a refused step rests.
 	TRecheck = 60 * time.Second
+	// TUnknownMax is the longest rest of a step whose module the game does not
+	// know. The first one is TRecheck, and each is twice as long as the last.
+	TUnknownMax = 10 * time.Minute
 	// TIdle is how long a module may stay free although there is work for it.
 	TIdle = 120 * time.Second
 	// TStuck is how long a job may be overdue, or a step may wait for input.
@@ -65,6 +68,17 @@ const (
 	RefusedStart     = "refused_start"
 	NoPlan           = "no_plan"
 	BudgetSpent      = "budget"
+	// WaitingPilot: work stands still until Control.Resume rises or Control.Goal
+	// changes. Reason says why. A stop that ends by itself is never one.
+	WaitingPilot = "waiting_pilot"
+)
+
+// Reasons of WaitingPilot.
+const (
+	// ReasonBudget: Recipe may start no more runs for this goal.
+	ReasonBudget = "budget"
+	// ReasonAway: every module is another one than before, as in another ship.
+	ReasonAway = "away"
 )
 
 // Decision is one entry of the feed shown to the pilot. Text holds no error
@@ -76,6 +90,8 @@ type Decision struct {
 	Recipe   string
 	Runs     int
 	Text     string
+	// Reason is for programs, see ReasonBudget. It is empty for other kinds.
+	Reason string
 }
 
 // States of Control. Any other state stands for StateIdle.
@@ -91,13 +107,20 @@ type Control struct {
 	State string
 	// Excluded holds the ids of the modules the engine must leave alone.
 	Excluded map[string]bool
+	// Only, if not empty, holds the ids of the only modules the engine may start
+	// jobs in and collect from. Excluded still applies to them. Empty means every
+	// module that is listed.
+	Only []string
 	// Goal names the version of the goal. When it differs from the last one, the
 	// budget and the plan start anew. While it is empty there is no goal: jobs are
 	// collected and none is started. That is not a change of the goal.
 	Goal string
 	// Resume is a counter: the caller increases it when the pilot asks to go on.
-	// That ends the stops after lost actions and lets the next complete plan
-	// start its runs even if the budget is spent. A change of State does neither.
+	// That ends the stops after lost actions. If the budget of a recipe is used up
+	// at that moment, the next complete plan may start its runs of that recipe once
+	// more; the other budgets stay. A change of State does neither.
+	// If the engine waits because every module is another one than before, as in
+	// another ship, an increase of Resume or a new Goal lets it work there.
 	Resume uint64
 }
 
@@ -119,6 +142,11 @@ type Config struct {
 	// is later. For such a start the time its job takes, if known, is added.
 	// DefaultOutOfSightFor if not set, and at least UnconfirmedFor.
 	OutOfSightFor time.Duration
+	// GoneAfter is how many good readings in a row must show a module of ours
+	// without its unfinished job before the job counts as cancelled. As many
+	// readings without a module are needed to give up what is in it.
+	// DefaultGoneAfter if not set.
+	GoneAfter int
 	// MaxLostActions is how many calls of one command (start_job, collect_output
 	// or stack_all) in a row may bring no answer before that command stops for
 	// LostActionsPause. A change of Control.Goal or Control.Resume ends the stop
@@ -160,19 +188,32 @@ type Engine struct {
 	unconfirmed  map[string][]Attempt
 	jobs         map[string]KnownJob // ours, not collected yet
 	missingSince map[string]time.Time
+	lacking      map[string]int  // readings in a row without our job in its module
+	unlisted     map[string]int  // readings in a row without the module, for one in missingSince
+	lastRead     time.Time       // the last good reading
+	gaveUp       bool            // something out of sight was given up in this tick
 	restored     bool            // no reading since Restore
 	wasIdle      bool            // not running all the time since the last good reading
-	wasExcluded  map[string]bool // at some moment since then
+	wasExcluded  map[string]bool // at some moment since then, for modules with attempts
 	saved        State           // as Config.Persist last took it
 	observed     bool            // the industry was read at least once
-	excluded     map[string]bool
+	allowed      Control         // Excluded and Only at the last good reading
+
+	// Place, see locate.
+	home []string // the modules of the last good reading there, sorted
+	here []string // the modules of the last good reading that had any
+	away bool     // the last good reading was not of home
+	goOn bool     // the pilot asked to go on while away
+	told bool     // the pilot was asked to
 
 	// Spending, by recipe id, since the goal changed.
 	started   map[string]int
 	budget    map[string]int
 	budgetSet bool
-	spent     map[string]bool // reported
-	rearm     bool            // the next complete plan raises the budget
+	spent     map[string]bool   // reported
+	exhausted map[string]string // the recipes with no runs left, and their names
+	waits     map[string]bool   // of them, those the pilot was asked about
+	rearmed   map[string]bool   // the next complete plan raises their budget
 
 	// Plan.
 	steps      []*step
@@ -212,6 +253,7 @@ type Engine struct {
 	goal          string    // of the last Control
 	resumed       uint64    // the highest Control.Resume seen
 	lastTick      time.Time // when it ended
+	tickAt        time.Time // when this one began
 	failures      map[string]int
 	alerted       map[string]time.Time
 }
@@ -231,12 +273,17 @@ func (e *Engine) init() {
 	e.started = map[string]int{}
 	e.budget = map[string]int{}
 	e.spent = map[string]bool{}
+	e.exhausted = map[string]string{}
+	e.waits = map[string]bool{}
+	e.rearmed = map[string]bool{}
 	e.lostInRow = map[string]int{}
 	e.stoppedUntil = map[string]time.Time{}
 	e.lostCollect = map[string]string{}
 	e.unconfirmed = map[string][]Attempt{}
 	e.jobs = map[string]KnownJob{}
 	e.missingSince = map[string]time.Time{}
+	e.lacking = map[string]int{}
+	e.unlisted = map[string]int{}
 	e.wasExcluded = map[string]bool{}
 	e.checks = map[checkKey]check{}
 	e.memos = map[stepKey]*memo{}
@@ -261,12 +308,14 @@ func (e *Engine) follow(c Control) {
 		e.dropPlan()
 		e.endStops()
 		e.clearBudget()
+		e.goOn = e.away
 	}
 	if c.Resume > e.resumed {
 		e.resumed = c.Resume
 		e.endStops()
-		clear(e.spent)
-		e.rearm, e.asked = true, time.Time{}
+		e.rearm()
+		e.asked = time.Time{}
+		e.goOn = e.away
 	}
 	// While nobody watched, the pilot may have done anything.
 	if e.state != StateRunning && c.State != e.state {
@@ -298,12 +347,14 @@ func (e *Engine) readControl() Control {
 
 // Tick reads the production once and does at most one action. It never waits: an
 // action whose time has not come is left to a later tick, see NotBefore. done
-// means the goal is reached and every module is free.
+// means the goal is reached and every module is free. In another ship the engine
+// only reads, until the pilot asks to go on there, see Control.Resume.
 // An error means the production could not be read or ctx is done; the caller
 // may tick less often while it lasts.
 func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	e.init()
 	now := e.now()
+	e.tickAt = now
 	jumped := e.clockJumped(now)
 	defer func() {
 		e.saveAfterTick()
@@ -314,8 +365,11 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	running := control.State == StateRunning
 	aimless := control.Goal == ""
 	e.wasIdle = e.wasIdle || !running
-	for id, excluded := range control.Excluded {
-		if excluded {
+	if running {
+		e.reportWaiting() // Of an earlier run of the program.
+	}
+	for id := range e.unconfirmed {
+		if control.bars(id) {
 			e.wasExcluded[id] = true
 		}
 	}
@@ -328,20 +382,29 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	if now.Before(e.readCalmUntil) {
 		return false, ctx.Err()
 	}
-	e.idle, e.halted = false, false
+	e.idle, e.halted, e.gaveUp = false, false, false
 
 	industry, modules, err := e.readIndustry(ctx)
 	if err != nil {
 		return false, err
 	}
-	if !maps.Equal(e.excluded, control.Excluded) {
-		e.excluded, e.replanDue = maps.Clone(control.Excluded), true
+	if !maps.Equal(e.allowed.Excluded, control.Excluded) || !slices.Equal(e.allowed.Only, control.Only) {
+		e.replanDue = true
 	}
+	e.allowed = Control{Excluded: maps.Clone(control.Excluded), Only: slices.Clone(control.Only)}
+	e.locate(modules)
+	e.resumeReading(now)
 	e.account(modules, now)
 	e.wasIdle = !running
 	clear(e.wasExcluded)
 	if running && aimless {
 		e.alert("no_goal", Decision{Kind: NoPlan, Text: "no goal"})
+	}
+	if e.away {
+		if running {
+			e.reportAway(modules)
+		}
+		return false, ctx.Err()
 	}
 	if running && !jumped && !aimless && e.stack(ctx, now) {
 		return false, ctx.Err()

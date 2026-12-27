@@ -396,7 +396,7 @@ func (s *sim) Plan(_ context.Context, cargo, industry json.RawMessage) (Plan, er
 		if m.Job != nil && !greedy {
 			left[m.Job.RecipeID] -= m.Job.Runs
 		}
-		if s.engine.excluded[m.ID] && (m.Job == nil || m.Name != "") {
+		if s.engine.allowed.bars(m.ID) && (m.Job == nil || m.Name != "") {
 			s.fatalf("the planner is offered the excluded module %s", m.ID)
 		}
 		if m.Name != "" {

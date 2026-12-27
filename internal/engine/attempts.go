@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"math"
+	"maps"
 	"slices"
 	"time"
 )
@@ -38,14 +38,11 @@ func (e *Engine) unconfirmedFor() time.Duration {
 }
 
 // settleFor is how old a lost attempt may be to have started a job that is seen
-// now. An attempt too old at a good reading is dropped there, so one still here
-// was young at the last good reading, or its module was missing there: if the
-// engine was off or got no reading since, nobody could see the job earlier. While
-// it was idle, or the module excluded, the pilot may have started one by hand.
+// now, if its module was there at the last good reading. An attempt too old at a
+// good reading is dropped there, so one still here was young then: if the engine
+// was off or got no reading since, nobody could see the job earlier. While it was
+// idle, or the module excluded, the pilot may have started one by hand.
 func (e *Engine) settleFor(moduleID string) time.Duration {
-	if _, missing := e.missingSince[moduleID]; missing {
-		return math.MaxInt64 // It is dropped when it is too old, see away.
-	}
 	if e.restored || !e.wasIdle && !e.wasExcluded[moduleID] {
 		return max(restoredFor, e.unconfirmedFor())
 	}
@@ -83,12 +80,15 @@ func (e *Engine) forget(moduleID string) {
 }
 
 // match finds the attempt that may have started a job. Only a lost one may be
-// as old as limit.
+// as old as limit, or older if its module went away: then as old as it could get
+// before outOfReach gives it up.
 func (e *Engine) match(moduleID, recipeID string, runs int, limit time.Duration, now time.Time) (Attempt, bool) {
 	for _, a := range e.unconfirmed[moduleID] {
 		allowed := limit
 		if !a.Lost {
 			allowed = min(limit, e.unconfirmedFor())
+		} else if first, missing := e.missingSince[moduleID]; missing {
+			allowed = max(limit, first.Sub(a.At)+e.outOfSightFor()+a.Takes)
 		}
 		if a.RecipeID == recipeID && runs <= a.Runs && now.Sub(a.At) <= allowed {
 			return a, true
@@ -150,7 +150,7 @@ func (e *Engine) take(moduleID, recipeID string, runs int) {
 }
 
 // expire drops the attempts that are too old to start a job any more. A lost one
-// in a missing module is left to away: nobody can see whether it has.
+// in a missing module is left to outOfReach: nobody can see whether it has.
 func (e *Engine) expire(now time.Time) {
 	for id := range e.unconfirmed {
 		_, missing := e.missingSince[id]
@@ -158,16 +158,58 @@ func (e *Engine) expire(now time.Time) {
 	}
 }
 
-// held reports whether a lost start of the recipe may still turn up. The same
-// work must not start again, in any module, until its module was read as free
-// twice and a plan was made after it, and not before HoldFor has passed.
+// held reports whether the recipe must wait, see holdOf.
 func (e *Engine) held(recipeID string, now time.Time) bool {
-	for _, list := range e.unconfirmed {
-		for _, a := range list {
+	_, held := e.holdOf(recipeID, now)
+	return held
+}
+
+// hold is the reason why a recipe is not started for now, and its latest end.
+type hold struct {
+	until time.Time
+	why   string
+}
+
+// holdOf returns what keeps the recipe from being started, in any module. A lost
+// start of it may still turn up: the same work must not start again until its
+// module was read as free twice and a plan was made after it, and not before
+// HoldFor has passed. Or a job of it is in no reading, and the planner cannot count
+// on it because its output is not known.
+func (e *Engine) holdOf(recipeID string, now time.Time) (longest hold, held bool) {
+	add := func(h hold) {
+		if !held || h.until.After(longest.until) {
+			longest, held = h, true
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(e.unconfirmed)) {
+		for _, a := range e.unconfirmed[id] {
 			if a.Lost && a.RecipeID == recipeID && (now.Sub(a.At) < e.Config.HoldFor || a.free < 2 || !e.made.After(a.At)) {
-				return true
+				h := hold{a.At.Add(e.unconfirmedFor()), "its start in module " + id + " brought no answer"}
+				if first, missing := e.missingSince[id]; missing {
+					h = hold{first.Add(e.outOfSightFor() + a.Takes), h.why + ", and the module is out of sight"}
+				}
+				add(h)
 			}
 		}
 	}
-	return false
+	for _, id := range slices.Sorted(maps.Keys(e.jobs)) {
+		known := e.jobs[id]
+		first, missing := e.missingSince[id]
+		lacking := e.lacking[id]
+		if known.GivenUp || !missing && lacking == 0 {
+			continue
+		}
+		if job, counted := readEntry(known.Entry); counted || job.RecipeID != recipeID {
+			continue
+		}
+		h := hold{e.jobEnd(known, first), "a job of it in module " + id + " is out of sight, and its output is not known"}
+		if !missing {
+			h.until = now.Add(time.Duration(e.goneAfter()-lacking) * Tick)
+		}
+		add(h)
+	}
+	return longest, held
 }
+
+// stamp writes a time for the pilot. The clock of the game shows UTC.
+func stamp(at time.Time) string { return at.UTC().Format("2006-01-02 15:04") + " UTC" }

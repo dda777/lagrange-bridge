@@ -3,6 +3,7 @@ package engine
 import (
 	"maps"
 	"reflect"
+	"slices"
 	"time"
 )
 
@@ -23,10 +24,16 @@ type State struct {
 	// MissingSince: module id -> the first reading without the module. It holds
 	// only modules with a job in Jobs that is not given up, or with a lost attempt.
 	MissingSince map[string]time.Time
-	Acted        time.Time
-	Stacked      time.Time
-	CalmUntil    time.Time
-	Calm         time.Duration
+	// Modules holds the ids of the last good reading at home, sorted. A reading
+	// that has none of them is of another place, as a rule another ship.
+	Modules []string
+	// Away: the last good reading was of another place, and the pilot has not
+	// asked to go on there.
+	Away      bool
+	Acted     time.Time
+	Stacked   time.Time
+	CalmUntil time.Time
+	Calm      time.Duration
 	// By command: the calls in a row without an answer, and the time until which
 	// it is not called after too many of them.
 	LostInRow    map[string]int
@@ -35,8 +42,12 @@ type State struct {
 	Budget       map[string]int // recipe id -> runs
 	// BudgetSet: Budget comes from a complete plan.
 	BudgetSet bool
-	// Rearm: the pilot has asked to go on, and no complete plan has come since.
-	Rearm bool
+	// Exhausted: recipe id -> name, of the recipes with no runs left.
+	Exhausted map[string]string
+	// Rearmed: of them, those for which the pilot has asked to go on, and no
+	// complete plan has come since. Rearm: there are any.
+	Rearmed map[string]bool
+	Rearm   bool
 	// Goal and Resume are the last ones seen in Control.
 	Goal   string
 	Resume uint64
@@ -51,6 +62,8 @@ func (e *Engine) Snapshot() State {
 		Unconfirmed:  map[string][]Attempt{},
 		Jobs:         maps.Clone(e.jobs),
 		MissingSince: maps.Clone(e.missingSince),
+		Modules:      slices.Clone(e.home),
+		Away:         e.away,
 		Acted:        e.acted,
 		Stacked:      e.stacked,
 		CalmUntil:    e.calmUntil,
@@ -60,7 +73,9 @@ func (e *Engine) Snapshot() State {
 		StartedRuns:  maps.Clone(e.started),
 		Budget:       maps.Clone(e.budget),
 		BudgetSet:    e.budgetSet,
-		Rearm:        e.rearm,
+		Exhausted:    maps.Clone(e.exhausted),
+		Rearmed:      maps.Clone(e.rearmed),
+		Rearm:        len(e.rearmed) > 0,
 		Goal:         e.goal,
 		Resume:       e.resumed,
 	}
@@ -98,6 +113,7 @@ func (e *Engine) Restore(s State) {
 	maps.Copy(e.own, s.Own)
 	maps.Copy(e.jobs, s.Jobs)
 	maps.Copy(e.missingSince, s.MissingSince)
+	e.home, e.away = slices.Clone(s.Modules), s.Away
 	for id, list := range s.Unconfirmed {
 		if list = lostOnly(list); len(list) > 0 {
 			e.unconfirmed[id] = list
@@ -105,13 +121,24 @@ func (e *Engine) Restore(s State) {
 	}
 	maps.Copy(e.started, s.StartedRuns)
 	maps.Copy(e.budget, s.Budget)
+	maps.Copy(e.exhausted, s.Exhausted)
+	maps.Copy(e.rearmed, s.Rearmed)
 	e.acted, e.stacked, e.calmUntil = s.Acted, s.Stacked, s.CalmUntil
 	e.calm, e.budgetSet = s.Calm, s.BudgetSet
 	maps.Copy(e.lostInRow, s.LostInRow)
 	maps.Copy(e.stoppedUntil, s.StoppedUntil)
-	e.goal, e.resumed, e.rearm = s.Goal, s.Resume, s.Rearm
+	e.goal, e.resumed = s.Goal, s.Resume
 	e.restored = true
-	e.turnBack(e.now())
+	now := e.now()
+	e.turnBack(now)
+	for id, known := range e.jobs {
+		// The job was read before now, so no more than was left then is left.
+		m, _ := parseModule(known.Entry)
+		if latest := now.Add(m.left); known.Due.After(latest) {
+			known.Due = latest
+			e.jobs[id] = known
+		}
+	}
 	e.saved = e.Snapshot()
 }
 

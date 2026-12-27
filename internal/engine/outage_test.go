@@ -211,6 +211,7 @@ func TestRefusedAttemptGetsNoLongWindowAfterAnOutage(t *testing.T) {
 
 func TestBusyWithOurKnownJobIsNotCountedTwice(t *testing.T) {
 	r := newRig(t, step7(10))
+	r.Config.GoneAfter = 1
 	r.game.recipes["7"] = recipe{covered: 100, maxRuns: 5}
 	r.tick()
 	known := r.game.module("1").job
