@@ -121,7 +121,16 @@ func (e *Engine) Restore(s State) {
 	maps.Copy(e.stoppedUntil, s.StoppedUntil)
 	e.goal, e.resumed, e.rearm = s.Goal, s.Resume, s.Rearm
 	e.restored = true
-	e.turnBack(e.now())
+	now := e.now()
+	e.turnBack(now)
+	for id, known := range e.jobs {
+		// The job was read before now, so no more than was left then is left.
+		m, _ := parseModule(known.Entry)
+		if latest := now.Add(m.left); known.Due.After(latest) {
+			known.Due = latest
+			e.jobs[id] = known
+		}
+	}
 	e.saved = e.Snapshot()
 }
 
