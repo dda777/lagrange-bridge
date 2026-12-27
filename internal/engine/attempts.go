@@ -16,6 +16,7 @@ const maxAttempts = 4
 // recognize that job if it appears.
 type Attempt struct {
 	RecipeID string
+	Recipe   string // its name
 	Runs     int
 	At       time.Time
 	// WithItems: the call named the stacks to use.
@@ -35,11 +36,12 @@ func (e *Engine) unconfirmedFor() time.Duration {
 
 // settleFor is how old a lost attempt may be to have started a job that is seen
 // now. An attempt too old at a good reading is dropped there, so one still here
-// was young at the last good reading: if the engine was off or got no reading
-// since, nobody could see the job earlier. While it was idle, or the module
-// excluded, the pilot may have started one by hand.
+// was young at the last good reading, or its module was missing there: if the
+// engine was off or got no reading since, nobody could see the job earlier. While
+// it was idle, or the module excluded, the pilot may have started one by hand.
 func (e *Engine) settleFor(moduleID string) time.Duration {
-	if e.restored || !e.wasIdle && !e.wasExcluded[moduleID] {
+	_, missing := e.missingSince[moduleID]
+	if e.restored || missing || !e.wasIdle && !e.wasExcluded[moduleID] {
 		return max(restoredFor, e.unconfirmedFor())
 	}
 	return e.unconfirmedFor()
@@ -142,10 +144,12 @@ func (e *Engine) take(moduleID, recipeID string, runs int) {
 	}
 }
 
-// expire drops the attempts that are too old to start a job any more.
+// expire drops the attempts that are too old to start a job any more. A lost one
+// in a missing module is left to away: nobody can see whether it has.
 func (e *Engine) expire(now time.Time) {
 	for id := range e.unconfirmed {
-		e.keepAttempts(id, func(a Attempt) bool { return now.Sub(a.At) <= e.unconfirmedFor() })
+		_, missing := e.missingSince[id]
+		e.keepAttempts(id, func(a Attempt) bool { return a.Lost && missing || now.Sub(a.At) <= e.unconfirmedFor() })
 	}
 }
 

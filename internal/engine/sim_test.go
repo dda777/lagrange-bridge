@@ -496,7 +496,7 @@ func (s *sim) checkHidden() {
 			continue
 		}
 		// The finish time is saved to the minute.
-		if ok && s.time.Sub(m.job.end) < vanishedFor-dueDrift {
+		if ok && s.time.Sub(m.job.end) < DefaultOutOfSightFor-dueDrift {
 			s.fatalf("job %+v in the hidden module %s was given up too early: %+v", *m.job, m.id, known)
 		}
 		if !ok && s.engine.own[m.id] == m.job.id {

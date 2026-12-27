@@ -11,9 +11,8 @@ import (
 )
 
 const (
-	// vanishedFor is how long after its finish a job of a module that is not
-	// listed is still counted on.
-	vanishedFor = 30 * time.Minute
+	// DefaultOutOfSightFor: see Config.
+	DefaultOutOfSightFor = 30 * time.Minute
 	// dueDrift is the change of a finish time worth saving.
 	dueDrift = time.Minute
 )
@@ -88,30 +87,67 @@ func (e *Engine) expect(m module, job observe.Job, now time.Time) {
 	e.jobs[m.ID] = KnownJob{JobID: job.ID, State: jobRunning, Entry: entry, Due: now.Add(left)}
 }
 
-// missing reports the jobs of ours whose module is not listed and gives up those
-// that have been over for long.
+func (e *Engine) outOfSightFor() time.Duration {
+	if e.Config.OutOfSightFor > 0 {
+		return max(e.Config.OutOfSightFor, e.unconfirmedFor())
+	}
+	return max(DefaultOutOfSightFor, e.unconfirmedFor())
+}
+
+// missing follows the modules with work of ours that are not listed.
 func (e *Engine) missing(modules []module, now time.Time) {
-	for _, id := range slices.Sorted(maps.Keys(e.jobs)) {
-		known := e.jobs[id]
-		if known.GivenUp || slices.ContainsFunc(modules, func(m module) bool { return m.ID == id }) {
-			continue
+	for _, m := range modules {
+		delete(e.missingSince, m.ID)
+	}
+	ids := slices.AppendSeq(slices.Collect(maps.Keys(e.jobs)), maps.Keys(e.unconfirmed))
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
+		if !slices.ContainsFunc(modules, func(m module) bool { return m.ID == id }) {
+			e.away(id, now)
 		}
-		d := Decision{Kind: Stuck, ModuleID: id}
+	}
+}
+
+// away is called when a module is not there: it is not listed, or the game does
+// not know it. The job of ours in it and the starts without an answer are kept
+// until the window ends that begins with the first such call.
+func (e *Engine) away(moduleID string, now time.Time) {
+	known, ours := e.jobs[moduleID]
+	ours = ours && !known.GivenUp
+	attempts := lostOnly(e.unconfirmed[moduleID])
+	if !ours && len(attempts) == 0 {
+		return
+	}
+	over := now.Sub(since(e.missingSince, moduleID, now)) > e.outOfSightFor()
+	// A lost call may have started its job after the last reading.
+	for i := range e.unconfirmed[moduleID] {
+		e.unconfirmed[moduleID][i].free = 0
+	}
+	if ours {
+		d := Decision{Kind: Stuck, ModuleID: moduleID}
 		if m, err := parseModule(known.Entry); err == nil && m.Job != nil {
 			d.Recipe, d.Runs = m.Job.Recipe, m.Job.Runs
 		}
-		if now.Sub(known.Due) <= vanishedFor {
-			d.Text = fmt.Sprintf("module %s with our job is no longer listed", id)
-			e.alert("vanished:"+id, d)
-			continue
+		if over {
+			known.GivenUp = true
+			e.jobs[moduleID] = known
+			delete(e.own, moduleID)
+			delete(e.seen, moduleID)
+			e.replanDue = true
+			d.Text = fmt.Sprintf("module %s with our job did not come back, the job is given up and its work may be planned again", moduleID)
+			e.emit(d)
+		} else {
+			d.Text = fmt.Sprintf("module %s with our job is no longer listed", moduleID)
+			e.alert("vanished:"+moduleID, d)
 		}
-		known.GivenUp = true
-		e.jobs[id] = known
-		delete(e.own, id)
-		delete(e.seen, id)
-		e.replanDue = true
-		d.Text = fmt.Sprintf("module %s with our job did not come back, the job is given up and its work may be planned again", id)
-		e.emit(d)
+	}
+	if !over {
+		return
+	}
+	delete(e.missingSince, moduleID)
+	delete(e.unconfirmed, moduleID)
+	for _, a := range attempts {
+		e.emit(Decision{Kind: Stuck, ModuleID: moduleID, Recipe: a.Recipe, Runs: a.Runs, Text: fmt.Sprintf("module %s did not come back after a start without an answer: whether the job runs is not known, its work may be started again", moduleID)})
 	}
 }
 

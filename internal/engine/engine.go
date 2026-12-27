@@ -113,6 +113,11 @@ type Config struct {
 	// Then set it to UnconfirmedFor. A longer HoldFor extends UnconfirmedFor. 0
 	// is right if the end of a call is known here.
 	HoldFor time.Duration
+	// OutOfSightFor is how long a job of ours, or a start that brought no answer,
+	// is still counted on while its module is not listed. The time runs from the
+	// first reading without the module. DefaultOutOfSightFor if not set, and at
+	// least UnconfirmedFor.
+	OutOfSightFor time.Duration
 	// MaxLostActions is how many calls of one command (start_job, collect_output
 	// or stack_all) in a row may bring no answer before that command stops for
 	// LostActionsPause. A change of Control.Goal or Control.Resume ends the stop
@@ -146,19 +151,20 @@ type Engine struct {
 	Config Config
 
 	// Accounting, by module id.
-	seen        map[string]seenJob // the job of the last reading
-	own         map[string]string  // the last job started here
-	foreign     map[string]string  // the last foreign job reported
-	collected   map[string]string  // the last job reported as collected
-	lostCollect map[string]string  // the last job collected without an answer
-	unconfirmed map[string][]Attempt
-	jobs        map[string]KnownJob // ours, not collected yet
-	restored    bool                // no reading since Restore
-	wasIdle     bool                // not running all the time since the last good reading
-	wasExcluded map[string]bool     // at some moment since then
-	saved       State               // as Config.Persist last took it
-	observed    bool                // the industry was read at least once
-	excluded    map[string]bool
+	seen         map[string]seenJob // the job of the last reading
+	own          map[string]string  // the last job started here
+	foreign      map[string]string  // the last foreign job reported
+	collected    map[string]string  // the last job reported as collected
+	lostCollect  map[string]string  // the last job collected without an answer
+	unconfirmed  map[string][]Attempt
+	jobs         map[string]KnownJob // ours, not collected yet
+	missingSince map[string]time.Time
+	restored     bool            // no reading since Restore
+	wasIdle      bool            // not running all the time since the last good reading
+	wasExcluded  map[string]bool // at some moment since then
+	saved        State           // as Config.Persist last took it
+	observed     bool            // the industry was read at least once
+	excluded     map[string]bool
 
 	// Spending, by recipe id, since the goal changed.
 	started   map[string]int
@@ -229,6 +235,7 @@ func (e *Engine) init() {
 	e.lostCollect = map[string]string{}
 	e.unconfirmed = map[string][]Attempt{}
 	e.jobs = map[string]KnownJob{}
+	e.missingSince = map[string]time.Time{}
 	e.wasExcluded = map[string]bool{}
 	e.checks = map[checkKey]check{}
 	e.memos = map[stepKey]*memo{}
@@ -381,6 +388,10 @@ func (e *Engine) turnBack(now time.Time) {
 	for command, until := range e.stoppedUntil {
 		limit(&until, now.Add(e.lostActionsPause()))
 		e.stoppedUntil[command] = until
+	}
+	for id, at := range e.missingSince {
+		limit(&at, now)
+		e.missingSince[id] = at
 	}
 	limit(&e.readCalmUntil, now.Add(TCalmMax))
 	for _, list := range e.unconfirmed {

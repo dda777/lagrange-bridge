@@ -175,7 +175,7 @@ func TestModuleVanishesRightAfterTheStart(t *testing.T) {
 		m.Job.Makes[0].Quantity != 10 || m.Job.Makes[0].TypeID != 88 || m.Job.Makes[0].TypeName != "Plate" {
 		t.Errorf("%s", r.planner.industry)
 	}
-	r.run(43 * time.Minute) // 20 min of work are not over yet with the half hour.
+	r.run(24 * time.Minute) // Half an hour from the first reading, whatever the job takes.
 	if r.Snapshot().Own["1"] == "" {
 		t.Error("given up too early")
 	}
@@ -209,16 +209,12 @@ func TestReadyJobDoesNotMoveItsFinishTime(t *testing.T) {
 	r.tick()
 	r.game.finish("1")
 	r.control.Excluded = map[string]bool{"1": true}
+	r.after(Tick)
+	r.after(TAct) // Read as ready twice.
+	due := r.Snapshot().Jobs["1"].Due
 	r.run(time.Hour)
-	r.game.modules = r.game.modules[1:]
-	r.after(Tick)
-	if r.Snapshot().Own["1"] != "" {
-		t.Error("a job that ended an hour ago has no window")
-	}
-	r.game.modules = append(r.game.modules, &facility{id: "1", name: "Printer", online: true, job: strings.Replace(job("9001", "7", "ready", 5, true), "60.0", "0.0", 1)})
-	r.after(Tick)
-	if s := r.Snapshot(); s.Own["1"] != "9001" || s.Jobs["1"].GivenUp {
-		t.Errorf("%+v", s)
+	if k := r.Snapshot().Jobs["1"]; k.State != "ready" || due.After(r.clock.now) || k.Due.Sub(due).Abs() > dueDrift {
+		t.Errorf("%v, want %v", k.Due, due)
 	}
 }
 

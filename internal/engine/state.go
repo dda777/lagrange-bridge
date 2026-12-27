@@ -20,10 +20,13 @@ type State struct {
 	Own         map[string]string    // module id -> job id
 	Unconfirmed map[string][]Attempt // module id -> lost attempts
 	Jobs        map[string]KnownJob  // module id -> the job of Own in it
-	Acted       time.Time
-	Stacked     time.Time
-	CalmUntil   time.Time
-	Calm        time.Duration
+	// MissingSince: module id -> the first reading without the module. It holds
+	// only modules with a job in Jobs that is not given up, or with a lost attempt.
+	MissingSince map[string]time.Time
+	Acted        time.Time
+	Stacked      time.Time
+	CalmUntil    time.Time
+	Calm         time.Duration
 	// By command: the calls in a row without an answer, and the time until which
 	// it is not called after too many of them.
 	LostInRow    map[string]int
@@ -47,6 +50,7 @@ func (e *Engine) Snapshot() State {
 		Own:          maps.Clone(e.own),
 		Unconfirmed:  map[string][]Attempt{},
 		Jobs:         maps.Clone(e.jobs),
+		MissingSince: maps.Clone(e.missingSince),
 		Acted:        e.acted,
 		Stacked:      e.stacked,
 		CalmUntil:    e.calmUntil,
@@ -93,6 +97,7 @@ func (e *Engine) Restore(s State) {
 	}
 	maps.Copy(e.own, s.Own)
 	maps.Copy(e.jobs, s.Jobs)
+	maps.Copy(e.missingSince, s.MissingSince)
 	for id, list := range s.Unconfirmed {
 		if list = lostOnly(list); len(list) > 0 {
 			e.unconfirmed[id] = list

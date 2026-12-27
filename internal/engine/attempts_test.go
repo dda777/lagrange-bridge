@@ -57,18 +57,6 @@ func TestLostStartIsRepeatedAfterTwoFreeReadingsAndAPlan(t *testing.T) {
 	r.wantCalls("start_job", 2)
 }
 
-func TestLostStartInAMissingModuleIsHeldUntilItExpires(t *testing.T) {
-	r := newRig(t, step7(5))
-	r.game.add("2")
-	r.game.on("start_job", lost(func() { r.game.modules = r.game.modules[1:] }))
-	r.tick()
-	r.planner.plan.Steps = []Step{on("2", 5)}
-	r.run(DefaultUnconfirmedFor - 2*Tick)
-	r.wantCalls("start_job", 1)
-	r.run(5 * Tick)
-	r.wantCalls("start_job", 2)
-}
-
 func TestLostStartDoesNotHoldOtherRecipes(t *testing.T) {
 	r := newRig(t, step7(5), recipe8(2))
 	r.game.recipes["8"] = recipe{covered: 9, maxRuns: 5}

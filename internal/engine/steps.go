@@ -269,7 +269,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		return false
 	}
 	_, withItems := args["item_ids"]
-	r := e.act(ctx, m.ID, "start_job", args, &Attempt{RecipeID: s.RecipeID, Runs: n, WithItems: withItems})
+	r := e.act(ctx, m.ID, "start_job", args, &Attempt{RecipeID: s.RecipeID, Recipe: s.Name, Runs: n, WithItems: withItems})
 	if r.outcome == deferred {
 		return false
 	}
