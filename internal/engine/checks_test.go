@@ -140,3 +140,61 @@ func TestOldCheckStartsNothing(t *testing.T) {
 	r.wantCalls("list_recipes", 3)
 	r.wantCalls("start_job", 1)
 }
+
+// A step that is not looked at anyway takes no turn: its turn would never end.
+func TestStepsThatCannotStartTakeNoTurn(t *testing.T) {
+	for name, block := range map[string]func(r *rig){
+		"not allowed": func(r *rig) { r.control.Excluded = map[string]bool{"1": true} },
+		"offline":     func(r *rig) { r.game.module("1").online = false },
+		"busy":        func(r *rig) { r.game.module("1").job = job("50", "8", "running", 1, false) },
+		"resting":     func(r *rig) { r.memos[stepKey{"1", "7"}] = &memo{rest: r.clock.now.Add(time.Hour)} },
+		"held": func(r *rig) {
+			r.Config.HoldFor = time.Hour
+			r.remember("1", Attempt{RecipeID: "7", Runs: 1, At: r.clock.now, Lost: true})
+		},
+		"spent": func(r *rig) { r.started["7"] = 1000 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, step7(1), Step{ModuleID: "2", RecipeID: "8", Runs: 1})
+			r.Config.MaxChecksPerTick = 1
+			r.game.add("2")
+			r.game.module("2").name = "Assembler"
+			r.game.recipes["8"] = recipe{covered: 9, maxRuns: 9}
+			r.once()
+			block(r)
+			r.run(4 * Tick)
+			if c := r.wantCalls("start_job", 1)[0]; string(c.args["module_id"]) != "2" {
+				t.Error(c)
+			}
+		})
+	}
+}
+
+func TestUncheckedStepsKeepWaiting(t *testing.T) {
+	r := waitingFor(t, 10)
+	r.Config.MaxChecksPerTick = 1
+	r.once()
+	for range 15 {
+		r.next(Tick)
+	}
+	r.asked, r.feed = r.clock.now, nil
+	clear(r.alerted)
+	r.next(Tick)
+	r.wantKind(WaitingInput, 10)
+}
+
+// The answer about the only step with input gets old before its next turn.
+func TestFreeModuleIsReportedWhileChecksTakeTurns(t *testing.T) {
+	r := waitingFor(t, 20)
+	r.planner.plan.Steps = append([]Step{step7(5)}, r.planner.plan.Steps...)
+	r.Config.MaxChecksPerTick = 1
+	r.Writer = &fakeWriter{game: r.game, failing: true} // No start goes through.
+	r.once()
+	r.run(8 * time.Minute)
+	for _, d := range r.kinds(Stuck) {
+		if d.Recipe == "R7" {
+			return
+		}
+	}
+	t.Errorf("%+v", r.feed)
+}
