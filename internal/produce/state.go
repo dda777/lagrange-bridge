@@ -15,6 +15,9 @@ import (
 	"github.com/dda777/lagrange-bridge/internal/statefile"
 )
 
+// BrokenText tells the site that Load has failed; the error itself names files.
+const BrokenText = "the saved state of the engine cannot be read on this computer: nothing is started or collected. `lagrange-bridge status` names the file"
+
 const (
 	engineFile     = "engine.json"
 	controllerFile = "controller-id"

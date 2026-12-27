@@ -26,6 +26,9 @@ func fakeAction(command string, args map[string]json.RawMessage) (reply string, 
 	if file == "" {
 		return "", false
 	}
+	if fault := os.Getenv("CMD_GP_FAULT"); fault != "" && command == "collect_output" {
+		return fault, true
+	}
 	_, err := os.Stat(file)
 	busy := err == nil
 	switch command {

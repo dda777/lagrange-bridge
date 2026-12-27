@@ -99,6 +99,10 @@ func Detail(r Reply) map[string]json.RawMessage {
 	return object(object(object(r.Raw)["data"])["detail"])
 }
 
+// FromGame tells whether a refusal was written by the game and not by
+// ghostprotocol, whose own texts may name folders of this computer.
+func FromGame(r Reply) bool { return code(object(r.Raw)) == "game_error" }
+
 // code prefers data.code over the top-level code.
 func code(top map[string]json.RawMessage) string {
 	if c := str(object(top["data"])["code"]); c != "" {

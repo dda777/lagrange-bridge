@@ -287,8 +287,8 @@ func (c *Calls) refuse(ctx context.Context, next Call, kind, reason string) {
 	c.settle(next.id, site.CallResult{Kind: kind, Reason: reason})
 }
 
-// resultOf puts the outcome of a call into the site's words. The texts of errors
-// may name local paths, so they stay here.
+// resultOf puts the outcome of a call into the site's words. The texts of errors,
+// and those of ghostprotocol itself, may name local paths, so they stay here.
 func resultOf(reply gp.Reply, err error) site.CallResult {
 	r := site.CallResult{Reply: reply.Raw, Reason: gp.Reason(reply)}
 	switch kind := gp.Kind(reply, err); {
@@ -305,9 +305,13 @@ func resultOf(reply gp.Reply, err error) site.CallResult {
 	case kind == gp.OK:
 		r.Kind = site.ResultOK
 	case kind == gp.Pipe:
-		r.Kind = site.ResultPipe
+		r.Kind, r.Reply = site.ResultPipe, nil
 	default:
 		r.Kind = site.ResultGame
+		if !gp.FromGame(reply) {
+			// The code says it all.
+			r.Reply, _ = json.Marshal(map[string]string{"code": r.Reason})
+		}
 	}
 	r.Reason = short(r.Reason)
 	return r

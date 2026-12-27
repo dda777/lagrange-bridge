@@ -43,7 +43,8 @@ type Gate struct {
 	// Only, if not empty, holds the ids of the only modules to act in.
 	Only []string
 	// Broken, if set, says why this run must not produce whatever else holds.
-	Broken string
+	// It goes to the site, so it names no file; Detail, for this computer only, may.
+	Broken, Detail string
 	// Scope is what the stored link may do.
 	Scope func() ([]string, error)
 	Clock wallclock.Clock
@@ -343,6 +344,8 @@ func (g *Gate) status() Status {
 	}
 	v := g.verdict()
 	switch {
+	case v.why == g.Broken && g.Detail != "":
+		s.Engine = "not producing: " + g.Detail
 	case v.why != "" && v.state == engine.StateRunning:
 		s.Engine = "collecting only: " + v.why
 	case v.why != "":

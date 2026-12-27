@@ -97,7 +97,7 @@ func setUpProduction(loop *bridge.Loop, o runOptions, dir string, exec gp.Exec, 
 	saved, err := state.Load()
 	if err != nil {
 		// The bridge goes on without producing and says why.
-		gate.Broken = err.Error()
+		gate.Broken, gate.Detail = produce.BrokenText, err.Error()
 		return nil
 	}
 	loop.Produce.Engine = produce.NewLocal(caller, planner, feed, saved, state.Save)

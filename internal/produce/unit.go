@@ -57,6 +57,9 @@ func (u *Unit) Report() {
 	}
 	if v.why != u.stop {
 		u.stop = v.why
+		if v.why == u.Gate.Broken && u.Gate.Detail != "" {
+			u.Feed.Note(u.Gate.Detail)
+		}
 		u.Feed.Add(engine.Decision{Kind: v.stop, Text: v.why})
 	}
 }

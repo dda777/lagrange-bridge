@@ -292,7 +292,7 @@ func TestOutcomesOfTheGame(t *testing.T) {
 		"no client":    {`{"code":"no_client"}`, nil, `A {"reply":{"code":"no_client"},"kind":"game","reason":"no_client"}`},
 		"no scope":     {`{"code":"scope_denied"}`, nil, `A {"reply":{"code":"scope_denied"},"kind":"game","reason":"scope_denied"}`},
 		"timeout":      {``, gp.ErrTimeout, `A {"reply":{},"kind":"pipe","reason":"the game did not answer in time"}`},
-		"broken pipe":  {`{"code":"pipe_error"}`, nil, `A {"reply":{"code":"pipe_error"},"kind":"pipe","reason":"pipe_error"}`},
+		"broken pipe":  {`{"code":"pipe_error"}`, nil, `A {"reply":{},"kind":"pipe","reason":"pipe_error"}`},
 		"exit status":  {``, fmt.Errorf("%w: C:\\Users\\me", gp.ErrExitStatus), `A {"reply":{},"kind":"pipe","reason":"the game did not answer"}`},
 		"cancelled":    {``, context.Canceled, `A {"reply":{},"kind":"pipe","reason":"the game did not answer"}`},
 		"no program":   {``, fmt.Errorf("%w: /home/me", gp.ErrNotStarted), `A {"reply":{},"kind":"not_sent","reason":"ghostprotocol was not started"}`},
