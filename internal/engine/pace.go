@@ -21,10 +21,14 @@ type WriterStatus struct {
 // one action at most.
 type Writer interface {
 	Status(ctx context.Context) (WriterStatus, error)
-	// Claim fails if someone else is the writer. Nothing is held then.
+	// Claim returns ErrWriterBusy if another program is the writer. After any
+	// other error the claim may be held, and the engine releases it later.
 	Claim(ctx context.Context) error
 	Release(ctx context.Context) error
 }
+
+// ErrWriterBusy means another program is the writer.
+var ErrWriterBusy = errors.New("another program is the writer")
 
 type outcome int
 
@@ -67,17 +71,20 @@ func (e *Engine) call(ctx context.Context, command string, args map[string]json.
 		r.outcome = notExecuted
 	case kind == gp.Pipe:
 		r.outcome = unknown
-		e.calm = min(TCalmMax, max(TCalm, 2*e.calm))
-		e.calmUntil = e.Clock.Now().Add(e.calm)
+		e.readCalm = min(TCalmMax, max(TCalm, 2*e.readCalm))
+		e.readCalmUntil = e.Clock.Now().Add(e.readCalm)
 	case kind == gp.OK:
-		r.outcome, e.calm = executed, 0
+		r.outcome, e.readCalm = executed, 0
 	case kind == gp.Game:
-		r.outcome, r.reason, e.calm = refused, gp.Reason(reply), 0
+		r.outcome, r.reason, e.readCalm = refused, gp.Reason(reply), 0
 	default:
-		r.outcome, e.calm = notExecuted, 0
+		r.outcome, e.readCalm = notExecuted, 0
 	}
 	e.halted = e.halted || r.outcome == unknown || r.outcome == notExecuted
-	e.count(command, r)
+	// Lost actions are counted by lost.
+	if class, _ := allow.ClassOf(command); class != allow.Produce || r.outcome != unknown {
+		e.count(command, r)
+	}
 	return r
 }
 
@@ -94,9 +101,13 @@ func (e *Engine) count(command string, r result) {
 }
 
 // NotBefore returns the time before which a tick can do no action. A caller
-// that wants no delay beyond the pace may schedule its next tick for it.
+// that wants no delay beyond the pace may tick then as well. It must not tick
+// later than after Tick: the other ticks watch the jobs.
 func (e *Engine) NotBefore() time.Time {
 	at := e.calmUntil
+	if e.readCalmUntil.After(at) {
+		at = e.readCalmUntil
+	}
 	if !e.acted.IsZero() && e.acted.Add(TAct).After(at) {
 		at = e.acted.Add(TAct)
 	}
@@ -104,20 +115,28 @@ func (e *Engine) NotBefore() time.Time {
 }
 
 func (e *Engine) mayAct() bool {
-	return !e.halted && e.actions < max(1, e.Config.MaxActionsPerTick) && !e.Clock.Now().Before(e.NotBefore())
+	return !e.halted && !e.idle && !e.Clock.Now().Before(e.NotBefore())
 }
 
 // act makes one call that changes the game. The caller has asked mayAct.
 func (e *Engine) act(ctx context.Context, command string, args map[string]json.RawMessage) result {
+	e.idle = true
 	release, ok := e.claim(ctx)
 	if !ok {
-		e.halted = true
 		return result{outcome: deferred}
 	}
 	defer release()
 	r := e.call(ctx, command, args)
-	e.actions++
 	e.acted = e.Clock.Now()
+	switch r.outcome {
+	case executed, refused:
+		e.answered()
+	case unknown:
+		// A call cut short by the caller says nothing about the client.
+		if ctx.Err() == nil {
+			e.lost()
+		}
+	}
 	return r
 }
 
@@ -125,27 +144,36 @@ func (e *Engine) claim(ctx context.Context) (release func(), ok bool) {
 	if e.Writer == nil {
 		return func() {}, true
 	}
+	if e.releaseOwed {
+		e.release(ctx)
+	}
 	status, err := e.Writer.Status(ctx)
 	if err != nil || status.Draining {
 		e.count("control status", result{outcome: notExecuted, reason: "actions are not accepted now"})
 		return nil, false
 	}
-	release = func() {}
-	if status.Required {
-		// A claim is given back even if ctx is done by then.
-		release = func() {
-			if e.Writer.Release(context.WithoutCancel(ctx)) != nil {
-				e.count("control release", result{outcome: unknown, reason: "no answer"})
-			}
-		}
-		if e.Writer.Claim(ctx) != nil {
-			e.count("control claim", result{outcome: refused, reason: "held by another program"})
-			return nil, false
-		}
-		e.failures["control claim"] = 0
-	}
 	e.failures["control status"] = 0
-	return release, true
+	if !status.Required {
+		return func() {}, true
+	}
+	if err := e.Writer.Claim(ctx); err != nil {
+		e.releaseOwed = !errors.Is(err, ErrWriterBusy)
+		e.count("control claim", result{outcome: refused, reason: "the writer was not claimed"})
+		return nil, false
+	}
+	e.failures["control claim"] = 0
+	return func() { e.release(ctx) }, true
+}
+
+// release gives a claim back even if ctx is done. If that fails, it is tried
+// once more before the next action.
+func (e *Engine) release(ctx context.Context) {
+	e.releaseOwed = e.Writer.Release(context.WithoutCancel(ctx)) != nil
+	if e.releaseOwed {
+		e.count("control release", result{outcome: unknown, reason: "no answer"})
+		return
+	}
+	e.failures["control release"] = 0
 }
 
 // stack merges the stacks in the cargo. The time is taken before the answer, so

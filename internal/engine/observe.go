@@ -171,6 +171,9 @@ func (e *Engine) gone(moduleID string, was seenJob, now time.Time) {
 	switch {
 	case was.ID == "" || e.own[moduleID] != was.ID:
 	case was.State == jobReady || !now.Before(was.due()):
+		if e.lostCollect[moduleID] == was.ID {
+			e.answered()
+		}
 		e.reportCollected(moduleID, was, "the output is no longer in the module")
 	default:
 		// Cancelled, it seems: its runs are still to be done.
@@ -190,6 +193,9 @@ func (e *Engine) reportCollected(moduleID string, job seenJob, text string) {
 // the module is free now.
 func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 	r := e.act(ctx, "collect_output", map[string]json.RawMessage{"module_id": m.raw})
+	if r.outcome == unknown {
+		e.lostCollect[m.ID] = m.Job.ID
+	}
 	// nothing_made: an earlier call without an answer has done it.
 	if r.outcome == executed || r.outcome == refused && r.reason == "nothing_made" {
 		job := e.seen[m.ID]

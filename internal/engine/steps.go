@@ -70,7 +70,7 @@ func (e *Engine) work(ctx context.Context, modules []module, now time.Time) {
 			return
 		}
 		at := (first + i) % len(modules)
-		m, before, again := modules[at], e.actions, false
+		m, before, again := modules[at], e.acted, false
 		switch {
 		case e.excluded[m.ID]:
 		case m.Job != nil:
@@ -80,7 +80,7 @@ func (e *Engine) work(ctx context.Context, modules []module, now time.Time) {
 		case m.Online:
 			again = e.fill(ctx, m, now)
 		}
-		if e.actions > before {
+		if e.acted != before {
 			e.next = modules[(at+1)%len(modules)].ID
 			if again {
 				e.next = m.ID

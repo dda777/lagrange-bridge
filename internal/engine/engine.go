@@ -90,11 +90,14 @@ type Config struct {
 	// UnconfirmedFor is how long after a start without an answer its job may
 	// still appear. DefaultUnconfirmedFor if not set.
 	UnconfirmedFor time.Duration
+	// MaxLostActions is how many actions in a row may bring no answer before all
+	// actions stop for LostActionsPause. The pilot ends the stop sooner by a
+	// change of Control.State or of the goal. The defaults are 3 and 10 min.
+	MaxLostActions   int
+	LostActionsPause time.Duration
 	// AdoptRunning takes over the jobs of this pilot that are there at the first
 	// reading. Otherwise they are foreign.
 	AdoptRunning bool
-	// MaxActionsPerTick is 1 if not set. TAct applies between them as well.
-	MaxActionsPerTick int
 }
 
 // Engine is used from one goroutine only. GP, Planner, Clock and Control are
@@ -115,6 +118,7 @@ type Engine struct {
 	own         map[string]string  // the last job started here
 	foreign     map[string]string  // the last foreign job reported
 	collected   map[string]string  // the last job reported as collected
+	lostCollect map[string]string  // the last job collected without an answer
 	unconfirmed map[string][]Attempt
 	observed    bool // the industry was read at least once
 	excluded    map[string]bool
@@ -139,14 +143,19 @@ type Engine struct {
 	watched      map[string]seenJob   // the job as first seen
 
 	// Pace.
-	acted     time.Time
-	calmUntil time.Time
-	calm      time.Duration
-	stacked   time.Time
-	actions   int  // in this tick
-	halted    bool // no more calls in this tick
-	failures  map[string]int
-	alerted   map[string]time.Time
+	acted         time.Time
+	stacked       time.Time
+	calmUntil     time.Time // no action before
+	calm          time.Duration
+	lostInRow     int
+	readCalmUntil time.Time // no call at all before
+	readCalm      time.Duration
+	releaseOwed   bool   // a claim of ours may be left
+	idle          bool   // no more actions in this tick
+	halted        bool   // no more calls in this tick
+	state         string // of the last Control
+	failures      map[string]int
+	alerted       map[string]time.Time
 }
 
 func (e *Engine) init() {
@@ -157,6 +166,7 @@ func (e *Engine) init() {
 	e.own = map[string]string{}
 	e.foreign = map[string]string{}
 	e.collected = map[string]string{}
+	e.lostCollect = map[string]string{}
 	e.unconfirmed = map[string][]Attempt{}
 	e.checks = map[checkKey]check{}
 	e.memos = map[stepKey]*memo{}
@@ -176,10 +186,10 @@ func (e *Engine) resetTimers() {
 // GoalChanged drops the steps of the old goal; the next tick asks for a plan.
 func (e *Engine) GoalChanged() {
 	e.steps, e.planned, e.plannedAt = nil, false, time.Time{}
+	e.resume()
 }
 
-// Tick reads the production once and does at most Config.MaxActionsPerTick
-// actions. It never waits: an action whose time has not come is left to a later
+// Tick reads the production once and does at most one action. It never waits: an action whose time has not come is left to a later
 // tick, see NotBefore. done means the goal is reached and every module is free.
 // An error means the production could not be read or ctx is done; the caller
 // may tick less often while it lasts.
@@ -189,6 +199,13 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	if e.Control != nil {
 		control = e.Control()
 	}
+	if control.State != StateRunning && control.State != StatePaused {
+		control.State = StateIdle
+	}
+	if e.state != "" && e.state != control.State {
+		e.resume()
+	}
+	e.state = control.State
 	running := control.State == StateRunning
 	if !running {
 		e.resetTimers()
@@ -197,10 +214,10 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 		}
 	}
 	now := e.Clock.Now()
-	if now.Before(e.calmUntil) {
+	if now.Before(e.readCalmUntil) {
 		return false, ctx.Err()
 	}
-	e.actions, e.halted = 0, false
+	e.idle, e.halted = false, false
 
 	industry, modules, err := e.readIndustry(ctx)
 	if err != nil {

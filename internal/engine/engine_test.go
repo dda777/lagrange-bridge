@@ -465,7 +465,7 @@ func TestOldStepsStayWhenThePlannerFails(t *testing.T) {
 
 func TestWriterClaim(t *testing.T) {
 	r := newRig(t, step7(5))
-	w := &fakeWriter{game: r.game, claimErr: errors.New("held"), status: WriterStatus{Required: true}}
+	w := &fakeWriter{game: r.game, claimErr: ErrWriterBusy, status: WriterStatus{Required: true}}
 	r.Writer = w
 	r.tick()
 	if len(r.game.actions()) != 0 || r.steps[0].left != 5 {
