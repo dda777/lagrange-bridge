@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -22,6 +23,9 @@ const (
 // Ping is the Name of the event Stream makes of a comment line, which the site
 // sends to show that the connection is alive.
 const Ping = ":ping"
+
+// printableID is the form of the ids that go back to the site in a header.
+var printableID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // ServerEvent is one server-sent event.
 type ServerEvent struct {
@@ -48,7 +52,8 @@ func (c *Client) streamHTTP() *http.Client {
 }
 
 // Stream opens GET /bridge/stream and calls on for each event and comment until
-// the connection ends. A clean end returns nil. It does not watch for silence:
+// the connection ends. A later one tells the site the id of the last event, so
+// that a call lost with the connection comes again. A clean end returns nil. It does not watch for silence:
 // the caller cancels ctx.
 func (c *Client) Stream(ctx context.Context, token string, on func(ServerEvent)) error {
 	req, err := c.newRequest(ctx, http.MethodGet, "/bridge/stream", token, nil)
@@ -56,6 +61,9 @@ func (c *Client) Stream(ctx context.Context, token string, on func(ServerEvent))
 		return err
 	}
 	req.Header.Set("Accept", "text/event-stream")
+	if id, _ := c.lastEvent.Load().(string); id != "" {
+		req.Header.Set("Last-Event-ID", id)
+	}
 	res, err := c.streamHTTP().Do(req)
 	if errors.Is(err, ErrRedirect) {
 		return ErrRedirect
@@ -93,6 +101,9 @@ func (c *Client) Stream(ctx context.Context, token string, on func(ServerEvent))
 					event.Data = json.RawMessage(strings.Join(data, "\n"))
 				}
 				on(event)
+				if printableID.MatchString(event.ID) {
+					c.lastEvent.Store(event.ID)
+				}
 			}
 			event, data, size = ServerEvent{}, nil, 0
 		case field == "":

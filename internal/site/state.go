@@ -52,8 +52,8 @@ type Event struct {
 	Data map[string]any `json:"data"`
 }
 
-// ErrTooLarge means the site refused a snapshot for its size.
-var ErrTooLarge = errors.New("the snapshot is too large for the site")
+// ErrTooLarge means the site refused a body for its size, or would.
+var ErrTooLarge = errors.New("the data is too large for the site")
 
 // Reply is what the site answers to a snapshot it has taken.
 type Reply struct {
@@ -61,12 +61,16 @@ type Reply struct {
 	PollMs int `json:"pollMs"`
 	// NeedCargo asks for the cargo in the next snapshot.
 	NeedCargo bool `json:"needCargo"`
+	// Production is what the pilot has set on the site, or nil if the site did
+	// not say or said it in a form that is not understood.
+	Production *Production `json:"-"`
 	// GzipRefused is set by the call that found the site does not take
 	// compressed snapshots; none is compressed after it.
 	GzipRefused bool `json:"-"`
 }
 
-// MaxWire is the most a snapshot may take on the wire.
+// MaxWire is the most a body may take on the wire: the site allows 250 KB to a
+// snapshot, and the proxy before it 256 KB to anything.
 const MaxWire = 250_000
 
 // gzipOver is the size from which a snapshot is sent compressed.
@@ -97,30 +101,43 @@ func (c *Client) pack(data []byte) ([]byte, string) {
 // PostState sends a snapshot. A site that does not take it compressed gets it
 // once more as it is, and nothing compressed after that.
 func (c *Client) PostState(ctx context.Context, token string, s Snapshot) (Reply, error) {
-	var reply Reply
-	data, err := json.Marshal(s)
+	var reply struct {
+		Reply
+		Production json.RawMessage `json:"production"`
+	}
+	refused, err := c.postPacked(ctx, "/bridge/state", token, s, MaxWire, &reply)
 	if err != nil {
-		return reply, err
+		return Reply{GzipRefused: refused}, err
+	}
+	reply.GzipRefused = refused
+	reply.Reply.Production = parseProduction(reply.Production)
+	return reply.Reply, nil
+}
+
+// postPacked posts in as JSON, compressed if that is worth it. gzipRefused says
+// that this call found the site takes no compressed bodies. Any body that does
+// not fit gives ErrTooLarge.
+func (c *Client) postPacked(ctx context.Context, path, token string, in any, limit int, out any) (gzipRefused bool, err error) {
+	data, err := json.Marshal(in)
+	if err != nil {
+		return false, err
 	}
 	post := func(body []byte, encoding string) error {
-		return c.send(ctx, http.MethodPost, "/bridge/state", token, body, encoding, &reply)
+		return c.send(ctx, http.MethodPost, path, token, body, encoding, out)
 	}
 	body, encoding := c.pack(data)
 	err = post(body, encoding)
 	var api *APIError
 	if encoding != "" && errors.As(err, &api) && api.Status == http.StatusUnsupportedMediaType {
 		c.noGzip.Store(true)
-		reply = Reply{GzipRefused: true}
-		if len(data) > MaxWire {
-			return reply, fmt.Errorf("%w: %w", ErrTooLarge, err)
+		gzipRefused = true
+		if len(data) > limit {
+			return true, fmt.Errorf("%w: %w", ErrTooLarge, err)
 		}
 		err = post(data, "")
 	}
 	if errors.As(err, &api) && api.Status == http.StatusRequestEntityTooLarge {
 		err = fmt.Errorf("%w: %w", ErrTooLarge, err)
 	}
-	if err != nil {
-		return Reply{GzipRefused: reply.GzipRefused}, err
-	}
-	return reply, nil
+	return gzipRefused, err
 }

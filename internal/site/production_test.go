@@ -1,0 +1,158 @@
+package site
+
+import (
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func body(t *testing.T, r *http.Request) string {
+	t.Helper()
+	var reader io.Reader = r.Body
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		z, err := gzip.NewReader(r.Body)
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		reader = z
+	}
+	data, _ := io.ReadAll(reader)
+	return string(data)
+}
+
+func TestPostStateReadsProduction(t *testing.T) {
+	full := &Production{State: "running", Mode: "local", Excluded: []string{"7"}, Resume: 3, Goal: "1700"}
+	for reply, want := range map[string]*Production{
+		`{"pollMs":15000}`: nil,
+		`{"pollMs":15000,"production":{"state":"running","mode":"local","excluded":["7"],"resume":3,"goal":"1700"}}`: full,
+		`{"pollMs":15000,"production":{"state":"paused","mode":"server","excluded":[]}}`:                             {State: "paused", Mode: "server", Excluded: []string{}},
+		`{"pollMs":15000,"production":{"state":"idle","mode":"local","excluded":[],"resume":0,"goal":null}}`:         {State: "idle", Mode: "local", Excluded: []string{}},
+		// Not understood: nothing is allowed, and the snapshot was taken all the same.
+		`{"pollMs":15000,"production":{"state":"running","mode":"local","resume":-1}}`: nil,
+		`{"pollMs":15000,"production":{"state":5}}`:                                    nil,
+		`{"pollMs":15000,"production":null}`:                                           nil,
+	} {
+		c := fakeSite(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, reply) })
+		got, err := c.PostState(context.Background(), "t", Snapshot{})
+		if err != nil || got.PollMs != 15000 || !reflect.DeepEqual(got.Production, want) {
+			t.Errorf("%s: %+v %v", reply, got.Production, err)
+		}
+	}
+}
+
+func TestProductionRequests(t *testing.T) {
+	var path, got, token string
+	answer := `{"ok":true}`
+	c := fakeSite(t, func(w http.ResponseWriter, r *http.Request) {
+		path, got, token = r.URL.Path, body(t, r), r.Header.Get("Authorization")
+		io.WriteString(w, answer)
+	})
+	ctx := context.Background()
+	check := func(err error, wantPath, wantBody string) {
+		t.Helper()
+		if err != nil || path != wantPath || got != wantBody || token != "Bearer tok" {
+			t.Errorf("%v %s %s", err, path, got)
+		}
+	}
+	check(c.PostDecisions(ctx, "tok", []Decision{{At: 5, Kind: "started", ModuleID: "7", Recipe: "Lens", Runs: 2, Text: "started"}, {At: 6, Kind: "no_plan", Text: "x"}}),
+		"/bridge/decisions", `{"decisions":[{"at":5,"kind":"started","moduleId":"7","recipe":"Lens","runs":2,"text":"started"},{"at":6,"kind":"no_plan","text":"x"}]}`)
+	check(c.PostResult(ctx, "tok", "AAAAAAAAAAAAAAAAAAAAAA", CallResult{Reply: json.RawMessage(`{}`), Kind: "expired"}),
+		"/bridge/calls/AAAAAAAAAAAAAAAAAAAAAA/result", `{"reply":{},"kind":"expired"}`)
+	answer = `{"printOrder":[]}`
+	plan, err := c.Plan(ctx, "tok", json.RawMessage(`{"items":[]}`), json.RawMessage(`{"modules":[]}`))
+	check(err, "/bridge/plan", `{"cargo":{"items":[]},"industry":{"modules":[]}}`)
+	if string(plan) != answer {
+		t.Errorf("%s", plan)
+	}
+	path = ""
+	if err := c.PostResult(ctx, "tok", "../state", CallResult{Reply: json.RawMessage(`{}`), Kind: "ok"}); err == nil || path != "" {
+		t.Error("an id became a path", path)
+	}
+}
+
+func TestResultsThatDoNotFitAreNotSent(t *testing.T) {
+	sent := 0
+	c := fakeSite(t, func(w http.ResponseWriter, _ *http.Request) { sent++; io.WriteString(w, `{}`) })
+	var noise strings.Builder
+	rnd := rand.New(rand.NewSource(1))
+	for range 60_000 {
+		fmt.Fprintf(&noise, "%08x", rnd.Uint32())
+	}
+	for name, text := range map[string]string{"compressed": noise.String(), "plain": strings.Repeat("x", 1<<20)} {
+		reply, _ := json.Marshal(map[string]string{"a": text})
+		if err := c.PostResult(context.Background(), "t", "id", CallResult{Reply: reply, Kind: "ok"}); !errors.Is(err, ErrTooLarge) || sent != 0 {
+			t.Errorf("%s: %v, %d sent", name, err, sent)
+		}
+	}
+	reply, _ := json.Marshal(map[string]string{"a": strings.Repeat("x", 900_000)})
+	if err := c.PostResult(context.Background(), "t", "id", CallResult{Reply: reply, Kind: "ok"}); err != nil || sent != 1 {
+		t.Error(err, sent)
+	}
+}
+
+func TestStreamGoesOnFromTheLastCall(t *testing.T) {
+	var ids []string
+	c := fakeSite(t, func(w http.ResponseWriter, r *http.Request) {
+		ids = append(ids, r.Header.Get("Last-Event-ID"))
+		switch len(ids) {
+		case 1:
+			io.WriteString(w, "event: hello\ndata: {}\n\nid: call_1\nevent: call\ndata: {}\n\nevent: poll\ndata: {}\n\n")
+		case 2:
+			io.WriteString(w, "id: bad id\x01\nevent: call\ndata: {}\n\n")
+		}
+	})
+	for range 3 {
+		if err := c.Stream(context.Background(), "t", func(ServerEvent) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{"", "call_1", "call_1"}; !slices.Equal(ids, want) {
+		t.Errorf("%q", ids)
+	}
+}
+
+type tokens struct {
+	list    []string
+	refused []string
+}
+
+func (s *tokens) Token(context.Context) (string, error) { return s.list[0], nil }
+func (s *tokens) Invalidate(access string) {
+	s.refused = append(s.refused, access)
+	s.list = s.list[1:]
+}
+
+func TestWithTokenRefreshesOnce(t *testing.T) {
+	for name, c := range map[string]struct {
+		statuses []int
+		used     []string
+		status   int
+	}{
+		"fine":         {[]int{0}, []string{"a"}, 0},
+		"refreshed":    {[]int{401, 0}, []string{"a", "b"}, 0},
+		"refused":      {[]int{401, 401}, []string{"a", "b"}, 401},
+		"another code": {[]int{403}, []string{"a"}, 403},
+	} {
+		var used []string
+		err := WithToken(context.Background(), &tokens{list: []string{"a", "b", "c"}}, func(token string) error {
+			used = append(used, token)
+			if status := c.statuses[len(used)-1]; status != 0 {
+				return &APIError{Status: status}
+			}
+			return nil
+		})
+		if StatusOf(err) != c.status || !slices.Equal(used, c.used) {
+			t.Errorf("%s: %v %q", name, err, used)
+		}
+	}
+}
