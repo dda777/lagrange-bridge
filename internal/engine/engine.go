@@ -132,6 +132,8 @@ type Control struct {
 	// than before only is what the next increase is counted from.
 	// If the engine waits because every module is another one than before, as in
 	// another ship, an increase of Resume or a new Goal lets it work there.
+	// At home an increase of Resume ends the wait for the jobs seen in another ship
+	// that the engine did not start. A job seen there later is waited for again.
 	Resume uint64
 }
 
@@ -210,18 +212,20 @@ type Engine struct {
 	lastRead     time.Time              // the last good reading
 	gaveUp       bool                   // something out of sight was given up in this tick
 	restored     bool                   // no reading since Restore
+	letGo        map[string]bool        // modules of another ship with a job the pilot does not want to wait for
 	stoodAside   map[string]bool        // modules out of sight with attempts, and the engine was kept out since
 	saved        State                  // as Config.Persist last took it
 	observed     bool                   // the industry was read at least once
 	allowed      Control                // Excluded and Only at the last good reading
 
 	// Place, see locate.
-	home       []string // the modules of the last good reading there, sorted
-	here       []string // the modules of the last good reading that had any
-	away       bool     // the last good reading was not of home
-	goOn       bool     // the pilot asked to go on while away
-	told       bool     // a WaitingPilot has said so
-	toldBefore bool     // but not in this run of the program
+	home       []string   // the modules of the last good reading there, sorted
+	here       []string   // the modules of the last good reading that had any
+	ships      [][]string // the modules that belong together, see join; the oldest first
+	away       bool       // the last good reading was not of home
+	goOn       bool       // the pilot asked to go on while away
+	told       bool       // a WaitingPilot has said so
+	toldBefore bool       // but not in this run of the program
 
 	// Spending, by recipe id, since the goal changed.
 	started   map[string]int
@@ -307,6 +311,7 @@ func (e *Engine) init() {
 	e.lacking = map[string]int{}
 	e.uncounted = map[string]observe.Job{}
 	e.unlisted = map[string]int{}
+	e.letGo = map[string]bool{}
 	e.stoodAside = map[string]bool{}
 	e.counted = map[string]string{}
 	e.checks = map[checkKey]check{}
@@ -343,6 +348,9 @@ func (e *Engine) follow(c Control) {
 		e.rearm()
 		e.asked = time.Time{}
 		e.goOn = e.away
+		if !e.away {
+			e.letGoOthers()
+		}
 	}
 	// While nobody watched, the pilot may have done anything.
 	if e.state != StateRunning && c.State != e.state {
@@ -415,6 +423,7 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	}
 	e.allowed = Control{Excluded: maps.Clone(control.Excluded), Only: slices.Clone(control.Only)}
 	e.locate(modules)
+	e.join(modules)
 	e.resumeReading(now)
 	e.account(modules, now)
 	if running && aimless {

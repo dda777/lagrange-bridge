@@ -165,6 +165,7 @@ func (e *Engine) missing(modules []module, now time.Time) {
 	for _, m := range modules {
 		delete(e.missingSince, m.ID)
 		delete(e.unlisted, m.ID)
+		delete(e.letGo, m.ID)
 	}
 	ids := slices.AppendSeq(slices.Collect(maps.Keys(e.jobs)), maps.Keys(e.unconfirmed))
 	slices.Sort(ids)
@@ -187,7 +188,7 @@ func (e *Engine) missing(modules []module, now time.Time) {
 // does not know it although it is. The job in it, whoever started it, and the
 // starts without an answer are kept for the window, which begins with the first such
 // call, but not before the job could have finished: until then its work must not be started
-// again. What is given up is reported a tick before its work may start.
+// again. Only the pilot can end it sooner, see letGoOthers. What is given up is reported a tick before its work may start.
 func (e *Engine) outOfReach(moduleID string, now time.Time, listed bool) {
 	known, kept := e.jobs[moduleID]
 	kept = kept && !known.GivenUp
@@ -208,8 +209,9 @@ func (e *Engine) outOfReach(moduleID string, now time.Time, listed bool) {
 		}
 		d := Decision{Kind: Stuck, ModuleID: moduleID, Recipe: job.Recipe, Runs: job.Runs}
 		switch end := e.jobEnd(known, first); {
-		case enough && now.After(end):
+		case enough && (now.After(end) || e.letGo[moduleID] && e.inAnotherShip(moduleID)):
 			kept = false
+			delete(e.letGo, moduleID)
 			if known.foreign {
 				delete(e.jobs, moduleID) // If it turns up, it is met like a new one.
 			} else {
@@ -228,6 +230,9 @@ func (e *Engine) outOfReach(moduleID string, now time.Time, listed bool) {
 			d.Text = fmt.Sprintf("module %s with %s is no longer listed: the goal is not complete without the job; if it stays away, its work is planned again after %s", moduleID, whose, stamp(end))
 			if !counted {
 				d.Text += fmt.Sprintf("; the output is not known, so %s is not started again until then", job.Recipe)
+			}
+			if known.foreign && e.inAnotherShip(moduleID) {
+				d.Text += "; it looks like a module of another ship: if it is, continue, and the job is not waited for"
 			}
 			e.alert("vanished:"+moduleID, d)
 		}

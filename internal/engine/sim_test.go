@@ -119,7 +119,7 @@ type simStats struct {
 	longForfeited                                                           int // still running when the window from the first missing reading ended
 	handMade, claimed, blanks, lostBlanks, lags, pauses, naps, goals        int
 	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
-	barredLate, foreignAway, foreignBlanks, corrected, overBlanks           int
+	barredLate, foreignAway, foreignBlanks, corrected, overBlanks, released int
 }
 
 type sim struct {
@@ -195,9 +195,17 @@ func (s *sim) arrive(listed bool) {
 	}
 }
 
+// resume at home ends the wait for the jobs in the other ship that are not known as
+// ours, until they are seen again. Those of this ship must be counted on all the same.
 func (s *sim) resume() {
 	s.control.Resume++
 	s.presses++
+	for _, m := range s.modules {
+		if j := m.job; j != nil && j.told && s.home >= 0 && !s.away && m.ship != s.home && s.engine.own[m.id] != j.id {
+			j.told = false
+			s.stats.released++
+		}
+	}
 }
 
 // checkRate fails if the engine calls the game too often.
@@ -1007,6 +1015,9 @@ func (s *sim) disturb() {
 		s.control.State = StateRunning
 	}
 	if s.chance(0.002) {
+		s.resume()
+	}
+	if s.mode.ships && s.ship == s.home && s.chance(0.01) {
 		s.resume()
 	}
 	if s.chance(0.0005) { // The site has lost some presses.
