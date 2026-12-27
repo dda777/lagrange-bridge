@@ -76,6 +76,7 @@ func (e *Engine) confirm(moduleID string, a Attempt, jobID, recipe string, runs 
 	delete(e.unconfirmed, moduleID)
 	e.failures["start_job"] = 0
 	e.answered()
+	e.started[a.RecipeID] += runs
 	e.take(moduleID, a.RecipeID, runs)
 	e.emit(Decision{Kind: Started, ModuleID: moduleID, Recipe: recipe, Runs: runs, Text: "started, as the state of the module shows"})
 }

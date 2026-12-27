@@ -123,7 +123,9 @@ func (e *Engine) mayAct() bool {
 
 // act makes one call that changes the game. The caller has asked mayAct. The
 // pilot may have paused the engine or excluded the module since the tick began.
-func (e *Engine) act(ctx context.Context, moduleID, command string, args map[string]json.RawMessage) result {
+// The attempt of a start is remembered, and saved, before the call: the program
+// may end before the answer.
+func (e *Engine) act(ctx context.Context, moduleID, command string, args map[string]json.RawMessage, attempt *Attempt) result {
 	e.idle = true
 	release, ok := e.claim(ctx)
 	if !ok {
@@ -133,8 +135,26 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 	if c := e.readControl(); c.State != StateRunning || c.Excluded[moduleID] {
 		return result{outcome: deferred}
 	}
+	if attempt != nil {
+		before := e.acted
+		e.acted = e.Clock.Now()
+		attempt.At, attempt.Lost = e.acted, true
+		e.remember(moduleID, *attempt)
+		if !e.save() {
+			e.acted = before
+			e.forget(moduleID)
+			return result{outcome: deferred}
+		}
+	}
 	r := e.call(ctx, command, args)
 	e.acted = e.Clock.Now()
+	if attempt != nil {
+		e.forget(moduleID)
+		if r.outcome != notExecuted {
+			attempt.At, attempt.Lost = e.acted, r.outcome != refused
+			e.remember(moduleID, *attempt)
+		}
+	}
 	switch r.outcome {
 	case executed, refused:
 		e.answered()
@@ -189,7 +209,7 @@ func (e *Engine) stack(ctx context.Context, now time.Time) (acted bool) {
 	if !e.mayAct() || !e.stacked.IsZero() && now.Sub(e.stacked) <= TStack {
 		return false
 	}
-	r := e.act(ctx, "", "stack_all", nil)
+	r := e.act(ctx, "", "stack_all", nil, nil)
 	if r.outcome == deferred || r.outcome == notExecuted {
 		return false
 	}

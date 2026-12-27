@@ -253,17 +253,13 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		e.drop(s, "the plan has an id that is not one, the step is dropped")
 		return false
 	}
-	r := e.act(ctx, m.ID, "start_job", args)
+	_, withItems := args["item_ids"]
+	r := e.act(ctx, m.ID, "start_job", args, &Attempt{RecipeID: s.RecipeID, Runs: n, WithItems: withItems})
 	if r.outcome == deferred {
 		return false
 	}
-	_, withItems := args["item_ids"]
 	if known.noItems {
 		e.replanDue = true
-	}
-	attempt := Attempt{RecipeID: s.RecipeID, Runs: n, At: e.Clock.Now(), WithItems: withItems, Lost: r.outcome != refused}
-	if r.outcome != notExecuted {
-		e.remember(m.ID, attempt)
 	}
 	e.cargoVersion++
 	d := Decision{ModuleID: m.ID, Recipe: s.Name, Runs: n}
@@ -278,6 +274,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 			d.Runs, d.Text = started, fmt.Sprintf("started %d of the %d runs asked for", started, n)
 		}
 		s.left -= d.Runs
+		e.started[s.RecipeID] += d.Runs
 		*known = memo{noItems: known.noItems}
 		delete(e.unconfirmed, m.ID)
 		delete(e.free, m.ID)

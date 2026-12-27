@@ -101,8 +101,12 @@ type Config struct {
 	// change of Control.State or of the goal. The defaults are 3 and 10 min.
 	MaxLostActions   int
 	LostActionsPause time.Duration
-	// AdoptRunning takes over the jobs of this pilot that are there at the first
-	// reading. Otherwise they are foreign.
+	// Persist, if set, stores the state for Restore. It is called on every
+	// change, and before a start_job with the attempt already in it. If it fails
+	// then, the job is not started.
+	Persist func(State) error
+	// AdoptRunning is the pilot's explicit choice to adopt the jobs started by
+	// hand that are there at the first reading. Otherwise they are foreign.
 	AdoptRunning bool
 }
 
@@ -126,8 +130,15 @@ type Engine struct {
 	collected   map[string]string  // the last job reported as collected
 	lostCollect map[string]string  // the last job collected without an answer
 	unconfirmed map[string][]Attempt
-	observed    bool // the industry was read at least once
+	restored    bool  // no reading since Restore
+	saved       State // as Config.Persist last took it
+	observed    bool  // the industry was read at least once
 	excluded    map[string]bool
+
+	// Spending, by recipe id, since the goal changed.
+	started   map[string]int
+	budget    map[string]int
+	budgetSet bool
 
 	// Plan.
 	steps      []*step
@@ -173,6 +184,8 @@ func (e *Engine) init() {
 	e.own = map[string]string{}
 	e.foreign = map[string]string{}
 	e.collected = map[string]string{}
+	e.started = map[string]int{}
+	e.budget = map[string]int{}
 	e.lostCollect = map[string]string{}
 	e.unconfirmed = map[string][]Attempt{}
 	e.checks = map[checkKey]check{}
@@ -181,6 +194,7 @@ func (e *Engine) init() {
 	e.failures = map[string]int{}
 	e.alerted = map[string]time.Time{}
 	e.resetTimers()
+	e.saved = e.Snapshot()
 }
 
 // resetTimers forgets how long things have been waiting.
@@ -192,8 +206,13 @@ func (e *Engine) resetTimers() {
 
 // GoalChanged drops the steps of the old goal; the next tick asks for a plan.
 func (e *Engine) GoalChanged() {
+	e.init()
 	e.dropPlan()
 	e.resume()
+	clear(e.started)
+	clear(e.budget)
+	e.budgetSet = false
+	e.save()
 }
 
 // dropPlan makes the engine plan before the next start.
@@ -225,7 +244,10 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	e.init()
 	now := e.Clock.Now()
 	jumped := e.clockJumped(now)
-	defer func() { e.lastTick = e.Clock.Now() }()
+	defer func() {
+		e.save()
+		e.lastTick = e.Clock.Now()
+	}()
 	control := e.readControl()
 	if e.state != "" && e.state != control.State {
 		e.resume()
@@ -317,6 +339,11 @@ func (e *Engine) turnBack(now time.Time) {
 func (e *Engine) finished(modules []module) bool {
 	for _, m := range modules {
 		if _, busy := e.seen[m.ID]; busy {
+			return false
+		}
+	}
+	for id, job := range e.seen { // Of a module not listed at the moment.
+		if e.own[id] == job.ID {
 			return false
 		}
 	}

@@ -1,0 +1,96 @@
+package engine
+
+import (
+	"maps"
+	"reflect"
+	"slices"
+	"time"
+)
+
+// StateVersion is the version of State this engine reads.
+const StateVersion = 1
+
+// restoredFor is the age limit of an attempt at the first reading after Restore:
+// a job found then may have been started long before.
+const restoredFor = 24 * time.Hour
+
+// State is what must outlive the program: without it a restarted engine would
+// take its own jobs for foreign ones and forget what it has spent.
+type State struct {
+	Version     int
+	Own         map[string]string    // module id -> job id
+	Unconfirmed map[string][]Attempt // module id -> attempts
+	Acted       time.Time
+	Stacked     time.Time
+	CalmUntil   time.Time
+	Calm        time.Duration
+	LostInRow   int
+	StartedRuns map[string]int // recipe id -> runs, since the goal changed
+	Budget      map[string]int // recipe id -> runs
+	// BudgetSet: Budget comes from a complete plan.
+	BudgetSet bool
+}
+
+// Snapshot returns a copy of the state.
+func (e *Engine) Snapshot() State {
+	e.init()
+	s := State{
+		Version:     StateVersion,
+		Own:         maps.Clone(e.own),
+		Unconfirmed: map[string][]Attempt{},
+		Acted:       e.acted,
+		Stacked:     e.stacked,
+		CalmUntil:   e.calmUntil,
+		Calm:        e.calm,
+		LostInRow:   e.lostInRow,
+		StartedRuns: maps.Clone(e.started),
+		Budget:      maps.Clone(e.budget),
+		BudgetSet:   e.budgetSet,
+	}
+	for id, list := range e.unconfirmed {
+		list = slices.Clone(list)
+		for i := range list {
+			list[i].free = 0 // Counts the readings of this run of the program.
+		}
+		s.Unconfirmed[id] = list
+	}
+	return s
+}
+
+// Restore takes over a state stored earlier. It is called before the first
+// Tick. An empty State is accepted and changes nothing.
+func (e *Engine) Restore(s State) {
+	e.init()
+	if s.Version != StateVersion {
+		if !reflect.DeepEqual(s, State{}) {
+			e.alert("restore", Decision{Kind: Errors, Text: "the saved state is of another version and was not read: jobs started before count as foreign"})
+		}
+		return
+	}
+	maps.Copy(e.own, s.Own)
+	for id, list := range s.Unconfirmed {
+		e.unconfirmed[id] = slices.Clone(list)
+	}
+	maps.Copy(e.started, s.StartedRuns)
+	maps.Copy(e.budget, s.Budget)
+	e.acted, e.stacked, e.calmUntil = s.Acted, s.Stacked, s.CalmUntil
+	e.calm, e.lostInRow, e.budgetSet = s.Calm, s.LostInRow, s.BudgetSet
+	e.restored = true
+	e.turnBack(e.Clock.Now())
+	e.saved = e.Snapshot()
+}
+
+// save hands the state to Config.Persist if it has changed.
+func (e *Engine) save() bool {
+	s := e.Snapshot()
+	if e.Config.Persist == nil || reflect.DeepEqual(s, e.saved) {
+		return true
+	}
+	if e.Config.Persist(s) != nil {
+		e.alert("persist", Decision{Kind: Errors, Text: "the state could not be saved, no job is started"})
+		return false
+	}
+	// Not s: the caller may keep it and change it.
+	e.saved = e.Snapshot()
+	return true
+}

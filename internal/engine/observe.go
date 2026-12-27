@@ -127,7 +127,7 @@ func (e *Engine) account(modules []module, now time.Time) {
 		e.seen[m.ID] = seenJob{Job: *m.Job, at: now, left: m.left}
 	}
 	e.expire(now)
-	e.observed = true
+	e.observed, e.restored = true, false
 }
 
 // owns reports whether the job in m was started, or adopted, by the engine.
@@ -138,7 +138,11 @@ func (e *Engine) owns(m module) bool {
 // meet decides whose job it is.
 func (e *Engine) meet(m module, now time.Time) {
 	job := m.Job
-	a, tried := e.match(m.ID, job.RecipeID, job.Runs, e.unconfirmedFor(), now)
+	limit := e.unconfirmedFor()
+	if e.restored {
+		limit = restoredFor
+	}
+	a, tried := e.match(m.ID, job.RecipeID, job.Runs, limit, now)
 	switch {
 	case job.ID == "" || !m.startedByYou:
 	case tried:
@@ -192,7 +196,7 @@ func (e *Engine) reportCollected(moduleID string, job seenJob, text string) {
 // collect takes the output of a finished job of the engine. It reports whether
 // the module is free now.
 func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
-	r := e.act(ctx, m.ID, "collect_output", map[string]json.RawMessage{"module_id": m.raw})
+	r := e.act(ctx, m.ID, "collect_output", map[string]json.RawMessage{"module_id": m.raw}, nil)
 	if r.outcome == unknown {
 		e.lostCollect[m.ID] = m.Job.ID
 	}
