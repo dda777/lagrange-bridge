@@ -69,6 +69,10 @@ type simJob struct {
 	// As the last reading showed it, or the start.
 	read, readPaused bool
 	readEnd          time.Time
+	// told: the engine knows of it from a reading, or from a busy reply, and
+	// must count on it; once: it was told. inPlan: the last plan did. fresh: started
+	// after that plan.
+	told, once, inPlan, fresh bool
 }
 
 // known reports whether the job is not finished, as far as the engine may know.
@@ -115,7 +119,7 @@ type simStats struct {
 	longForfeited                                                           int // still running when the window from the first missing reading ended
 	handMade, claimed, blanks, lostBlanks, lags, pauses, naps, goals        int
 	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
-	barredLate                                                              int
+	barredLate, foreignAway, foreignBlanks, corrected                       int
 }
 
 type sim struct {
@@ -142,6 +146,8 @@ type sim struct {
 	spent      map[string]int // runs of the engine's starts, for the goal
 	givenUp    map[string]int // of them, those the engine cannot know about
 	lost       map[string]int // runs in modules that went away, to be done again
+	planned    map[string]int // runs in the last plan
+	ran        map[string]int // of them, started since
 	acted      time.Time      // when the last action ended
 
 	stops    map[string]bool // announced and not over
@@ -326,9 +332,10 @@ func (s *sim) sameByHand(m *simModule) {
 	s.byHand(m, recipe, runs, true)
 }
 
-// lacks decides whether a reading lists the module without its job. Never more
-// than two in a row do, and only while the job runs: GoneAfter prove that it is not
-// there, or that a lost start has not made it.
+// lacks decides whether a reading lists the module without its job, whoever started
+// it. Never more than two in a row do, and only while the job runs, by the last reading
+// too: GoneAfter prove that it is not there, or that a lost start has not made it, and
+// a finished job that is lacking was collected.
 func (s *sim) lacks(m *simModule) bool {
 	j := m.job
 	if j == nil {
@@ -338,15 +345,12 @@ func (s *sim) lacks(m *simModule) bool {
 	if j.read {
 		running = running && !j.readPaused && j.end.Sub(j.readEnd).Abs() < time.Second
 	}
-	if !running || j.read && !j.pilot && s.engine.own[m.id] != j.id {
+	if !running {
 		m.blank = 0
 		return false
 	}
 	if p := map[bool]float64{true: 0.01, false: 0.1}[j.read]; m.blank == 0 && m.shown && s.chance(p) {
-		m.blank, m.shown = 1, false
-		if !j.pilot {
-			m.blank += s.rnd.Intn(2)
-		}
+		m.blank, m.shown = 1+s.rnd.Intn(2), false
 	}
 	if m.blank == 0 {
 		return false
@@ -356,7 +360,88 @@ func (s *sim) lacks(m *simModule) bool {
 	if j.lost && !j.read {
 		s.stats.lostBlanks++
 	}
+	if j.told && s.engine.own[m.id] != j.id {
+		s.stats.foreignBlanks++
+	}
 	return true
+}
+
+// forget ends what the engine must know of the jobs in modules that are out of sight,
+// a little before the engine may give them up: finish times are saved to the minute.
+func (s *sim) forget() {
+	for _, m := range s.modules {
+		if m.job == nil || m.missed.IsZero() {
+			continue
+		}
+		end := m.missed
+		if !m.job.readPaused && m.job.readEnd.After(end) {
+			end = m.job.readEnd
+		}
+		if s.time.Sub(end) > DefaultOutOfSightFor-Tick-dueDrift {
+			m.job.told = false
+		}
+	}
+}
+
+// checkKnown fails if the planner is not told of a job the engine knows of, whoever
+// started it and whether a reading shows it now or not.
+func (s *sim) checkKnown(modules []module) {
+	s.forget() // The calls of this tick took time.
+	for _, m := range s.modules {
+		if m.job == nil {
+			continue
+		}
+		i := slices.IndexFunc(modules, func(p module) bool { return p.ID == m.id && p.Job != nil && p.Job.ID == m.job.id })
+		if m.job.told && i < 0 {
+			s.fatalf("the plan does not count on job %+v in module %s, missing since %v", *m.job, m.id, m.missed)
+		}
+		if m.job.told && !m.missed.IsZero() && s.engine.own[m.id] != m.job.id {
+			s.stats.foreignAway++
+		}
+		m.job.inPlan = i >= 0 && strings.Contains(string(modules[i].entry), `"type_id":`)
+		m.job.fresh = false
+	}
+}
+
+// learned adds up the runs of a recipe in jobs the engine has learned of since the plan
+// was made. A job of unknown output is left out until a reading shows it: its recipe
+// is held.
+func (s *sim) learned(recipe string) (runs int) {
+	for _, m := range s.modules {
+		if j := m.job; j != nil && j.told && !j.inPlan && !j.fresh && j.recipe == recipe {
+			if _, held := s.engine.uncounted[m.id]; !held {
+				runs += j.runs
+			}
+		}
+	}
+	return runs
+}
+
+// checkPlanned fails if a start, or the work that is left after a tick, and what the
+// engine has learned of are more than the plan.
+func (s *sim) checkPlanned(recipe string) {
+	s.forget()
+	learned := s.learned(recipe)
+	if s.ran[recipe]+learned > s.planned[recipe] {
+		s.fatalf("%d runs of %s started and %d found, the plan had %d", s.ran[recipe], recipe, learned, s.planned[recipe])
+	}
+}
+
+func (s *sim) checkLeft() {
+	for _, recipe := range simRecipes {
+		left, learned := 0, s.learned(recipe)
+		for _, step := range s.engine.steps {
+			if step.RecipeID == recipe {
+				left += step.left
+			}
+		}
+		if left > 0 && learned > 0 {
+			s.stats.corrected++
+			if left+learned > s.planned[recipe] {
+				s.fatalf("%d runs of %s are left and %d found, the plan had %d", left, recipe, learned, s.planned[recipe])
+			}
+		}
+	}
 }
 
 // checkHeld fails if a recipe waits although a module is free for it, and the
@@ -436,6 +521,11 @@ func (s *sim) execute(m *simModule, recipe string, runs int, sent time.Time) str
 	m.job = &simJob{id: fmt.Sprint(5000 + s.jobs), recipe: recipe, runs: runs, end: s.time.Add(s.takes(recipe, runs)), mine: true, sent: sent}
 	m.job.readEnd = m.job.end
 	m.shown = true
+	s.ran[recipe] += runs
+	if sent.Equal(s.time) { // Not a late one.
+		s.checkPlanned(recipe)
+	}
+	m.job.fresh = true
 	s.spent[recipe] += runs
 	if sent.Before(s.goalAt) { // The engine counts it for the new goal only if it learns of it.
 		s.givenUp[recipe] += runs
@@ -577,6 +667,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 			if m.job != nil && !s.lacks(m) {
 				job, m.shown = s.jobJSON(m.job), true
 				m.job.read, m.job.readEnd, m.job.readPaused = true, m.job.end, m.job.paused
+				m.job.told, m.job.once = true, true
 			} else {
 				s.readFree(m)
 			}
@@ -631,8 +722,15 @@ func (s *sim) start(id, recipe string, runs int, withItems bool) (string, error)
 	if s.control.Goal == "" {
 		s.fatalf("a start without a goal")
 	}
+	if m.job == nil && s.chance(0.01) { // The pilot was faster.
+		s.sameByHand(m)
+	}
 	if m.job != nil {
 		s.stats.busy++
+		m.job.told, m.job.once = true, true
+		if s.chance(0.2) {
+			s.flicker(m)
+		}
 		return gameError("busy", `,"job":`+s.jobJSON(m.job)), nil
 	}
 	refuse := func(reason, detail string) (string, error) {
@@ -755,12 +853,15 @@ func (s *sim) Plan(_ context.Context, cargo, industry json.RawMessage) (Plan, er
 			known = append(known, m.ID)
 		}
 	}
+	s.checkKnown(modules)
+	s.planned, s.ran = map[string]int{}, map[string]int{}
 	plan := Plan{Incomplete: len(known) == 0 || s.chance(0.1)}
 	for _, recipe := range simRecipes {
 		for runs := left[recipe]; runs > 0 && len(known) > 0; {
 			n := 1 + s.rnd.Intn(runs)
 			plan.Steps = append(plan.Steps, Step{ModuleID: known[s.rnd.Intn(len(known))], RecipeID: recipe, Runs: n, ItemIDs: []string{"720000000001"}})
 			runs -= n
+			s.planned[recipe] += n
 		}
 	}
 	return plan, nil
@@ -840,6 +941,7 @@ func (s *sim) tick() (reached bool) {
 	s.moved, s.checks = false, 0
 	told, starts := len(s.feed), s.stats.starts
 	s.setBack()
+	s.forget()
 	s.standAside()
 	reached, _ = s.engine.Tick(context.Background())
 	if s.engine.away && s.moved { // A word of the pilot was lost with the program: it waits for another.
@@ -856,6 +958,7 @@ func (s *sim) tick() (reached bool) {
 	s.checkStops()
 	s.checkOwn()
 	s.checkHidden("")
+	s.checkLeft()
 	state := s.engine.Snapshot()
 	for _, recipe := range simRecipes {
 		if known := s.spent[recipe] - s.givenUp[recipe]; known > state.Budget[recipe] {
@@ -976,6 +1079,9 @@ func (s *sim) disturb() {
 				s.stats.longReady++
 			}
 		}
+		if j := m.job; !s.hidden(m) && j != nil && j.told && s.engine.own[m.id] != j.id && s.chance(0.01) {
+			s.flicker(m)
+		}
 		if s.control.State != StateRunning || s.control.bars(m.id) {
 			m.awayAt = s.time
 		}
@@ -1023,9 +1129,10 @@ func (s *sim) checkOwn() {
 
 // checkHidden fails if the engine forgets its job, or a lost start that has
 // become one, in a module that is not there before the window is over.
-// Afterwards the work may be done again. That of a job the engine has taken for the
-// pilot's may be, too, but only by a start of its recipe while the module is not there:
-// nobody can see the job then.
+// Afterwards the work may be done again. It makes no difference if the engine has taken
+// the job for the pilot's. Only for a job it was never told of there is no window: its
+// lost start was taken for the start of another job. Then a start of its recipe while
+// the module is not there may do the work again.
 func (s *sim) checkHidden(started string) {
 	for _, m := range s.modules {
 		if m.job != nil && m.job.unseen && m.missed.IsZero() {
@@ -1059,7 +1166,7 @@ func (s *sim) checkHidden(started string) {
 			end = m.missed.Add(-Tick)
 		}
 		early := s.time.Sub(m.missed) < window || m.job.known(s.time) || ok && s.time.Sub(end) < window-dueDrift
-		if !m.job.givenUp && early {
+		if early && (m.job.told || !m.job.givenUp) {
 			s.fatalf("job %+v in module %s, missing since %v, was given up too early: %+v", *m.job, m.id, m.missed, known)
 		}
 		if end.Sub(m.missed) > DefaultOutOfSightFor {
@@ -1068,7 +1175,7 @@ func (s *sim) checkHidden(started string) {
 		if !ok && s.engine.own[m.id] == m.job.id {
 			s.fatalf("job %+v in the hidden module %s is not kept", *m.job, m.id)
 		}
-		if m.job.givenUp && !ok && m.job.recipe != started {
+		if m.job.givenUp && !ok && !m.job.once && m.job.recipe != started {
 			continue
 		}
 		m.job.excused = true
@@ -1165,14 +1272,18 @@ var simFound = map[string][]int64{
 	// The late job of a lost start, in an excluded module, did not touch the plan.
 	// The other two of server, and that with restarts: the plan was made from a reading
 	// without the module of a job that was not known as ours, and its work was done again.
-	"server":                {547, 2, 137},
-	"server with two ships": {50102},
-	"server with restarts":  {32},
+	// A job that was not known as ours was forgotten when a reading lacked it, or its
+	// module. That of the pilot (local 10, with restarts 13, and most others) shows in the
+	// plan. Where it was the engine's own, its work was started again before the window was
+	// over: local 31, 59, with restarts 49, server 12, 23, with restarts 13, 14, two ships 19.
+	"server":                {547, 2, 137, 12, 23},
+	"server with two ships": {50102, 19},
+	"server with restarts":  {32, 13, 14},
 	// Idle after a lost start, a reading without a job, and then the pilot's job was
-	// taken: at once, after a restart, or in a module that had been out of sight. In
+	// taken: at once, after a restart, or in a module that had been out of sight (405). In
 	// 43 readings had shown that the start came to nothing.
-	"local":               {10},
-	"local with restarts": {13, 39, 43},
+	"local":               {10, 31, 59},
+	"local with restarts": {13, 39, 43, 49, 405},
 	"greedy planner":      {65},
 }
 
@@ -1204,7 +1315,7 @@ func TestSimulation(t *testing.T) {
 				s := &sim{t: t, seed: seed, mode: mode, rnd: rand.New(rand.NewSource(seed)), stats: stats,
 					time: time.Unix(1_700_000_000, 0), control: Control{State: StateRunning, Goal: "goal"},
 					modules: []*simModule{{id: "1"}, {id: "2"}, {id: "3"}, {id: "4"}},
-					cargos:  [2]map[string]int{{}, {}}, want: map[string]int{}, stops: map[string]bool{}}
+					cargos:  [2]map[string]int{{}, {}}, want: map[string]int{}, planned: map[string]int{}, ran: map[string]int{}, stops: map[string]bool{}}
 				s.cargo, s.home = s.cargos[0], -1
 				if mode.ships {
 					s.modules = append(s.modules, &simModule{id: "11", ship: 1}, &simModule{id: "12", ship: 1}, &simModule{id: "13", ship: 1})
