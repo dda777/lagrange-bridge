@@ -79,15 +79,17 @@ func (e *Engine) forget(moduleID string) {
 	e.unconfirmed[moduleID] = list[:len(list)-1]
 }
 
-// match finds the attempt that may have started a job. Only a lost one may be
-// as old as limit, or older if its module went away: then as old as it could get
-// before outOfReach gives it up.
+// match finds the lost attempt that may have started a job. It may be as old as
+// limit, or older if its module went away: then as old as it could get before
+// outOfReach gives it up. A refused start has started nothing: a job after it is
+// the pilot's.
 func (e *Engine) match(moduleID, recipeID string, runs int, limit time.Duration, now time.Time) (Attempt, bool) {
 	for _, a := range e.unconfirmed[moduleID] {
-		allowed := limit
 		if !a.Lost {
-			allowed = min(limit, e.unconfirmedFor())
-		} else if first, missing := e.missingSince[moduleID]; missing {
+			continue
+		}
+		allowed := limit
+		if first, missing := e.missingSince[moduleID]; missing {
 			allowed = max(limit, first.Sub(a.At)+e.outOfSightFor()+a.Takes)
 		}
 		if a.RecipeID == recipeID && runs <= a.Runs && now.Sub(a.At) <= allowed {

@@ -92,9 +92,6 @@ type simLost struct {
 	runs   int
 	sent   time.Time
 	missed time.Time // the last time since then that its module went missing
-	// The game refused it. For UnconfirmedFor the engine takes a job of the same
-	// recipe for its own even then.
-	refused bool
 }
 
 type simLate struct {
@@ -110,7 +107,7 @@ type simStats struct {
 	vanished, gone, forfeited, flickers, longReady                          int
 	unknownCollects, unknownStarts, lostAway, lostBack, lostForfeited       int
 	longForfeited                                                           int // still running when the window from the first missing reading ended
-	handMade, claimed, claimedRefused, blanks, lags, pauses, naps, goals    int
+	handMade, claimed, blanks, lags, pauses, naps, goals                    int
 	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
 }
 
@@ -218,22 +215,19 @@ func (s *sim) checkClaim(m *simModule) {
 	const slack = 2 * time.Minute
 	for _, l := range m.starts {
 		limit := DefaultUnconfirmedFor
-		if !l.refused && s.gapAt.After(l.sent) {
+		if s.gapAt.After(l.sent) {
 			limit = restoredFor
 		}
 		if s.backAt.After(l.sent) { // The engine sees it as made at that moment, at the latest.
 			limit = max(limit, s.backAt.Sub(l.sent)+DefaultUnconfirmedFor)
 		}
-		if !l.refused && !l.missed.IsZero() {
+		if !l.missed.IsZero() {
 			limit = max(limit, l.missed.Sub(l.sent)+DefaultOutOfSightFor+time.Duration(l.runs*simSeconds[l.recipe])*time.Second)
 		}
 		if l.recipe == m.job.recipe && l.runs >= m.job.runs && s.time.Sub(l.sent) <= limit+slack {
 			m.job.claimed = true
 			m.starts = nil
 			s.stats.claimed++
-			if l.refused {
-				s.stats.claimedRefused++
-			}
 			return
 		}
 	}
@@ -486,8 +480,6 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 				s.stats.unknownCollects++
 			case "start_job":
 				s.stats.unknownStarts++
-				s.lose(m, string(args["recipe_id"]), atoi(args["runs"]))
-				m.starts[len(m.starts)-1].refused = true
 			}
 			m.missed = s.time
 			return gameError("unknown_module", ""), nil
@@ -570,8 +562,6 @@ func (s *sim) start(id, recipe string, runs int, withItems bool) (string, error)
 	}
 	refuse := func(reason, detail string) (string, error) {
 		s.stats.refusals++
-		s.lose(m, recipe, runs)
-		m.starts[len(m.starts)-1].refused = true
 		return gameError(reason, detail), nil
 	}
 	switch {

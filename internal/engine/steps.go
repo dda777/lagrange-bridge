@@ -403,7 +403,7 @@ func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 	if e.own[m.ID] == string(job.ID) {
 		return // Counted already, only the reading was late.
 	}
-	if a, ok := e.match(m.ID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok && a.Lost {
+	if a, ok := e.match(m.ID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok {
 		runs := e.confirm(m.ID, a, string(job.ID), job.Recipe, int(job.Runs))
 		e.expect(m, observe.Job{ID: string(job.ID), RecipeID: a.RecipeID, Recipe: job.Recipe, Runs: runs}, a.Takes, now)
 	}

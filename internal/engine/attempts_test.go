@@ -353,3 +353,24 @@ func TestLostStartNeedsTwoReadingsOfItsModule(t *testing.T) {
 	r.next(Tick)
 	r.wantCalls("start_job", 2)
 }
+
+// A refusal is just what makes the pilot act by hand.
+func TestJobAfterARefusedStartIsForeign(t *testing.T) {
+	for _, state := range []string{"running", "ready"} {
+		r := newRig(t, step7(5))
+		r.game.on("start_job", answer{raw: gameError("offline", "")})
+		r.tick()
+		r.wantKind(RefusedStart, 1)
+		r.planner.plan.Steps = nil
+		r.put("1", job("555", "7", state, 5, true))()
+		r.after(TCalm)
+		r.game.finish("1")
+		r.run(TReplan)
+		r.wantKind(ForeignJob, 1)
+		r.wantKind(Started, 0)
+		r.wantCalls("collect_output", 0)
+		if s := r.Snapshot(); s.StartedRuns["7"] != 0 || s.Own["1"] != "" {
+			t.Errorf("%+v", s)
+		}
+	}
+}
