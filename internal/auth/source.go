@@ -94,6 +94,14 @@ func (s *Source) Forget(ctx context.Context) error {
 	return s.Store.Clear()
 }
 
+// Scope returns what the stored link may do, by the site's last word.
+func (s *Source) Scope() ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tokens, err := s.load()
+	return tokens.Scope, err
+}
+
 // Token returns the current access token, or refreshes it first if it ends
 // within 5 minutes. A new pair is saved before it is returned; if saving fails
 // it is kept in memory and saved by a later call.
