@@ -57,6 +57,8 @@ type producing struct {
 	results   []string
 	planned   bool
 	done      func()
+	// afterState ends the run a second after the first snapshot.
+	afterState bool
 }
 
 func newProducing(t *testing.T, mode string, scope []string, stream http.HandlerFunc) *producing {
@@ -69,6 +71,9 @@ func newProducing(t *testing.T, mode string, scope []string, stream http.Handler
 		p.paths = append(p.paths, r.URL.Path)
 		switch {
 		case r.URL.Path == "/bridge/state":
+			if p.afterState {
+				time.AfterFunc(time.Second, p.done)
+			}
 			fmt.Fprintf(w, `{"ok":true,"pollMs":15000,"production":{"state":"running","mode":%q,"excluded":[],"resume":0,"goal":"17"}}`, mode)
 		case r.URL.Path == "/bridge/plan":
 			if !strings.Contains(body, `"item_id"`) || !strings.Contains(body, `"industry":{"modules"`) {
@@ -221,8 +226,9 @@ func TestRunSaysWhyItDoesNotProduce(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newProducing(t, "local", c.scope, quiet)
+			p.afterState = true
 			c.prepare(os.Getenv("LAGRANGE_BRIDGE_HOME"))
-			if out := p.run(t, 2*time.Second, "--produce", "--engine", "local"); !strings.Contains(out, "production: errors, ") || !strings.Contains(out, c.want) {
+			if out := p.run(t, 60*time.Second, "--produce", "--engine", "local"); !strings.Contains(out, "production: errors, ") || !strings.Contains(out, c.want) {
 				t.Error(out)
 			}
 			if got := acted(t); got != nil || slices.Contains(p.paths, "/bridge/plan") || !slices.Contains(p.paths, "/bridge/state") {

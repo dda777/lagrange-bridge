@@ -192,6 +192,9 @@ func (l *Loop) Run(parent context.Context) (err error) {
 	wake := make(chan struct{}, 1)
 	streamDone := make(chan struct{})
 	l.prepare()
+	if l.Produce != nil {
+		l.Produce.Report()
+	}
 	l.writeStatus(true)
 	if l.Calls != nil {
 		l.Calls.Start(ctx)
