@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -302,5 +303,166 @@ func TestUnknownModuleOnTheCheckOfARecipeBeginsTheWindow(t *testing.T) {
 	r.after(TCalm)
 	if s := r.Snapshot(); !s.MissingSince["1"].Equal(r.clock.now) {
 		t.Errorf("%+v", s.MissingSince)
+	}
+}
+
+// hours is the answer of list_recipes for a job of 5 runs that takes n hours.
+func hours(n int) answer {
+	return answer{raw: fmt.Sprintf(`{"recipes":[{"recipe_id":7,"name":"R7","max_runs":9,"runs_covered":9,"run_seconds":%d.0}]}`, n*3600/5)}
+}
+
+// longJob has a job of ours in module "1" that takes 2 h by the recipe, if it was
+// not read, or by the reading.
+func longJob(t *testing.T, read bool) (r *rig, all []*facility) {
+	r = newRig(t, step7(5))
+	r.game.add("2")
+	if !read {
+		r.game.on("list_recipes", hours(2))
+	}
+	r.tick()
+	r.goalOf5()
+	if read {
+		m := r.game.module("1")
+		m.job = strings.Replace(m.job, `"seconds_left":60.0`, `"seconds_left":7200.0`, 1)
+		r.after(Tick)
+	}
+	all = r.game.modules
+	r.game.modules = all[1:]
+	return r, all
+}
+
+func TestLongJobIsKeptUntilItCouldHaveFinished(t *testing.T) {
+	for _, read := range []bool{true, false} {
+		r, _ := longJob(t, read)
+		r.run(time.Hour)
+		r.restart()
+		r.run(89 * time.Minute)
+		r.wantCalls("start_job", 1)
+		if r.Snapshot().Own["1"] == "" || len(r.givenUp()) != 0 {
+			t.Errorf("read %v: given up too early", read)
+		}
+		r.run(3 * time.Minute)
+		r.wantCalls("start_job", 2)
+		if len(r.givenUp()) != 1 {
+			t.Errorf("read %v: %+v", read, r.givenUp())
+		}
+	}
+}
+
+func TestLongJobOutOfSightWhenTheClockIsSetBack(t *testing.T) {
+	r, _ := longJob(t, true)
+	r.run(time.Hour)
+	r.clock.now = r.clock.now.Add(-24 * time.Hour)
+	r.run(85 * time.Minute)
+	r.wantCalls("start_job", 1)
+	r.run(10 * time.Minute)
+	r.wantCalls("start_job", 2)
+}
+
+// The finish time of a paused job is not known, whatever it was before.
+func TestPausedJobOutOfSightHasTheWindowOnly(t *testing.T) {
+	r, all := longJob(t, true)
+	r.game.modules = all
+	m := r.game.module("1")
+	m.job = strings.NewReplacer(`"running"`, `"paused"`, `"seconds_left":7200.0,`, "").Replace(m.job)
+	r.after(Tick)
+	r.game.modules = all[1:]
+	r.run(29 * time.Minute)
+	if len(r.givenUp()) != 0 {
+		t.Errorf("%+v", r.givenUp())
+	}
+	r.run(2 * time.Minute)
+	if len(r.givenUp()) != 1 {
+		t.Errorf("%+v", r.feed)
+	}
+}
+
+func lostLongStart(t *testing.T, n int, then string) (r *rig, all []*facility) {
+	r = newRig(t, step7(5))
+	r.game.add("2")
+	all = r.game.modules
+	r.game.on("list_recipes", hours(n))
+	r.game.on("start_job", lost(func() {
+		all[0].job = then
+		r.game.modules = all[1:]
+	}))
+	r.tick()
+	r.goalOf5()
+	return r, all
+}
+
+func TestLostLongStartIsHeldWhileItsJobMayRun(t *testing.T) {
+	r, _ := lostLongStart(t, 2, "")
+	r.run(time.Hour)
+	r.restart()
+	r.run(89 * time.Minute)
+	r.wantCalls("start_job", 1)
+	if len(r.givenUp()) != 0 {
+		t.Errorf("%+v", r.givenUp())
+	}
+	r.run(4 * time.Minute)
+	r.wantCalls("start_job", 2)
+	if len(r.givenUp()) != 1 {
+		t.Errorf("%+v", r.givenUp())
+	}
+}
+
+// As long as the start is kept, its job is recognized, however late.
+func TestLostStartOfADayIsRecognized(t *testing.T) {
+	r, all := lostLongStart(t, 30, job("50", "7", "ready", 5, true))
+	r.run(25 * time.Hour)
+	r.wantCalls("start_job", 1)
+	r.game.modules = all
+	r.after(Tick)
+	r.wantKind(Started, 1)
+	r.wantKind(ForeignJob, 0)
+}
+
+// A module may hold a job of ours and a lost start, each with an end of its own.
+func TestJobAndLostStartInOneModuleEndApart(t *testing.T) {
+	for name, c := range map[string]struct {
+		takes        time.Duration
+		own, attempt bool
+	}{"the job is longer": {0, true, false}, "the start is longer": {4 * time.Hour, false, true}} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := longJob(t, true)
+			r.remember("1", Attempt{RecipeID: "8", Runs: 1, Takes: c.takes, At: r.clock.now, Lost: true})
+			at := r.clock.now.Add(Tick)
+			if c.own {
+				r.run(time.Hour)
+			} else {
+				r.run(3 * time.Hour)
+			}
+			s := r.Snapshot()
+			if (s.Own["1"] != "") != c.own || (len(s.Unconfirmed["1"]) > 0) != c.attempt || !s.MissingSince["1"].Equal(at) || len(r.givenUp()) != 1 {
+				t.Errorf("%+v %+v", s, r.givenUp())
+			}
+			r.run(3 * time.Hour)
+			if s := r.Snapshot(); s.Own["1"] != "" || len(s.Unconfirmed) != 0 || len(s.MissingSince) != 0 || len(r.givenUp()) != 2 {
+				t.Errorf("%+v %+v", s, r.givenUp())
+			}
+		})
+	}
+}
+
+// A busy reply names our job, and the module vanishes before the job was read.
+func TestLongJobFromABusyReplyIsKeptUntilItCouldHaveFinished(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	all := r.game.modules
+	r.game.on("list_recipes", hours(2), hours(2))
+	r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+job("50", "7", "running", 5, true)), then: func() { r.game.modules = all[1:] }})
+	r.tick()
+	r.after(TCalm)
+	r.wantCalls("start_job", 2)
+	r.goalOf5()
+	r.run(149 * time.Minute)
+	r.wantCalls("start_job", 2)
+	if r.Snapshot().Own["1"] != "50" {
+		t.Errorf("given up too early: %+v", r.givenUp())
+	}
+	r.run(3 * time.Minute)
+	if len(r.givenUp()) != 1 {
+		t.Errorf("%+v", r.givenUp())
 	}
 }

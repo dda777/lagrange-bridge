@@ -280,7 +280,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		return false
 	}
 	_, withItems := args["item_ids"]
-	r := e.act(ctx, m.ID, "start_job", args, &Attempt{RecipeID: s.RecipeID, Recipe: s.Name, Runs: n, WithItems: withItems})
+	r := e.act(ctx, m.ID, "start_job", args, &Attempt{RecipeID: s.RecipeID, Recipe: s.Name, Runs: n, Takes: e.takes(m, s.RecipeID, n), WithItems: withItems})
 	if r.outcome == deferred {
 		return false
 	}
@@ -311,7 +311,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		// It counts as running until the next reading says how long it takes.
 		job := observe.Job{ID: id, RecipeID: s.RecipeID, Recipe: s.Name, Runs: d.Runs}
 		e.seen[m.ID] = seenJob{Job: job, at: now, left: TStuck}
-		e.expect(m, job, now)
+		e.expect(m, job, e.takes(m, s.RecipeID, d.Runs), now)
 		e.emit(d)
 		e.unsaved = &d
 		return false
@@ -371,7 +371,7 @@ func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 	}
 	if a, ok := e.match(m.ID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok && a.Lost {
 		runs := e.confirm(m.ID, a, string(job.ID), job.Recipe, int(job.Runs))
-		e.expect(m, observe.Job{ID: string(job.ID), RecipeID: a.RecipeID, Recipe: job.Recipe, Runs: runs}, now)
+		e.expect(m, observe.Job{ID: string(job.ID), RecipeID: a.RecipeID, Recipe: job.Recipe, Runs: runs}, a.Takes, now)
 	}
 }
 

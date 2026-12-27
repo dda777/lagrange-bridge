@@ -115,8 +115,9 @@ type Config struct {
 	HoldFor time.Duration
 	// OutOfSightFor is how long a job of ours, or a start that brought no answer,
 	// is still counted on while its module is not listed. The time runs from the
-	// first reading without the module. DefaultOutOfSightFor if not set, and at
-	// least UnconfirmedFor.
+	// first reading without the module, or from the finish time of the job if that
+	// is later. For such a start the time its job takes, if known, is added.
+	// DefaultOutOfSightFor if not set, and at least UnconfirmedFor.
 	OutOfSightFor time.Duration
 	// MaxLostActions is how many calls of one command (start_job, collect_output
 	// or stack_all) in a row may bring no answer before that command stops for

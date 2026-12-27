@@ -175,7 +175,7 @@ func TestModuleVanishesRightAfterTheStart(t *testing.T) {
 		m.Job.Makes[0].Quantity != 10 || m.Job.Makes[0].TypeID != 88 || m.Job.Makes[0].TypeName != "Plate" {
 		t.Errorf("%s", r.planner.industry)
 	}
-	r.run(24 * time.Minute) // Half an hour from the first reading, whatever the job takes.
+	r.run(43 * time.Minute) // 20 min of work are not over yet with the half hour.
 	if r.Snapshot().Own["1"] == "" {
 		t.Error("given up too early")
 	}
@@ -263,7 +263,7 @@ func TestKnownJobFollowsTheReadings(t *testing.T) {
 
 	r = newRig(t, step7(5))
 	r.tick()
-	if k := r.Snapshot().Jobs["1"]; !k.Due.Equal(r.clock.now.Add(TStuck)) {
+	if k := r.Snapshot().Jobs["1"]; !k.Due.Equal(r.clock.now) { // Not known.
 		t.Errorf("%+v", k)
 	}
 }

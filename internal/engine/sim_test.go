@@ -28,6 +28,10 @@ const (
 
 var simRecipes = []string{"7", "8", "9"}
 
+// simSeconds is the run time of the recipes. Jobs of the last one may take longer
+// than the engine waits for a module that is out of sight.
+var simSeconds = map[string]int{"7": 20, "8": 100, "9": 900}
+
 type simMode struct {
 	name     string
 	late     time.Duration // a lost start may be executed that late
@@ -68,6 +72,7 @@ type simStats struct {
 	crashes, restarts, jumps, outages, pilotJobs, orphans, ticks, done int
 	vanished, gone, forfeited, flickers, longReady                     int
 	unknownCollects, unknownStarts, lostAway, lostBack, lostForfeited  int
+	longForfeited                                                      int // still running when the window from the first missing reading ended
 }
 
 type sim struct {
@@ -124,10 +129,16 @@ func (s *sim) module(id string) *simModule {
 	return nil
 }
 
+// takes is at most what list_recipes says.
+func (s *sim) takes(recipe string, runs int) time.Duration {
+	most := runs * simSeconds[recipe]
+	return s.between(most/2, most+1)
+}
+
 func (s *sim) execute(m *simModule, recipe string, runs int, sent time.Time) string {
 	s.checkHidden() // The tick of this start may have given up another job.
 	s.jobs++
-	m.job = &simJob{id: fmt.Sprint(5000 + s.jobs), recipe: recipe, runs: runs, end: s.time.Add(s.between(5, 600)), mine: true, sent: sent}
+	m.job = &simJob{id: fmt.Sprint(5000 + s.jobs), recipe: recipe, runs: runs, end: s.time.Add(s.takes(recipe, runs)), mine: true, sent: sent}
 	s.spent[recipe] += runs
 	if need := s.need[recipe] + s.lost[recipe]; s.spent[recipe] > need && !s.mode.greedy {
 		s.fatalf("%d runs of %s started, the goal needed %d", s.spent[recipe], recipe, need)
@@ -252,7 +263,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 		if s.chance(0.1) {
 			covered = 0
 		}
-		return fmt.Sprintf(`{"recipes":[{"recipe_id":%s,"name":"R","max_runs":5,"runs_covered":%d,"inputs_per_run":[]}]}`, args["recipe_id"], covered), nil
+		return fmt.Sprintf(`{"recipes":[{"recipe_id":%s,"name":"R","max_runs":5,"runs_covered":%d,"run_seconds":%d.0,"inputs_per_run":[]}]}`, args["recipe_id"], covered, simSeconds[string(args["recipe_id"])]), nil
 	case "stack_all":
 		return `{}`, nil
 	case "start_job":
@@ -560,9 +571,15 @@ func (s *sim) checkHidden() {
 			}
 			continue
 		}
-		// The engine's now is the start of a tick, the calls in it take time.
-		if !m.job.givenUp && s.time.Sub(m.missed) < DefaultOutOfSightFor-Tick {
+		// The engine's now is the start of a tick, the calls in it take time. The
+		// finish time is saved to the minute.
+		window := DefaultOutOfSightFor - Tick
+		early := s.time.Sub(m.missed) < window || s.time.Before(m.job.end) || ok && s.time.Sub(m.job.end) < window-dueDrift
+		if !m.job.givenUp && early {
 			s.fatalf("job %+v in module %s, missing since %v, was given up too early: %+v", *m.job, m.id, m.missed, known)
+		}
+		if m.job.end.Sub(m.missed) > DefaultOutOfSightFor {
+			s.stats.longForfeited++
 		}
 		if !ok && s.engine.own[m.id] == m.job.id {
 			s.fatalf("job %+v in the hidden module %s is not kept", *m.job, m.id)
@@ -585,6 +602,11 @@ func (s *sim) checkHidden() {
 func (s *sim) rescue() {
 	for _, m := range s.modules {
 		if m.job == nil || m.job.pilot || s.hidden(m) || s.time.Sub(m.job.end) < time.Hour {
+			continue
+		}
+		// It is the engine's turn: it has not read the module since it came back,
+		// or it has recognized the job and will collect it.
+		if !m.missed.IsZero() || s.engine.own[m.id] == m.job.id {
 			continue
 		}
 		if !slices.ContainsFunc(s.feed, func(d Decision) bool { return d.Kind == ForeignJob && d.ModuleID == m.id }) {

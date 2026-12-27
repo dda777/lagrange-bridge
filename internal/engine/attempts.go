@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"slices"
 	"time"
 )
@@ -18,7 +19,9 @@ type Attempt struct {
 	RecipeID string
 	Recipe   string // its name
 	Runs     int
-	At       time.Time
+	// Takes is how long the job runs, 0 if that is not known.
+	Takes time.Duration
+	At    time.Time
 	// WithItems: the call named the stacks to use.
 	WithItems bool
 	// Lost: the game did not say what became of the start. Otherwise it refused.
@@ -40,8 +43,10 @@ func (e *Engine) unconfirmedFor() time.Duration {
 // engine was off or got no reading since, nobody could see the job earlier. While
 // it was idle, or the module excluded, the pilot may have started one by hand.
 func (e *Engine) settleFor(moduleID string) time.Duration {
-	_, missing := e.missingSince[moduleID]
-	if e.restored || missing || !e.wasIdle && !e.wasExcluded[moduleID] {
+	if _, missing := e.missingSince[moduleID]; missing {
+		return math.MaxInt64 // It is dropped when it is too old, see away.
+	}
+	if e.restored || !e.wasIdle && !e.wasExcluded[moduleID] {
 		return max(restoredFor, e.unconfirmedFor())
 	}
 	return e.unconfirmedFor()
