@@ -130,8 +130,8 @@ func TestForeignJobThatIsBackIsNotCollected(t *testing.T) {
 	}
 }
 
-// One or two readings without the job prove nothing, GoneAfter do. A job seen
-// finished was collected.
+// One or two readings without the job prove nothing, GoneAfter do, also for a job seen
+// finished.
 func TestForeignJobThatIsGoneIsPlannedAgain(t *testing.T) {
 	r, all := handMade(t, 2*time.Hour)
 	r.asked = time.Time{}
@@ -148,9 +148,19 @@ func TestForeignJobThatIsGoneIsPlannedAgain(t *testing.T) {
 	r.game.finish("1")
 	r.next(Tick)
 	all[0].job = ""
+	for range DefaultGoneAfter - 1 {
+		r.next(Tick)
+		if n := len(r.Snapshot().Others); n != 1 {
+			t.Error("a finished job is forgotten too early")
+		}
+	}
 	r.next(Tick)
 	if n := len(r.Snapshot().Others); n != 0 {
 		t.Error("a finished job that was collected is still counted on")
+	}
+	r.run(time.Minute)
+	if n := r.game.runs(); n != 10 {
+		t.Errorf("%d runs started after the job was collected", n)
 	}
 }
 

@@ -119,7 +119,7 @@ type simStats struct {
 	longForfeited                                                           int // still running when the window from the first missing reading ended
 	handMade, claimed, blanks, lostBlanks, lags, pauses, naps, goals        int
 	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
-	barredLate, foreignAway, foreignBlanks, corrected                       int
+	barredLate, foreignAway, foreignBlanks, corrected, overBlanks, released int
 }
 
 type sim struct {
@@ -195,9 +195,17 @@ func (s *sim) arrive(listed bool) {
 	}
 }
 
+// resume at home ends the wait for the jobs in the other ship that are not known as
+// ours, until they are seen again. Those of this ship must be counted on all the same.
 func (s *sim) resume() {
 	s.control.Resume++
 	s.presses++
+	for _, m := range s.modules {
+		if j := m.job; j != nil && j.told && s.home >= 0 && !s.away && m.ship != s.home && s.engine.own[m.id] != j.id {
+			j.told = false
+			s.stats.released++
+		}
+	}
 }
 
 // checkRate fails if the engine calls the game too often.
@@ -294,8 +302,12 @@ func (s *sim) recount() {
 	}
 }
 
-// readFree counts a reading without a job in m.
+// readFree counts a reading without a job in m. Those that lack a job the engine knows of
+// say nothing about a lost start, until it takes that job for gone.
 func (s *sim) readFree(m *simModule) {
+	if known, ok := s.engine.jobs[m.id]; ok && !known.GivenUp && s.engine.lacking[m.id] < DefaultGoneAfter-1 {
+		return
+	}
 	for i := range m.starts {
 		l := &m.starts[i]
 		// The engine counts from the end of the call, which may take a minute.
@@ -333,23 +345,20 @@ func (s *sim) sameByHand(m *simModule) {
 }
 
 // lacks decides whether a reading lists the module without its job, whoever started
-// it. Never more than two in a row do, and only while the job runs, by the last reading
-// too: GoneAfter prove that it is not there, or that a lost start has not made it, and
-// a finished job that is lacking was collected.
-func (s *sim) lacks(m *simModule) bool {
+// it, whether the job runs, is paused or finished. Never more than two in a row do:
+// GoneAfter prove that it is not there, or that a lost start has not made it. back:
+// there was no reading of the module just before, and more often then they lack it.
+func (s *sim) lacks(m *simModule, back bool) bool {
 	j := m.job
 	if j == nil {
-		return false
-	}
-	running := !j.paused && j.end.Sub(s.time) > 15*time.Second
-	if j.read {
-		running = running && !j.readPaused && j.end.Sub(j.readEnd).Abs() < time.Second
-	}
-	if !running {
 		m.blank = 0
 		return false
 	}
-	if p := map[bool]float64{true: 0.01, false: 0.1}[j.read]; m.blank == 0 && m.shown && s.chance(p) {
+	p := 0.01
+	if back || !j.read {
+		p = 0.1
+	}
+	if m.blank == 0 && m.shown && s.chance(p) {
 		m.blank, m.shown = 1+s.rnd.Intn(2), false
 	}
 	if m.blank == 0 {
@@ -357,6 +366,9 @@ func (s *sim) lacks(m *simModule) bool {
 	}
 	m.blank--
 	s.stats.blanks++
+	if j.paused || !j.end.After(s.time) {
+		s.stats.overBlanks++
+	}
 	if j.lost && !j.read {
 		s.stats.lostBlanks++
 	}
@@ -660,11 +672,13 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 				if m.missed.IsZero() {
 					m.missed = s.time
 				}
+				m.blank, m.shown = 0, true // The next ones are another row.
 				continue
 			}
+			back := !m.missed.IsZero() || s.gapAt.Equal(s.time)
 			m.missed = time.Time{}
 			job := "null"
-			if m.job != nil && !s.lacks(m) {
+			if m.job != nil && !s.lacks(m, back) {
 				job, m.shown = s.jobJSON(m.job), true
 				m.job.read, m.job.readEnd, m.job.readPaused = true, m.job.end, m.job.paused
 				m.job.told, m.job.once = true, true
@@ -1007,6 +1021,9 @@ func (s *sim) disturb() {
 	if s.chance(0.002) {
 		s.resume()
 	}
+	if s.mode.ships && s.ship == s.home && s.chance(0.01) {
+		s.resume()
+	}
 	if s.chance(0.0005) { // The site has lost some presses.
 		s.control.Resume = uint64(s.rnd.Intn(int(s.control.Resume) + 1))
 	}
@@ -1282,7 +1299,9 @@ var simFound = map[string][]int64{
 	// Idle after a lost start, a reading without a job, and then the pilot's job was
 	// taken: at once, after a restart, or in a module that had been out of sight (405). In
 	// 43 readings had shown that the start came to nothing.
-	"local":               {10, 31, 59},
+	"local": {10, 31, 59},
+	// A busy reply named a job, and the harness took the reading without it for a free one.
+	"two ships":           {664},
 	"local with restarts": {13, 39, 43, 49, 405},
 	"greedy planner":      {65},
 }

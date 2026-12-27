@@ -14,8 +14,9 @@ const StateVersion = 1
 // a job found then may have been started long before.
 const restoredFor = 24 * time.Hour
 
-// State belongs to one character and not to one goal. It must outlive the program: without it a restarted engine would
-// take its own jobs for foreign ones and forget what it has spent.
+// State belongs to one character and not to one goal. It must outlive the program:
+// without it a restarted engine would take its own jobs for foreign ones and forget
+// what it has spent.
 type State struct {
 	Version     int
 	Own         map[string]string    // module id -> job id
@@ -31,6 +32,10 @@ type State struct {
 	// Modules holds the ids of the last good reading at home, sorted. A reading
 	// that has none of them is of another place, as a rule another ship.
 	Modules []string
+	// Ships: the modules that were ever listed together, or by a chain of readings, one
+	// list for each ship. State of a program that did not know this field counts as of
+	// one ship.
+	Ships [][]string
 	// Away: the last good reading was of another place, and the pilot has not
 	// asked to go on there.
 	Away      bool
@@ -72,6 +77,7 @@ func (e *Engine) Snapshot() State {
 		Others:       map[string]KnownJob{},
 		MissingSince: maps.Clone(e.missingSince),
 		Modules:      slices.Clone(e.home),
+		Ships:        [][]string{},
 		Away:         e.away,
 		Acted:        e.acted,
 		Stacked:      e.stacked,
@@ -89,6 +95,9 @@ func (e *Engine) Snapshot() State {
 		WaitingAway:  e.told,
 		Goal:         e.goal,
 		Resume:       e.resumed,
+	}
+	for _, ship := range e.ships {
+		s.Ships = append(s.Ships, slices.Clone(ship))
 	}
 	for id, known := range e.jobs {
 		if known.foreign {
@@ -137,6 +146,19 @@ func (e *Engine) Restore(s State) {
 	maps.Copy(e.jobs, s.Jobs)
 	maps.Copy(e.missingSince, s.MissingSince)
 	e.home, e.away = slices.Clone(s.Modules), s.Away
+	for _, ship := range s.Ships {
+		e.joinIDs(slices.Clone(ship))
+	}
+	if len(s.Ships) == 0 {
+		// Which of these modules were in another ship is not known.
+		ids := slices.Clone(s.Modules)
+		for _, of := range []map[string]KnownJob{s.Jobs, s.Others} {
+			ids = slices.AppendSeq(ids, maps.Keys(of))
+		}
+		ids = slices.AppendSeq(ids, maps.Keys(s.Own))
+		ids = slices.AppendSeq(ids, maps.Keys(s.Unconfirmed))
+		e.joinIDs(slices.AppendSeq(ids, maps.Keys(s.MissingSince)))
+	}
 	for id, list := range s.Unconfirmed {
 		if list = lostOnly(list); len(list) > 0 {
 			e.unconfirmed[id] = list

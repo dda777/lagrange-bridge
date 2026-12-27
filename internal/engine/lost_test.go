@@ -106,6 +106,11 @@ func TestConfirmationByStateEndsTheCalmDown(t *testing.T) {
 	}
 	r.control.State = StatePaused
 	r.after(TCalm)
+	r.after(Tick)
+	if r.lostInRow["collect_output"] != 1 {
+		t.Error("two readings without the job confirm the collect")
+	}
+	r.after(Tick)
 	if len(r.lostInRow) != 0 || r.calm != 0 {
 		t.Errorf("a confirmed collect: %v lost, %v", r.lostInRow, r.calm)
 	}

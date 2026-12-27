@@ -133,7 +133,7 @@ func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 // work is being done all the same.
 func (e *Engine) account(modules []module, now time.Time) {
 	for _, m := range modules {
-		if m.Job == nil && e.absent(m.ID, now) {
+		if m.Job == nil && e.absent(m.ID) {
 			delete(e.free, m.ID)
 			delete(e.startable, m.ID)
 			continue

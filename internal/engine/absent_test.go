@@ -151,7 +151,9 @@ func TestOnlyReadingsInARowCancelAJob(t *testing.T) {
 	r.wantCalls("start_job", 2)
 }
 
-func TestOneReadingWithoutAFinishedJobIsEnough(t *testing.T) {
+// A finished job that is gone was collected, but only GoneAfter readings show that it
+// is gone.
+func TestFinishedJobIsGoneAfterThreeReadings(t *testing.T) {
 	for _, how := range []string{"ready", "due"} {
 		r := newRig(t, step7(5))
 		r.tick()
@@ -164,6 +166,13 @@ func TestOneReadingWithoutAFinishedJobIsEnough(t *testing.T) {
 			r.clock.now = r.clock.now.Add(time.Minute)
 		}
 		r.game.module("1").job = ""
+		for range DefaultGoneAfter - 1 {
+			r.next(Tick)
+			r.wantKind(Collected, 0)
+			if len(r.Snapshot().Jobs) != 1 {
+				t.Fatalf("%s: forgotten too early", how)
+			}
+		}
 		r.next(Tick)
 		r.wantKind(Collected, 1)
 		if len(r.Snapshot().Jobs) != 0 {
