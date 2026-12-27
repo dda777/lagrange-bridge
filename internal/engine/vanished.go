@@ -213,7 +213,7 @@ func unknownText(moduleID string) string {
 // reportHold says why a recipe is not started. d names the recipe.
 func (e *Engine) reportHold(recipeID string, d Decision, h hold) {
 	d.Kind = Stuck
-	d.Text = fmt.Sprintf("%s is not started again until %s at the latest: %s", d.Recipe, stamp(h.until), h.why)
+	d.Text = fmt.Sprintf("%s is not started again until %s, or later if its module goes out of sight again: %s", d.Recipe, stamp(h.until), h.why)
 	e.alert("held:"+recipeID, d)
 }
 
