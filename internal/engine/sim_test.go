@@ -302,8 +302,12 @@ func (s *sim) recount() {
 	}
 }
 
-// readFree counts a reading without a job in m.
+// readFree counts a reading without a job in m. Those that lack a job the engine knows of
+// say nothing about a lost start, until it takes that job for gone.
 func (s *sim) readFree(m *simModule) {
+	if known, ok := s.engine.jobs[m.id]; ok && !known.GivenUp && s.engine.lacking[m.id] < DefaultGoneAfter-1 {
+		return
+	}
 	for i := range m.starts {
 		l := &m.starts[i]
 		// The engine counts from the end of the call, which may take a minute.
@@ -1295,7 +1299,9 @@ var simFound = map[string][]int64{
 	// Idle after a lost start, a reading without a job, and then the pilot's job was
 	// taken: at once, after a restart, or in a module that had been out of sight (405). In
 	// 43 readings had shown that the start came to nothing.
-	"local":               {10, 31, 59},
+	"local": {10, 31, 59},
+	// A busy reply named a job, and the harness took the reading without it for a free one.
+	"two ships":           {664},
 	"local with restarts": {13, 39, 43, 49, 405},
 	"greedy planner":      {65},
 }
