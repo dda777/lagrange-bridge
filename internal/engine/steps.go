@@ -291,6 +291,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		// It counts as running until the next reading says how long it takes.
 		e.seen[m.ID] = seenJob{Job: observe.Job{ID: id, RecipeID: s.RecipeID, Recipe: s.Name, Runs: d.Runs}, at: now, left: TStuck}
 		e.emit(d)
+		e.unsaved = &d
 		return false
 	case r.outcome == executed || r.outcome == unknown:
 		e.replanDue = true

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/observe"
@@ -220,8 +222,28 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 	return false
 }
 
+// watchHidden reports the finished jobs of the engine that it cannot collect.
+func (e *Engine) watchHidden(modules []module, now time.Time) {
+	for _, id := range slices.Sorted(maps.Keys(e.seen)) {
+		job := e.seen[id]
+		listed := slices.ContainsFunc(modules, func(m module) bool { return m.ID == id })
+		ready := job.State == jobReady || !listed && !now.Before(job.due())
+		if !ready || e.own[id] != job.ID {
+			continue
+		}
+		text := "the job is ready in an excluded module: allow the module or collect it by hand"
+		if !listed {
+			text = "the job is ready in a module that is not listed any more, it cannot be collected"
+		} else if !e.excluded[id] {
+			continue
+		}
+		e.alert("hidden:"+id, Decision{Kind: Stuck, ModuleID: id, Recipe: job.Recipe, Runs: job.Runs, Text: text})
+	}
+}
+
 // watch reports the engine's jobs that are paused or long overdue.
 func (e *Engine) watch(modules []module, now time.Time) {
+	e.watchHidden(modules, now)
 	for _, m := range modules {
 		if e.excluded[m.ID] || !e.owns(m) {
 			delete(e.watched, m.ID)

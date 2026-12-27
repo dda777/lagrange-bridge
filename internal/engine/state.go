@@ -104,6 +104,25 @@ func (e *Engine) Restore(s State) {
 	e.saved = e.Snapshot()
 }
 
+// saveAfterTick saves what the tick has changed.
+func (e *Engine) saveAfterTick() {
+	started := e.unsaved
+	e.unsaved = nil
+	if e.save() {
+		return
+	}
+	if started != nil {
+		started.Kind, started.Text = Errors, "the job runs and is tracked, but the state could not be saved: after a restart it may count as foreign"
+		e.alert("persist:started", *started)
+		return
+	}
+	e.reportUnsaved()
+}
+
+func (e *Engine) reportUnsaved() {
+	e.alert("persist", Decision{Kind: Errors, Text: "the state could not be saved, no job is started until it can be"})
+}
+
 // save hands the state to Config.Persist if it has changed.
 func (e *Engine) save() bool {
 	s := e.Snapshot()
@@ -111,7 +130,6 @@ func (e *Engine) save() bool {
 		return true
 	}
 	if e.Config.Persist(s) != nil {
-		e.alert("persist", Decision{Kind: Errors, Text: "the state could not be saved, no job is started"})
 		return false
 	}
 	// Not s: the caller may keep it and change it.

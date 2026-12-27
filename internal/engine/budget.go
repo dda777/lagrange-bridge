@@ -31,6 +31,7 @@ func (e *Engine) setBudget() {
 		if _, ok := e.budget[id]; !ok || final {
 			// The plan holds what is left to do, without the runs started already.
 			e.budget[id] = e.started[id] + int(math.Ceil(float64(runs)*factor)) + slack
+			delete(e.spent, id)
 		}
 	}
 	e.budgetSet = e.budgetSet || final

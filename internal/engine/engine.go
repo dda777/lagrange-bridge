@@ -188,6 +188,8 @@ type Engine struct {
 	// Pace.
 	acted         time.Time
 	stacked       time.Time
+	stackDenied   bool      // the program may not stack
+	unsaved       *Decision // the start of this tick, until the state is saved
 	calmUntil     time.Time // no action before
 	calm          time.Duration
 	lostInRow     map[string]int       // by command
@@ -291,7 +293,7 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	now := e.now()
 	jumped := e.clockJumped(now)
 	defer func() {
-		e.save()
+		e.saveAfterTick()
 		e.lastTick = e.now()
 	}()
 	control := e.readControl()

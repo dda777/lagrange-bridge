@@ -145,6 +145,7 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 		if !e.save() {
 			e.acted = before
 			e.forget(moduleID)
+			e.reportUnsaved()
 			return result{outcome: deferred}
 		}
 	}
@@ -209,18 +210,26 @@ func (e *Engine) release(ctx context.Context) {
 	e.failures["control release"] = 0
 }
 
-// stack merges the stacks in the cargo. The time is taken before the answer, so
-// that a lost answer is not followed by another try.
+// stack merges the stacks in the cargo. Whatever comes of it, the next try is
+// after TStack: it goes before all other actions and would take all their time.
 func (e *Engine) stack(ctx context.Context, now time.Time) (acted bool) {
-	if !e.mayAct() || e.stopped("stack_all", now) || !e.stacked.IsZero() && now.Sub(e.stacked) <= TStack {
+	if e.stackDenied || !e.mayAct() || e.stopped("stack_all", now) || !e.stacked.IsZero() && now.Sub(e.stacked) <= TStack {
 		return false
 	}
 	r := e.act(ctx, "", "stack_all", nil, nil)
-	if r.outcome == deferred || r.outcome == notExecuted {
+	if r.outcome == deferred {
 		return false
 	}
+	e.stacked = now
+	if r.reason == gp.ScopeDenied.String() {
+		e.stackDenied = true
+		e.emit(Decision{Kind: StackRefused, Text: "the bridge has no permission to stack the cargo, it will not try again"})
+	}
+	if r.outcome == notExecuted {
+		return true
+	}
 	// Merged stacks have other ids than the plan knows.
-	e.stacked, e.asked = now, time.Time{}
+	e.asked = time.Time{}
 	if r.outcome == refused {
 		e.emit(Decision{Kind: StackRefused, Text: "the game refused to stack the cargo: " + r.reason})
 	}
