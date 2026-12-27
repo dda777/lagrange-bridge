@@ -230,3 +230,37 @@ func TestGoalLostBeforeAStartStopsIt(t *testing.T) {
 	r.wantCalls("list_recipes", 1)
 	r.wantCalls("start_job", 0)
 }
+
+// The site may have lost some presses, or the pilot has another account now.
+func TestLowerResumeIsTheNewBaseline(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.control.Resume = 7
+	r.tick()
+	r.produce(time.Hour)
+	if n := r.game.runs(); n != 9 {
+		t.Fatalf("%d runs", n)
+	}
+	r.control.Resume = 3
+	r.produce(time.Hour)
+	if n, s := r.game.runs(), r.Snapshot(); n != 9 || s.Resume != 3 || s.Rearm {
+		t.Errorf("%d runs, %+v", n, s)
+	}
+	r.restart()
+	r.control.Resume = 4
+	r.produce(time.Hour)
+	if n := r.game.runs(); n != 18 {
+		t.Errorf("%d runs after the next press", n)
+	}
+}
+
+func TestLowerResumeLetsNothingGoOnInAnotherShip(t *testing.T) {
+	r, _, _ := boarded(t)
+	r.control.Resume = 5
+	r.run(time.Minute)
+	r.control.Resume = 2
+	r.run(time.Minute)
+	r.wantCalls("start_job", 1)
+	r.control.Resume = 3
+	r.run(time.Minute)
+	r.wantCalls("start_job", 2)
+}

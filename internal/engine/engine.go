@@ -47,6 +47,8 @@ const (
 	replanSoon = 30 * time.Second
 	// planLife is the age from which a plan starts no more jobs.
 	planLife = 2 * TReplan
+	// DefaultMaxChecksPerTick: see Config.
+	DefaultMaxChecksPerTick = 4
 	// maxGap between two ticks: the clock was changed or the computer slept.
 	maxGap = 10 * time.Minute
 	// maxErrors failures of a command in a row are reported.
@@ -110,7 +112,8 @@ type Control struct {
 	Excluded map[string]bool
 	// Only, if not empty, holds the ids of the only modules the engine may start
 	// jobs in and collect from. Excluded still applies to them. Empty means every
-	// module that is listed.
+	// module that is listed. While it is set the cargo is not stacked: that would
+	// change more than these modules.
 	Only []string
 	// Goal names the version of the goal. When it differs from the last one, the
 	// budget and the plan start anew. While it is empty there is no goal: jobs are
@@ -119,7 +122,8 @@ type Control struct {
 	// Resume is a counter: the caller increases it when the pilot asks to go on.
 	// That ends the stops after lost actions. If the budget of a recipe is used up
 	// at that moment, the next complete plan may start its runs of that recipe once
-	// more; the other budgets stay. A change of State does neither.
+	// more; the other budgets stay. A change of State does neither. A lower value
+	// than before only is what the next increase is counted from.
 	// If the engine waits because every module is another one than before, as in
 	// another ship, an increase of Resume or a new Goal lets it work there.
 	Resume uint64
@@ -148,6 +152,9 @@ type Config struct {
 	// readings without a module are needed to give up what is in it.
 	// DefaultGoneAfter if not set.
 	GoneAfter int
+	// MaxChecksPerTick is how many calls of list_recipes a tick may make. The steps
+	// of the plan take turns. DefaultMaxChecksPerTick if not set.
+	MaxChecksPerTick int
 	// MaxLostActions is how many calls of one command (start_job, collect_output
 	// or stack_all) in a row may bring no answer before that command stops for
 	// LostActionsPause. A change of Control.Goal or Control.Resume ends the stop
@@ -229,6 +236,8 @@ type Engine struct {
 
 	// Choice of the next action.
 	checks       map[checkKey]check
+	checksAsked  map[checkKey]time.Time // when each was last asked for
+	granted      map[checkKey]bool      // those this tick may ask for
 	cargoVersion int
 	memos        map[stepKey]*memo
 	next         string // the module whose turn it is
@@ -253,7 +262,7 @@ type Engine struct {
 	halted        bool      // no more calls in this tick
 	state         string    // of the last Control
 	goal          string    // of the last Control
-	resumed       uint64    // the highest Control.Resume seen
+	resumed       uint64    // of the last Control
 	lastTick      time.Time // when it ended
 	tickAt        time.Time // when this one began
 	failures      map[string]int
@@ -289,6 +298,8 @@ func (e *Engine) init() {
 	e.unlisted = map[string]int{}
 	e.wasExcluded = map[string]bool{}
 	e.checks = map[checkKey]check{}
+	e.checksAsked = map[checkKey]time.Time{}
+	e.granted = map[checkKey]bool{}
 	e.memos = map[stepKey]*memo{}
 	e.collectAfter = map[string]time.Time{}
 	e.failures = map[string]int{}
@@ -313,8 +324,9 @@ func (e *Engine) follow(c Control) {
 		e.clearBudget()
 		e.goOn = e.away
 	}
-	if c.Resume > e.resumed {
-		e.resumed = c.Resume
+	pressed := c.Resume > e.resumed
+	e.resumed = c.Resume
+	if pressed {
 		e.endStops()
 		e.rearm()
 		e.asked = time.Time{}
@@ -339,7 +351,7 @@ func (e *Engine) fresh(now time.Time) bool {
 
 func (e *Engine) readControl() Control {
 	if e.Control == nil {
-		return Control{State: StateIdle, Goal: e.goal}
+		return Control{State: StateIdle, Goal: e.goal, Resume: e.resumed}
 	}
 	control := e.Control()
 	if control.State != StateRunning && control.State != StatePaused {
@@ -473,6 +485,7 @@ func (e *Engine) turnBack(now time.Time) {
 		e.planned = false
 	}
 	clear(e.checks)
+	clear(e.checksAsked)
 	clear(e.collectAfter)
 	clear(e.alerted)
 	e.resetTimers()

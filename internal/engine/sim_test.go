@@ -32,6 +32,7 @@ const (
 	simGoals  = 2
 	simRuns   = 30   // of every recipe, for every goal
 	simFaulty = 3000 // ticks of a goal with faults; then the game heals
+	simCalls  = 45   // in a minute: 9 ticks, each with a reading, 3 checks and an action
 	simHealed = 6000 // ticks by which a goal must be reached then
 )
 
@@ -110,7 +111,7 @@ type simStats struct {
 	unknownCollects, unknownStarts, lostAway, lostBack, lostForfeited    int
 	longForfeited                                                        int // still running when the window from the first missing reading ended
 	handMade, claimed, claimedRefused, blanks, lags, pauses, naps, goals int
-	swaps, approved, held, unknownOutputs                                int
+	swaps, approved, held, unknownOutputs, callsInAMinute                int
 }
 
 type sim struct {
@@ -139,6 +140,9 @@ type sim struct {
 	lost       map[string]int // runs in modules that went away, to be done again
 	acted      time.Time      // when the last action ended
 
+	presses  int         // of the pilot asking to go on
+	checks   int         // list_recipes in this tick
+	calls    []time.Time // in the last minute
 	goalID   string
 	goalAt   time.Time
 	gapAt    time.Time // the last restart, sleep, outage or late reading
@@ -159,7 +163,7 @@ type sim struct {
 }
 
 // approval changes when the pilot asks to go on or changes the goal.
-func (s *sim) approval() string { return fmt.Sprint(s.goalID, s.control.Resume) }
+func (s *sim) approval() string { return fmt.Sprint(s.goalID, " ", s.presses) }
 
 // arrive follows a reading that has modules, or none.
 func (s *sim) arrive(listed bool) {
@@ -179,6 +183,26 @@ func (s *sim) arrive(listed bool) {
 		}
 	}
 }
+
+func (s *sim) resume() {
+	s.control.Resume++
+	s.presses++
+}
+
+// checkRate fails if the engine calls the game too often.
+func (s *sim) checkRate(command string) {
+	if command == "list_recipes" {
+		s.checks++
+	}
+	s.calls = append(s.calls, s.time)
+	s.calls = slices.DeleteFunc(s.calls, func(at time.Time) bool { return s.time.Sub(at) >= time.Minute })
+	s.stats.callsInAMinute = max(s.stats.callsInAMinute, len(s.calls))
+	if s.checks > s.maxChecks() || len(s.calls) > simCalls {
+		s.fatalf("%d checks in a tick and %d calls in a minute", s.checks, len(s.calls))
+	}
+}
+
+func (s *sim) maxChecks() int { return 1 + int(s.seed%3) }
 
 func (s *sim) lose(m *simModule, recipe string, runs int) {
 	m.starts = append(m.starts, simLost{recipe: recipe, runs: runs, sent: s.time})
@@ -400,6 +424,7 @@ func (s *sim) Call(_ context.Context, command string, args map[string]json.RawMe
 	if err := allow.Check(command, args, true); err != nil {
 		s.fatalf("the allow list refuses %s: %v", command, err)
 	}
+	s.checkRate(command)
 	class, _ := allow.ClassOf(command)
 	if class == allow.Produce {
 		if gap := s.time.Sub(s.acted); !s.acted.IsZero() && gap < TAct {
@@ -681,7 +706,7 @@ func (s *sim) boot() {
 	s.engine = &Engine{GP: s, Planner: s, Clock: s,
 		Emit:    func(d Decision) { s.feed = append(s.feed, d) },
 		Control: func() Control { return s.control },
-		Config: Config{HoldFor: s.mode.holdFor, Persist: func(state State) (err error) {
+		Config: Config{HoldFor: s.mode.holdFor, MaxChecksPerTick: s.maxChecks(), Persist: func(state State) (err error) {
 			if !s.mode.restarts && s.chance(0.02) {
 				return errDown
 			}
@@ -710,7 +735,7 @@ func (s *sim) tick() (reached bool) {
 		}
 	}()
 	s.stats.ticks++
-	s.moved = false
+	s.moved, s.checks = false, 0
 	told, starts := len(s.feed), s.stats.starts
 	reached, _ = s.engine.Tick(context.Background())
 	if s.engine.away && s.moved { // A word of the pilot was lost with the program: it waits for another.
@@ -776,7 +801,10 @@ func (s *sim) disturb() {
 		s.control.State = StateRunning
 	}
 	if s.chance(0.002) {
-		s.control.Resume++
+		s.resume()
+	}
+	if s.chance(0.0005) { // The site has lost some presses.
+		s.control.Resume = uint64(s.rnd.Intn(int(s.control.Resume) + 1))
 	}
 	if s.chance(0.002) {
 		s.stats.outages++
@@ -990,7 +1018,8 @@ func (s *sim) goal(n int) {
 	for i := range simFaulty + simHealed {
 		if i == simFaulty {
 			s.faulty, s.outage = false, time.Time{}
-			s.control = Control{State: StateRunning, Goal: s.goalID, Resume: s.control.Resume + 1}
+			s.control = Control{State: StateRunning, Goal: s.goalID, Resume: s.control.Resume}
+			s.resume()
 		}
 		s.pass(Tick)
 		s.disturb()
@@ -998,7 +1027,7 @@ func (s *sim) goal(n int) {
 			s.rescue()
 			// Work that is lost with a module may need more than the budget.
 			if i%500 == 0 {
-				s.control.Resume++
+				s.resume()
 			}
 		}
 		if s.tick() {
