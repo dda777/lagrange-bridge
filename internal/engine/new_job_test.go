@@ -94,3 +94,136 @@ func TestForeignJobIsTakenOffThePlanOnce(t *testing.T) {
 		}
 	}
 }
+
+// The module with the pilot's job is not in the reading that plans.
+func TestForeignJobInAModuleThatIsBackIsTakenOffThePlan(t *testing.T) {
+	for name, c := range map[string]struct {
+		only    []string
+		foreign int
+	}{
+		"all allowed": {nil, 1},
+		"only":        {[]string{"1"}, 0},
+	} {
+		for _, runs := range []int{10, 6} {
+			t.Run(name, func(t *testing.T) {
+				r := newRig(t)
+				r.game.add("2")
+				r.goalOf(10)
+				r.control.Only = c.only
+				r.game.recipes["7"] = recipe{covered: 0, maxRuns: 10}
+				all := r.game.modules
+				all[1].job = job("555", "7", "running", runs, true)
+				r.run(time.Minute)
+				r.asked = time.Time{} // A plan is due in the next reading.
+				r.game.modules = all[:1]
+				r.next(Tick)
+				r.game.modules = all
+				r.game.recipes["7"] = recipe{covered: 100, maxRuns: 10}
+				r.run(TReplan)
+				if n := r.game.runs(); n != 10-runs {
+					t.Errorf("%d runs started, %d of 10 were there", n, runs)
+				}
+				r.wantKind(ForeignJob, c.foreign)
+			})
+		}
+	}
+}
+
+// The plan in use was made with the job in sight: it stays as it is, however often
+// the module comes and goes.
+func TestForeignJobThePlanCountsOnIsNotTakenOff(t *testing.T) {
+	for name, hide := range map[string]func(r *rig, all []*facility){
+		"no module": func(r *rig, all []*facility) { r.game.modules = all[1:] },
+		"no job":    func(r *rig, all []*facility) { all[0].job = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, on("2", 8))
+			r.game.add("2")
+			r.game.recipes["7"] = recipe{covered: 0, maxRuns: 10}
+			all, hand := r.game.modules, job("555", "7", "running", 5, true)
+			all[0].job = hand
+			r.tick()
+			for range 3 {
+				hide(r, all)
+				r.next(Tick)
+				r.game.modules, all[0].job = all, hand
+				r.next(Tick)
+				if open := r.openSteps(); len(open) != 1 || open[0].left != 8 {
+					t.Errorf("%+v", open)
+				}
+			}
+		})
+	}
+}
+
+// The game names the pilot's job when it refuses a start, and the next reading
+// lacks it.
+func TestForeignJobFromABusyReplyIsTakenOffThePlan(t *testing.T) {
+	hand := job("555", "7", "running", 10, true)
+	r := newRig(t, step7(5), on("2", 5))
+	r.game.add("2")
+	r.game.on("start_job", answer{raw: gameError("busy", `,"job":`+hand)})
+	r.tick()
+	r.wantCalls("start_job", 1)
+	r.planner.plan.Steps = nil
+	r.next(TAct)
+	r.put("1", hand)()
+	r.run(TReplan)
+	r.wantCalls("start_job", 1)
+	r.wantKind(ForeignJob, 1)
+}
+
+// The pilot does the whole goal by hand while the engine does not look. Whether the
+// first reading since shows his job, lists its module without it, or lacks the
+// module, none of it is done again.
+func TestWorkDoneByHandWhileNobodyLookedIsNotRepeated(t *testing.T) {
+	sleep := func(r *rig) { r.clock.now = r.clock.now.Add(time.Hour) }
+	for name, away := range map[string]func(r *rig){
+		"restart": func(r *rig) { r.restart(); sleep(r) },
+		"sleep":   sleep,
+		"outage":  func(r *rig) { r.outage(4 * time.Minute) },
+		"idle": func(r *rig) {
+			r.control.State = StateIdle
+			r.next(Tick)
+			sleep(r)
+			r.control.State = StateRunning
+		},
+		"excluded": func(r *rig) {
+			r.control.Excluded = map[string]bool{"2": true}
+			r.run(TReplan)
+			r.control.Excluded = nil
+		},
+		"another ship": func(r *rig) {
+			all := r.game.modules
+			r.game.modules = []*facility{{id: "91", name: "Printer", online: true}}
+			r.run(TReplan)
+			r.game.modules = all
+		},
+	} {
+		for _, first := range []string{"shown", "no job", "no module"} {
+			t.Run(name+", "+first, func(t *testing.T) {
+				r := newRig(t)
+				r.game.add("2")
+				r.goalOf(10)
+				r.game.recipes["7"] = recipe{covered: 0, maxRuns: 10}
+				r.run(time.Minute)
+				away(r)
+				all, hand := r.game.modules, job("555", "7", "running", 10, true)
+				switch first {
+				case "shown":
+					all[1].job = hand
+				case "no module":
+					r.game.modules = all[:1]
+				}
+				r.next(TCalmMax)
+				r.game.modules, all[1].job = all, hand
+				r.game.recipes["7"] = recipe{covered: 100, maxRuns: 10}
+				r.run(TReplan)
+				if n := r.game.runs(); n != 0 {
+					t.Errorf("%d runs started", n)
+				}
+				r.wantKind(ForeignJob, 1)
+			})
+		}
+	}
+}

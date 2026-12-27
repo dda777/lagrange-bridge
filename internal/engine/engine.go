@@ -234,8 +234,9 @@ type Engine struct {
 
 	// Plan.
 	steps      []*step
-	asked      time.Time // when a plan was last asked for; zero asks at once
-	made       time.Time // when the plan now in use was asked for
+	counted    map[string]string // by module: the jobs the plan counts on, and those taken off it
+	asked      time.Time         // when a plan was last asked for; zero asks at once
+	made       time.Time         // when the plan now in use was asked for
 	planned    bool
 	replanDue  bool
 	incomplete bool // the plan leaves out work that is still to be done
@@ -306,6 +307,7 @@ func (e *Engine) init() {
 	e.uncounted = map[string]observe.Job{}
 	e.unlisted = map[string]int{}
 	e.stoodAside = map[string]bool{}
+	e.counted = map[string]string{}
 	e.checks = map[checkKey]check{}
 	e.checksAsked = map[checkKey]time.Time{}
 	e.granted = map[checkKey]bool{}
@@ -572,9 +574,11 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 	e.incomplete = plan.Incomplete || plan.Skipped > 0 || len(plan.Missing) > 0
 	e.setBudget()
 	e.clean = true
+	clear(e.counted)
 	for _, m := range modules {
 		if m.Job != nil {
 			e.clean = false
+			e.counted[m.ID] = m.Job.ID
 		}
 	}
 	for _, known := range e.jobs {

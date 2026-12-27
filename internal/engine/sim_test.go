@@ -431,7 +431,7 @@ func (s *sim) takes(recipe string, runs int) time.Duration {
 }
 
 func (s *sim) execute(m *simModule, recipe string, runs int, sent time.Time) string {
-	s.checkHidden() // The tick of this start may have given up another job.
+	s.checkHidden(recipe) // The tick of this start may have given up another job.
 	s.jobs++
 	m.job = &simJob{id: fmt.Sprint(5000 + s.jobs), recipe: recipe, runs: runs, end: s.time.Add(s.takes(recipe, runs)), mine: true, sent: sent}
 	m.job.readEnd = m.job.end
@@ -855,7 +855,7 @@ func (s *sim) tick() (reached bool) {
 	s.checkHeld()
 	s.checkStops()
 	s.checkOwn()
-	s.checkHidden()
+	s.checkHidden("")
 	state := s.engine.Snapshot()
 	for _, recipe := range simRecipes {
 		if known := s.spent[recipe] - s.givenUp[recipe]; known > state.Budget[recipe] {
@@ -1023,8 +1023,10 @@ func (s *sim) checkOwn() {
 
 // checkHidden fails if the engine forgets its job, or a lost start that has
 // become one, in a module that is not there before the window is over.
-// Afterwards the work may be done again.
-func (s *sim) checkHidden() {
+// Afterwards the work may be done again. That of a job the engine has taken for the
+// pilot's may be, too, but only by a start of its recipe while the module is not there:
+// nobody can see the job then.
+func (s *sim) checkHidden(started string) {
 	for _, m := range s.modules {
 		if m.job != nil && m.job.unseen && m.missed.IsZero() {
 			m.job.unseen = false
@@ -1065,6 +1067,9 @@ func (s *sim) checkHidden() {
 		}
 		if !ok && s.engine.own[m.id] == m.job.id {
 			s.fatalf("job %+v in the hidden module %s is not kept", *m.job, m.id)
+		}
+		if m.job.givenUp && !ok && m.job.recipe != started {
+			continue
 		}
 		m.job.excused = true
 		if m.job.unseen {
@@ -1158,8 +1163,17 @@ func (s *sim) goal(n int) {
 // of the others. What a seed does changes with the engine and the simulation.
 var simFound = map[string][]int64{
 	// The late job of a lost start, in an excluded module, did not touch the plan.
-	"server":                {547},
+	// The other two of server, and that with restarts: the plan was made from a reading
+	// without the module of a job that was not known as ours, and its work was done again.
+	"server":                {547, 2, 137},
 	"server with two ships": {50102},
+	"server with restarts":  {32},
+	// Idle after a lost start, a reading without a job, and then the pilot's job was
+	// taken: at once, after a restart, or in a module that had been out of sight. In
+	// 43 readings had shown that the start came to nothing.
+	"local":               {10},
+	"local with restarts": {13, 39, 43},
+	"greedy planner":      {65},
 }
 
 func TestSimulation(t *testing.T) {
