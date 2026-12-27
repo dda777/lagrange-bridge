@@ -42,8 +42,12 @@ type State struct {
 	Budget       map[string]int // recipe id -> runs
 	// BudgetSet: Budget comes from a complete plan.
 	BudgetSet bool
-	// Rearm: the pilot has asked to go on, and no complete plan has come since.
-	Rearm bool
+	// Exhausted: recipe id -> name, of the recipes with no runs left.
+	Exhausted map[string]string
+	// Rearmed: of them, those for which the pilot has asked to go on, and no
+	// complete plan has come since. Rearm: there are any.
+	Rearmed map[string]bool
+	Rearm   bool
 	// Goal and Resume are the last ones seen in Control.
 	Goal   string
 	Resume uint64
@@ -69,7 +73,9 @@ func (e *Engine) Snapshot() State {
 		StartedRuns:  maps.Clone(e.started),
 		Budget:       maps.Clone(e.budget),
 		BudgetSet:    e.budgetSet,
-		Rearm:        e.rearm,
+		Exhausted:    maps.Clone(e.exhausted),
+		Rearmed:      maps.Clone(e.rearmed),
+		Rearm:        len(e.rearmed) > 0,
 		Goal:         e.goal,
 		Resume:       e.resumed,
 	}
@@ -115,11 +121,13 @@ func (e *Engine) Restore(s State) {
 	}
 	maps.Copy(e.started, s.StartedRuns)
 	maps.Copy(e.budget, s.Budget)
+	maps.Copy(e.exhausted, s.Exhausted)
+	maps.Copy(e.rearmed, s.Rearmed)
 	e.acted, e.stacked, e.calmUntil = s.Acted, s.Stacked, s.CalmUntil
 	e.calm, e.budgetSet = s.Calm, s.BudgetSet
 	maps.Copy(e.lostInRow, s.LostInRow)
 	maps.Copy(e.stoppedUntil, s.StoppedUntil)
-	e.goal, e.resumed, e.rearm = s.Goal, s.Resume, s.Rearm
+	e.goal, e.resumed = s.Goal, s.Resume
 	e.restored = true
 	now := e.now()
 	e.turnBack(now)

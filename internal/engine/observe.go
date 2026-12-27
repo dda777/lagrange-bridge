@@ -196,7 +196,7 @@ func (e *Engine) meet(m module, now time.Time) {
 	if e.allowed.bars(m.ID) {
 		return
 	}
-	e.disown(m.ID, *job, "this job was not started by the bridge, it is left alone")
+	e.disown(m.ID, *job, "this job was not started by this engine, perhaps by hand: it is left alone")
 }
 
 // disown reports a foreign job, once.
@@ -253,7 +253,7 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 	if r.outcome == refused && r.reason == "not_yours" {
 		delete(e.own, m.ID)
 		delete(e.jobs, m.ID)
-		e.disown(m.ID, *m.Job, "the game does not let the bridge collect this job: "+r.reason)
+		e.disown(m.ID, *m.Job, "the game does not let this job be collected ("+r.reason+"): it counts as not started by this engine and is left alone")
 		return false
 	}
 	if r.outcome == refused && r.reason == unknownModule {

@@ -68,6 +68,17 @@ const (
 	RefusedStart     = "refused_start"
 	NoPlan           = "no_plan"
 	BudgetSpent      = "budget"
+	// WaitingPilot: work stands still until Control.Resume rises or Control.Goal
+	// changes. Reason says why. A stop that ends by itself is never one.
+	WaitingPilot = "waiting_pilot"
+)
+
+// Reasons of WaitingPilot.
+const (
+	// ReasonBudget: Recipe may start no more runs for this goal.
+	ReasonBudget = "budget"
+	// ReasonAway: every module is another one than before, as in another ship.
+	ReasonAway = "away"
 )
 
 // Decision is one entry of the feed shown to the pilot. Text holds no error
@@ -79,6 +90,8 @@ type Decision struct {
 	Recipe   string
 	Runs     int
 	Text     string
+	// Reason is for programs, see ReasonBudget. It is empty for other kinds.
+	Reason string
 }
 
 // States of Control. Any other state stands for StateIdle.
@@ -103,8 +116,9 @@ type Control struct {
 	// collected and none is started. That is not a change of the goal.
 	Goal string
 	// Resume is a counter: the caller increases it when the pilot asks to go on.
-	// That ends the stops after lost actions and lets the next complete plan
-	// start its runs even if the budget is spent. A change of State does neither.
+	// That ends the stops after lost actions. If the budget of a recipe is used up
+	// at that moment, the next complete plan may start its runs of that recipe once
+	// more; the other budgets stay. A change of State does neither.
 	// If the engine waits because every module is another one than before, as in
 	// another ship, an increase of Resume or a new Goal lets it work there.
 	Resume uint64
@@ -190,13 +204,16 @@ type Engine struct {
 	here []string // the modules of the last good reading that had any
 	away bool     // the last good reading was not of home
 	goOn bool     // the pilot asked to go on while away
+	told bool     // the pilot was asked to
 
 	// Spending, by recipe id, since the goal changed.
 	started   map[string]int
 	budget    map[string]int
 	budgetSet bool
-	spent     map[string]bool // reported
-	rearm     bool            // the next complete plan raises the budget
+	spent     map[string]bool   // reported
+	exhausted map[string]string // the recipes with no runs left, and their names
+	waits     map[string]bool   // of them, those the pilot was asked about
+	rearmed   map[string]bool   // the next complete plan raises their budget
 
 	// Plan.
 	steps      []*step
@@ -256,6 +273,9 @@ func (e *Engine) init() {
 	e.started = map[string]int{}
 	e.budget = map[string]int{}
 	e.spent = map[string]bool{}
+	e.exhausted = map[string]string{}
+	e.waits = map[string]bool{}
+	e.rearmed = map[string]bool{}
 	e.lostInRow = map[string]int{}
 	e.stoppedUntil = map[string]time.Time{}
 	e.lostCollect = map[string]string{}
@@ -293,8 +313,8 @@ func (e *Engine) follow(c Control) {
 	if c.Resume > e.resumed {
 		e.resumed = c.Resume
 		e.endStops()
-		clear(e.spent)
-		e.rearm, e.asked = true, time.Time{}
+		e.rearm()
+		e.asked = time.Time{}
 		e.goOn = e.away
 	}
 	// While nobody watched, the pilot may have done anything.
@@ -345,6 +365,9 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	running := control.State == StateRunning
 	aimless := control.Goal == ""
 	e.wasIdle = e.wasIdle || !running
+	if running {
+		e.reportWaiting() // Of an earlier run of the program.
+	}
 	for id := range e.unconfirmed {
 		if control.bars(id) {
 			e.wasExcluded[id] = true

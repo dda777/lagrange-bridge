@@ -74,9 +74,9 @@ func TestWorkGoesOnInAnotherShip(t *testing.T) {
 		runs   int
 		before func(r *rig) // Instead of a look at the ship.
 	}{
-		"resume":                         {step: func(r *rig) { r.control.Resume++ }, runs: 20},
+		"resume":                         {step: func(r *rig) { r.control.Resume++ }, runs: 16},
 		"goal":                           {step: func(r *rig) { r.control.Goal = "new" }, runs: 20},
-		"resume while the bridge is off": {step: func(r *rig) { r.restart(); r.control.Resume++ }, runs: 20},
+		"resume while the bridge is off": {step: func(r *rig) { r.restart(); r.control.Resume++ }, runs: 16},
 		"no goal":                        {step: func(r *rig) { r.control.Goal = "" }, runs: 10},
 		"restart":                        {step: func(r *rig) { r.restart() }, runs: 10},
 		"pause":                          {step: func(r *rig) { r.control.State = StatePaused; r.after(Tick); r.control.State = StateRunning }, runs: 10},
@@ -96,7 +96,7 @@ func TestWorkGoesOnInAnotherShip(t *testing.T) {
 			if n := r.game.runs(); n != c.runs {
 				t.Errorf("%d runs, want %d", n, c.runs)
 			}
-			if s := r.Snapshot(); s.Away == (c.runs == 20) || slices.Contains(s.Modules, "11") != (c.runs == 20) {
+			if s := r.Snapshot(); s.Away == (c.runs != 10) || slices.Contains(s.Modules, "11") != (c.runs != 10) {
 				t.Errorf("%v %v", s.Away, s.Modules)
 			}
 		})
