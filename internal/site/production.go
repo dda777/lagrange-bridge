@@ -61,7 +61,10 @@ type Decision struct {
 	Runs     int    `json:"runs,omitempty"`
 	// Reason says what a decision of kind waiting_pilot waits for.
 	Reason string `json:"reason,omitempty"`
-	Text   string `json:"text"`
+	// Resume, of a waiting_pilot only, is the last Production.Resume the engine
+	// had seen: the site drops one that is older than the pilot's last.
+	Resume *uint64 `json:"resume,omitempty"`
+	Text   string  `json:"text"`
 }
 
 // The most the site takes of decisions in one request, and of their texts.

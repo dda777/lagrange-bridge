@@ -536,3 +536,23 @@ func TestSkippedDecisionsAreNoted(t *testing.T) {
 		t.Errorf("%q", notes)
 	}
 }
+
+// The site drops a waiting_pilot decided before the pilot's last "continue", so
+// it is told what the engine had seen, 0 included.
+func TestAWaitingPilotCarriesResume(t *testing.T) {
+	var sent []site.Decision
+	f := &Feed{Clock: clocktest.New(), Note: func(string) {}, Post: func(_ context.Context, d []site.Decision) (int, error) {
+		sent = append(sent, d...)
+		return 0, nil
+	}}
+	f.Add(engine.Decision{Kind: engine.WaitingPilot, Reason: engine.ReasonAway, Text: "a"})
+	f.Add(engine.Decision{Kind: engine.WaitingPilot, Reason: engine.ReasonBudget, Recipe: "R", Resume: 3, Text: "b"})
+	f.Add(engine.Decision{Kind: engine.WaitingOver, Reason: engine.ReasonBudget, Recipe: "R", Resume: 4, Text: "c"})
+	f.Flush(context.Background())
+	got, _ := json.Marshal(sent)
+	for _, want := range []string{`"resume":0,"text":"a"`, `"resume":3,"text":"b"`, `"kind":"waiting_over","recipe":"R","reason":"budget","text":"c"`} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("no %s in %s", want, got)
+		}
+	}
+}

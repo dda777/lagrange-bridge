@@ -47,6 +47,9 @@ func (f *Feed) Add(d engine.Decision) {
 	f.last = &Decision{At: d.At, Text: line}
 	f.Note(d.Kind + ", " + line)
 	out := site.Decision{At: d.At.UnixMilli(), Kind: d.Kind, Recipe: cut(d.Recipe), Runs: max(0, d.Runs), Reason: d.Reason, Text: cut(d.Text)}
+	if d.Kind == engine.WaitingPilot {
+		out.Resume = &d.Resume
+	}
 	if moduleID.MatchString(d.ModuleID) {
 		out.ModuleID = d.ModuleID
 	}
