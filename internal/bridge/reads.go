@@ -97,9 +97,13 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 
 	reply, result := l.read(ctx, "list_industry")
 	var modules []observe.Module
+	var normalized []byte
 	if result == readOK {
 		var err error
-		if modules, err = observe.ParseIndustry(reply.Raw); err != nil {
+		if modules, err = observe.ParseIndustry(reply.Raw); err == nil {
+			normalized, err = normalizeIndustry(reply.Raw)
+		}
+		if err != nil {
 			l.setGame("cannot read the game: " + err.Error())
 			result = readPipe
 		}
@@ -136,7 +140,7 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 	l.eventsCount()
 	l.startEvents(ctx)
 	at := now.UnixMilli()
-	l.industry, l.industryAt = reply.Raw, &at
+	l.industry, l.industryAt = normalized, &at
 
 	result = readOK
 	if l.cargoRead.IsZero() || !now.Before(l.cargoRead.Add(cargoEvery)) {

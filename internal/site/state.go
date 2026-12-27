@@ -19,8 +19,8 @@ type Snapshot struct {
 	// Game is "closed" or "running".
 	Game string `json:"game"`
 	Ship *Ship  `json:"ship"`
-	// Industry is the game's list_industry reply as it is. Cargo is the totals
-	// per item type made of list_cargo. Either may be nil.
+	// Industry is the known fields of the game's list_industry reply. Cargo is
+	// the totals per item type made of list_cargo. Either may be nil.
 	Industry   json.RawMessage `json:"industry"`
 	IndustryAt *int64          `json:"industryAt"`
 	Cargo      json.RawMessage `json:"cargo"`
