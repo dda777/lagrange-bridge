@@ -275,3 +275,25 @@ func TestGapBetweenReadingsWithoutOurJob(t *testing.T) {
 		}
 	}
 }
+
+// After a restart nothing but the saved job tells that there was one.
+func TestCancelledJobRequestsAPlanAfterARestart(t *testing.T) {
+	r := twoOf10(t)
+	m := r.game.module("2")
+	m.job = strings.Replace(m.job, `"runs":`, `"makes":[{"type_id":88,"quantity":5.0}],"runs":`, 1)
+	r.after(time.Minute) // A change of the finish time, so that it is saved.
+	m.job = ""
+	r.restart()
+	for range 3 {
+		if r.replanDue {
+			t.Error("too early")
+		}
+		r.next(Tick)
+		if len(r.Snapshot().Jobs) == 2 {
+			r.asked, r.replanDue = r.clock.now, false
+		}
+	}
+	if !r.replanDue {
+		t.Error("no plan is due")
+	}
+}
