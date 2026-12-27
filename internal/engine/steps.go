@@ -1,0 +1,305 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dda777/lagrange-bridge/internal/gp"
+	"github.com/dda777/lagrange-bridge/internal/observe"
+)
+
+// step is a step of the plan and the runs of it not started yet.
+type step struct {
+	Step
+	left int
+}
+
+type stepKey struct{ moduleID, recipeID string }
+
+func (s *step) key() stepKey { return stepKey{s.ModuleID, s.RecipeID} }
+
+// memo is what refusals taught about a recipe in a module. It outlives the plan,
+// which would bring the refused stacks back, and ends with a start.
+type memo struct {
+	rest    time.Time // not to be started before
+	noItems bool      // let the game pick the stacks
+	maxRuns int       // the limit the game named, if it did
+}
+
+// checkKey has the name of the module and not its id: modules of one name run
+// the same recipes from the same cargo.
+type checkKey struct{ moduleName, recipeID string }
+
+// check is what list_recipes said about the input of a recipe.
+type check struct {
+	at           time.Time
+	cargoVersion int
+	covered      int
+	maxRuns      int
+	missing      []string
+}
+
+// dropUnknown removes the steps of modules that are not there.
+func (e *Engine) dropUnknown(modules []module, stale bool) {
+	e.steps = slices.DeleteFunc(e.steps, func(s *step) bool {
+		if slices.ContainsFunc(modules, func(m module) bool { return m.ID == s.ModuleID }) {
+			return false
+		}
+		e.drop(s, "the module is not among the current ones, the step is dropped")
+		e.replanDue = e.replanDue || stale
+		return true
+	})
+}
+
+func (e *Engine) drop(s *step, text string) {
+	e.incomplete = true
+	e.alert("dropped:"+s.ModuleID+":"+s.RecipeID, Decision{Kind: Errors, ModuleID: s.ModuleID, Recipe: s.Name, Runs: s.left, Text: text})
+}
+
+// work goes round the modules, so that short jobs in one of them do not take
+// every action, and stops when no more actions are due.
+func (e *Engine) work(ctx context.Context, modules []module, now time.Time) {
+	first := max(0, slices.IndexFunc(modules, func(m module) bool { return m.ID == e.next }))
+	for i := range modules {
+		if !e.mayAct() {
+			return
+		}
+		at := (first + i) % len(modules)
+		m, before, again := modules[at], e.actions, false
+		switch {
+		case e.excluded[m.ID]:
+		case m.Job != nil:
+			if e.owns(m) && m.Job.State == jobReady && !now.Before(e.collectAfter[m.ID]) {
+				again = e.collect(ctx, m, now)
+			}
+		case m.Online:
+			again = e.fill(ctx, m, now)
+		}
+		if e.actions > before {
+			e.next = modules[(at+1)%len(modules)].ID
+			if again {
+				e.next = m.ID
+			}
+		}
+	}
+}
+
+// fill starts in a free module the first step whose input covers it in full, or
+// else the first one covered for at least one run. A step without input does not
+// hold the module. It reports whether the module is to be tried again next.
+func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
+	var best *step
+	var runs int
+	var waiting []*step
+	var missing []string
+	open := false
+	for _, s := range e.steps {
+		if s.ModuleID != m.ID || s.left <= 0 {
+			continue
+		}
+		open = true
+		limit := 0
+		if known := e.memos[s.key()]; known != nil {
+			if now.Before(known.rest) {
+				continue
+			}
+			limit = known.maxRuns
+		}
+		c, ok := e.check(ctx, m, s, now)
+		if e.halted {
+			return false
+		}
+		if !ok {
+			break
+		}
+		if s.left <= 0 { // The check found that there is no such recipe.
+			continue
+		}
+		want := min(s.left, c.maxRuns)
+		if limit > 0 {
+			want = min(want, limit)
+		}
+		n := min(want, c.covered)
+		if n < 1 {
+			waiting = append(waiting, s)
+			missing = append(missing, strings.Join(c.missing, ", "))
+			continue
+		}
+		if best == nil || n == want {
+			best, runs = s, n
+		}
+		if n == want {
+			break
+		}
+	}
+	if !open {
+		delete(e.free, m.ID)
+		delete(e.startable, m.ID)
+		return false
+	}
+	free := since(e.free, m.ID, now)
+	if best != nil {
+		if idle := now.Sub(since(e.startable, m.ID, now)); idle > TIdle {
+			e.alert("idle:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: best.Name, Runs: runs, Text: fmt.Sprintf("the module has been free for %d min although there is work for it", int(idle.Minutes()))})
+		}
+		return e.start(ctx, m, best, runs, now)
+	}
+	delete(e.startable, m.ID)
+	for i, s := range waiting {
+		d := Decision{ModuleID: m.ID, Recipe: s.Name, Runs: s.left}
+		key := m.ID + ":" + s.RecipeID
+		d.Kind, d.Text = WaitingInput, "waiting for input: "+missing[i]
+		e.alert("waiting:"+key, d)
+		if waited := now.Sub(free); waited > TStuck {
+			d.Kind, d.Text = Stuck, fmt.Sprintf("has been waiting for input for %d min: %s", int(waited.Minutes()), missing[i])
+			e.alert("starved:"+key, d)
+		}
+	}
+	return false
+}
+
+// since returns the time kept under id, or keeps now.
+func since(times map[string]time.Time, id string, now time.Time) time.Time {
+	if at, ok := times[id]; ok {
+		return at
+	}
+	times[id] = now
+	return now
+}
+
+// check asks how many runs the cargo covers. ok is false if the game did not say.
+func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (check, bool) {
+	key := checkKey{m.Name, s.RecipeID}
+	if c, ok := e.checks[key]; ok && c.cargoVersion == e.cargoVersion && now.Sub(c.at) < TRecheck {
+		return c, true
+	}
+	r := e.call(ctx, "list_recipes", map[string]json.RawMessage{"module_id": m.raw, "recipe_id": s.recipeArg()})
+	if r.outcome == refused && (r.reason == "unknown_recipe" || r.reason == "unknown_module") {
+		e.drop(s, "the module has no such recipe, the step is dropped")
+		s.left = 0
+		return check{}, true
+	}
+	if r.outcome != executed {
+		return check{}, false
+	}
+	var reply struct {
+		Recipes []struct {
+			ID      observe.ID `json:"recipe_id"`
+			Name    string     `json:"name"`
+			MaxRuns float64    `json:"max_runs"`
+			Covered float64    `json:"runs_covered"`
+			Inputs  []struct {
+				Name string  `json:"name"`
+				Per  float64 `json:"per_run"`
+				Have float64 `json:"you_have"`
+			} `json:"inputs_per_run"`
+		} `json:"recipes"`
+	}
+	if json.Unmarshal(r.reply.Raw, &reply) != nil {
+		return check{}, false
+	}
+	for _, recipe := range reply.Recipes {
+		if string(recipe.ID) != s.RecipeID {
+			continue
+		}
+		c := check{at: now, cargoVersion: e.cargoVersion, covered: int(recipe.Covered), maxRuns: max(1, int(recipe.MaxRuns))}
+		for _, input := range recipe.Inputs {
+			if input.Have < input.Per {
+				c.missing = append(c.missing, input.Name)
+			}
+		}
+		if recipe.Name != "" {
+			s.Name = recipe.Name
+		}
+		e.checks[key] = c
+		return c, true
+	}
+	return check{}, false
+}
+
+// start starts n runs of s. It reports whether the module is to be tried again
+// next, with the limit on runs the game has named.
+func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.Time) bool {
+	known := e.memos[s.key()]
+	if known == nil {
+		known = &memo{}
+	}
+	args := map[string]json.RawMessage{
+		"module_id": m.raw,
+		"recipe_id": s.recipeArg(),
+		"runs":      json.RawMessage(strconv.Itoa(n)),
+	}
+	if len(s.ItemIDs) > 0 && !known.noItems {
+		args["item_ids"] = s.itemsArg()
+	}
+	r := e.act(ctx, "start_job", args)
+	if r.outcome == deferred {
+		return false
+	}
+	e.cargoVersion++
+	d := Decision{ModuleID: m.ID, Recipe: s.Name, Runs: n}
+	var reply struct {
+		JobID observe.ID `json:"job_id"`
+		Runs  float64    `json:"runs"`
+	}
+	switch {
+	case r.outcome == executed && json.Unmarshal(r.reply.Raw, &reply) == nil && reply.JobID != "":
+		d.Kind, d.Text = Started, "started"
+		if started := int(reply.Runs); started > 0 && started != n {
+			d.Runs, d.Text = started, fmt.Sprintf("started %d of the %d runs asked for", started, n)
+		}
+		e.settle(s, d.Runs)
+		delete(e.unconfirmed, m.ID)
+		delete(e.free, m.ID)
+		delete(e.startable, m.ID)
+		id := string(reply.JobID)
+		e.own[m.ID] = id
+		// It counts as running until the next reading says how long it takes.
+		e.seen[m.ID] = seenJob{Job: observe.Job{ID: id, RecipeID: s.RecipeID, Recipe: s.Name, Runs: d.Runs}, at: now, left: TStuck}
+		e.emit(d)
+		return false
+	case r.outcome == executed || r.outcome == unknown:
+		e.unconfirmed[m.ID] = unconfirmed{recipeID: s.RecipeID, runs: n, at: e.Clock.Now()}
+		d.Kind, d.Text = StartUnconfirmed, "no answer to the start, the next reading will tell"
+		e.emit(d)
+		return false
+	case r.outcome == notExecuted && r.reason != gp.NotSent.String(), r.reason == "busy":
+		return false
+	}
+	e.memos[s.key()] = known
+	if limit := maxRuns(r.reply); r.reason == "too_many_runs" && limit >= 1 && limit < n && known.maxRuns == 0 {
+		known.maxRuns = limit
+		return true
+	}
+	*known = memo{rest: now.Add(TRecheck), noItems: true}
+	e.replanDue = true
+	d.Kind, d.Text = Errors, "the game refused to start the job: "+r.reason
+	if r.reason == "missing_input" || r.reason == "no_run" {
+		d.Kind = WaitingInput
+	}
+	e.alert("refused:"+m.ID+":"+s.RecipeID+":"+r.reason, d)
+	return false
+}
+
+// settle takes started runs off a step. If its stacks were refused once, the
+// rest of the step does without them too.
+func (e *Engine) settle(s *step, runs int) {
+	s.left -= runs
+	if known := e.memos[s.key()]; known != nil && known.noItems {
+		s.ItemIDs = nil
+	}
+	delete(e.memos, s.key())
+}
+
+func maxRuns(reply gp.Reply) int {
+	var n float64
+	if json.Unmarshal(gp.Detail(reply)["max_runs"], &n) != nil {
+		return 0
+	}
+	return int(n)
+}

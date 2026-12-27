@@ -1,0 +1,159 @@
+{
+ "modules": [
+  {
+   "job": null,
+   "kind": "printer",
+   "module_id": 700000000001,
+   "name": "Assembler",
+   "online": true
+  },
+  {
+   "job": null,
+   "kind": "printer",
+   "module_id": 700000000002,
+   "name": "Emergency Printer",
+   "online": true
+  },
+  {
+   "job": null,
+   "kind": "printer",
+   "module_id": 700000000003,
+   "name": "Emergency Printer",
+   "online": true
+  },
+  {
+   "job": null,
+   "kind": "printer",
+   "module_id": 700000000004,
+   "name": "Emergency Printer",
+   "online": true
+  },
+  {
+   "job": null,
+   "kind": "processor",
+   "module_id": 700000000005,
+   "name": "Matter Processor",
+   "online": true
+  },
+  {
+   "job": null,
+   "kind": "printer",
+   "module_id": 700000000006,
+   "name": "Emergency Printer",
+   "online": true
+  },
+  {
+   "job": null,
+   "kind": "printer",
+   "module_id": 700000000007,
+   "name": "Emergency Printer",
+   "online": true
+  },
+  {
+   "job": null,
+   "kind": "printer",
+   "module_id": 700000000008,
+   "name": "Emergency Printer",
+   "online": true
+  },
+  {
+   "job": null,
+   "kind": "printer",
+   "module_id": 700000000009,
+   "name": "Emergency Printer",
+   "online": true
+  },
+  {
+   "job": {
+    "consumed": [
+     {
+      "quantity": 5.0,
+      "type_id": 98199,
+      "type_name": "Synthetic Lens Blank"
+     },
+     {
+      "quantity": 89.7,
+      "type_id": 96711,
+      "type_name": "Olivine"
+     },
+     {
+      "quantity": 5.0,
+      "type_id": 98377,
+      "type_name": "Radiant Optical Dopant"
+     }
+    ],
+    "job_id": 710000000001,
+    "makes": [
+     {
+      "quantity": 5.0,
+      "type_id": 83895,
+      "type_name": "Radiantium Mining Lens"
+     }
+    ],
+    "recipe": "Radiantium Mining Lens",
+    "recipe_id": 139,
+    "runs": 5.0,
+    "runs_done": 4.0,
+    "runs_produced": null,
+    "seconds_left": 15.5,
+    "started_by_you": true,
+    "state": "running"
+   },
+   "kind": "printer",
+   "module_id": 700000000010,
+   "name": "Printer",
+   "online": true
+  },
+  {
+   "job": {
+    "consumed": [
+     {
+      "quantity": 65.7726,
+      "type_id": 96717,
+      "type_name": "Water"
+     },
+     {
+      "quantity": 43.8485,
+      "type_id": 96697,
+      "type_name": "Organics"
+     },
+     {
+      "quantity": 10.0,
+      "type_id": 99020,
+      "type_name": "Contaminated Neuron"
+     },
+     {
+      "quantity": 4.0,
+      "type_id": 78416,
+      "type_name": "Apocalypse Protocol Frame"
+     },
+     {
+      "quantity": 20.0,
+      "type_id": 83839,
+      "type_name": "C-Salt"
+     }
+    ],
+    "job_id": 710000000002,
+    "makes": [
+     {
+      "quantity": 1.0,
+      "type_id": 91967,
+      "type_name": "Aggressive Shell"
+     }
+    ],
+    "recipe": "Aggressive Shell",
+    "recipe_id": 309,
+    "runs": 1.0,
+    "runs_done": 1.0,
+    "runs_produced": null,
+    "seconds_left": 0.0,
+    "started_by_you": true,
+    "state": "ready"
+   },
+   "kind": "printer",
+   "module_id": "9223372036854775001",
+   "name": "Nursery",
+   "online": true
+  }
+ ]
+}
