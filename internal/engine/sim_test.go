@@ -91,7 +91,13 @@ type simLost struct {
 	recipe string
 	runs   int
 	sent   time.Time
+	at     time.Time // the same by the computer's clock, and never later than that
 	missed time.Time // the last time since then that its module went missing
+	// The engine was kept from working in the module since: a later job may be the
+	// pilot's. While the module is missing that waits until it is back.
+	byHand, byHandLater bool
+	free                int  // readings in a row that show the module free
+	seenFree            bool // GoneAfter of them, once
 }
 
 type simLate struct {
@@ -144,9 +150,9 @@ type sim struct {
 	calls    []time.Time     // in the last minute
 	goalID   string
 	goalAt   time.Time
+	unread   bool      // no reading since the program was started
 	gapAt    time.Time // the last restart, sleep, outage or late reading
 	readAt   time.Time // the last reading that arrived
-	backAt   time.Time // when the clock was last set back
 	lagUntil time.Time // list_cargo does not know of the last collect before
 	lagged   simLate
 	heldAt   time.Time            // the last check of held, with a reading
@@ -204,7 +210,7 @@ func (s *sim) checkRate(command string) {
 func (s *sim) maxChecks() int { return 1 + int(s.seed%3) }
 
 func (s *sim) lose(m *simModule, recipe string, runs int) {
-	m.starts = append(m.starts, simLost{recipe: recipe, runs: runs, sent: s.time})
+	m.starts = append(m.starts, simLost{recipe: recipe, runs: runs, sent: s.time, at: s.Now()})
 }
 
 // checkClaim fails if the engine takes a job of the pilot for its own without a
@@ -216,16 +222,17 @@ func (s *sim) checkClaim(m *simModule) {
 	const slack = 2 * time.Minute
 	for _, l := range m.starts {
 		limit := DefaultUnconfirmedFor
-		if s.gapAt.After(l.sent) {
+		switch {
+		case l.byHand: // No gap excuses it.
+		case l.seenFree:
+			limit += TCalmMax
+		case s.gapAt.After(l.sent):
 			limit = restoredFor
 		}
-		if s.backAt.After(l.sent) { // The engine sees it as made at that moment, at the latest.
-			limit += s.backAt.Sub(l.sent)
-		}
-		if !l.missed.IsZero() {
+		if !l.missed.IsZero() && !l.byHand && !l.seenFree {
 			limit = max(limit, l.missed.Sub(l.sent)+DefaultOutOfSightFor+time.Duration(l.runs*simSeconds[l.recipe])*time.Second)
 		}
-		if l.recipe == m.job.recipe && l.runs >= m.job.runs && s.time.Sub(l.sent) <= limit+slack {
+		if l.recipe == m.job.recipe && l.runs >= m.job.runs && s.Now().Sub(l.at) <= limit+slack {
 			m.job.claimed = true
 			m.starts = nil
 			s.stats.claimed++
@@ -233,6 +240,64 @@ func (s *sim) checkClaim(m *simModule) {
 		}
 	}
 	s.fatalf("the engine took the pilot's job %+v in module %s, lost starts %+v", *m.job, m.id, m.starts)
+}
+
+// standAside follows the ticks in which the engine must keep out of modules.
+func (s *sim) standAside() {
+	for _, m := range s.modules {
+		if s.unread || s.control.State == StateRunning && !s.control.bars(m.id) {
+			continue
+		}
+		for i := range m.starts {
+			m.starts[i].byHand = m.starts[i].byHand || m.missed.IsZero()
+			m.starts[i].byHandLater = !m.missed.IsZero()
+		}
+	}
+}
+
+// follow brings the lost starts up to date after a tick.
+func (m *simModule) follow() {
+	for i := range m.starts {
+		l := &m.starts[i]
+		if !m.missed.IsZero() {
+			l.missed, l.free = m.missed, 0
+			continue
+		}
+		l.byHand, l.byHandLater = l.byHand || l.byHandLater, false
+	}
+}
+
+// setBack does to the lost starts what the engine does after the clock was set back:
+// how old they are is not known any more, only that they were not made later.
+func (s *sim) setBack() {
+	for _, m := range s.modules {
+		for i := range m.starts {
+			if now := s.Now(); m.starts[i].at.After(now) {
+				m.starts[i].at = now
+			}
+		}
+	}
+}
+
+// recount makes the engine count the free readings anew.
+func (s *sim) recount() {
+	for _, m := range s.modules {
+		for i := range m.starts {
+			m.starts[i].free = 0
+		}
+	}
+}
+
+// readFree counts a reading without a job in m.
+func (s *sim) readFree(m *simModule) {
+	for i := range m.starts {
+		l := &m.starts[i]
+		// The engine counts from the end of the call, which may take a minute.
+		if s.mode.holdFor == 0 || s.Now().Sub(l.at) > s.mode.holdFor+75*time.Second {
+			l.free++
+			l.seenFree = l.seenFree || l.free >= DefaultGoneAfter
+		}
+	}
 }
 
 func (s *sim) checkClaims() {
@@ -495,7 +560,10 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 		if s.time.Sub(s.readAt) > time.Minute {
 			s.gapAt = s.time
 		}
-		s.readAt = s.time
+		if s.time.Sub(s.readAt) > maxGap-10*time.Second {
+			s.recount()
+		}
+		s.readAt, s.unread = s.time, false
 		var rows []string
 		for _, m := range s.modules {
 			if s.hidden(m) {
@@ -509,6 +577,8 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 			if m.job != nil && !s.lacks(m) {
 				job, m.shown = s.jobJSON(m.job), true
 				m.job.read, m.job.readEnd, m.job.readPaused = true, m.job.end, m.job.paused
+			} else {
+				s.readFree(m)
 			}
 			rows = append(rows, fmt.Sprintf(`{"module_id":%s,"name":"Printer","online":%v,"job":%s}`, m.id, !s.chance(0.01), job))
 		}
@@ -727,7 +797,14 @@ func (s *sim) checkStops() {
 
 // boot starts the program, with what the last run of it has saved.
 func (s *sim) boot() {
-	s.gapAt, s.held = s.time, nil
+	s.gapAt, s.held, s.unread = s.time, nil, true
+	s.setBack()
+	s.recount()
+	for _, m := range s.modules {
+		for i := range m.starts {
+			m.starts[i].byHandLater = false
+		}
+	}
 	s.engine = &Engine{GP: s, Planner: s, Clock: s,
 		Emit:    s.emit,
 		Control: func() Control { return s.control },
@@ -762,6 +839,8 @@ func (s *sim) tick() (reached bool) {
 	s.stats.ticks++
 	s.moved, s.checks = false, 0
 	told, starts := len(s.feed), s.stats.starts
+	s.setBack()
+	s.standAside()
 	reached, _ = s.engine.Tick(context.Background())
 	if s.engine.away && s.moved { // A word of the pilot was lost with the program: it waits for another.
 		s.away, s.home, s.awayKey = true, s.oldHome, s.approval()
@@ -771,11 +850,7 @@ func (s *sim) tick() (reached bool) {
 	}
 	s.checkClaims()
 	for _, m := range s.modules {
-		for i := range m.starts {
-			if !m.missed.IsZero() {
-				m.starts[i].missed = m.missed
-			}
-		}
+		m.follow()
 	}
 	s.checkHeld()
 	s.checkStops()
@@ -843,7 +918,10 @@ func (s *sim) disturb() {
 			s.outage = s.time.Add(s.between(60, 300))
 		}
 	}
-	if s.chance(0.0005) { // Nobody is there for days, or almost.
+	lost := slices.ContainsFunc(s.modules, func(m *simModule) bool {
+		return m.job == nil && slices.ContainsFunc(m.starts, func(l simLost) bool { return s.time.Sub(l.sent) < time.Minute })
+	})
+	if s.chance(0.0005) || lost && s.chance(0.02) { // Nobody is there for days, or almost.
 		s.stats.naps++
 		s.control.State = StateIdle
 		s.tick()
@@ -867,8 +945,8 @@ func (s *sim) disturb() {
 	}
 	if s.chance(0.001) { // The clock is set back.
 		s.stats.jumps++
+		s.recount()
 		s.offset -= s.between(1, 3600)
-		s.backAt = s.time
 	}
 	if s.mode.restarts && s.chance(0.005) {
 		s.stats.restarts++

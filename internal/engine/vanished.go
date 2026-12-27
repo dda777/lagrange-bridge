@@ -140,6 +140,12 @@ func (e *Engine) missing(modules []module, now time.Time) {
 			e.outOfReach(id, now, false)
 		}
 	}
+	for id := range e.stoodAside { // Back, and a job in it was looked at.
+		if _, missing := e.missingSince[id]; !missing {
+			e.makeBrief(id)
+			delete(e.stoodAside, id)
+		}
+	}
 }
 
 // outOfReach is called when a module is not there: it is not listed, or the game

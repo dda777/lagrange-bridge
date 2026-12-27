@@ -26,6 +26,12 @@ type Attempt struct {
 	WithItems bool
 	// Lost: the game did not say what became of the start. Otherwise it refused.
 	Lost bool
+	// Brief: the engine was idle since, or kept out of the module, so the pilot may
+	// have started a job by hand. SeenFree: GoneAfter readings in a row have shown
+	// the module without a job. Both shorten the time in which a job is taken for
+	// the one of this start, see match, and stay once they are set: no later reading,
+	// gap or restart makes a job of the pilot less likely.
+	Brief, SeenFree bool
 
 	// free counts the readings in a row that show the module without a job. Those
 	// within HoldFor do not count: the call may be executed after them.
@@ -40,16 +46,42 @@ func (e *Engine) unconfirmedFor() time.Duration {
 }
 
 // settleFor is how old a lost attempt may be to have started a job that is seen
-// now, if its module was there at the last good reading. An old attempt is dropped
-// after GoneAfter free readings, so one still here was young before them: if the
-// engine was off or got no reading then, nobody could see the job earlier, and the
-// first readings since may have lacked it. While the engine was idle, or the module
-// excluded, the pilot may have started one by hand.
+// now, unless match knows better. An old attempt is dropped after GoneAfter free
+// readings, so one still here was young before them: if the engine was off or got no
+// reading then, nobody could see the job earlier, and the first readings since may
+// have lacked it.
 func (e *Engine) settleFor(moduleID string) time.Duration {
-	if e.restored || !e.wasIdle && !e.wasExcluded[moduleID] {
-		return max(restoredFor, e.unconfirmedFor())
+	if e.stoodAside[moduleID] {
+		return e.unconfirmedFor()
 	}
-	return e.unconfirmedFor()
+	return max(restoredFor, e.unconfirmedFor())
+}
+
+// standAside is called in every tick that keeps the engine out of modules: the pilot
+// may start jobs there by hand. A module that is out of sight is left until it is
+// back: the window of its starts runs on. So is everything until the first reading
+// after Restore, which may show a job of long before.
+func (e *Engine) standAside(control Control) {
+	if e.restored {
+		return
+	}
+	for id := range e.unconfirmed {
+		if control.State == StateRunning && !control.bars(id) {
+			continue
+		}
+		if _, missing := e.missingSince[id]; missing {
+			e.stoodAside[id] = true
+		} else {
+			e.makeBrief(id)
+		}
+	}
+}
+
+// makeBrief ends the long windows of the lost starts in a module.
+func (e *Engine) makeBrief(moduleID string) {
+	for i := range e.unconfirmed[moduleID] {
+		e.unconfirmed[moduleID][i].Brief = true
+	}
 }
 
 // remember adds an attempt. It takes the place of a refused one of its recipe,
@@ -84,15 +116,21 @@ func (e *Engine) forget(moduleID string) {
 
 // match finds the lost attempt that may have started a job. It may be as old as
 // limit, or older if its module went away: then as old as it could get before
-// outOfReach gives it up. A refused start has started nothing: a job after it is
-// the pilot's.
+// outOfReach gives it up. For a Brief one there is neither, and for one SeenFree the
+// module only gets the pause after a lost reading on top: the call may have been
+// executed late, but not hours later. A refused start has started nothing: a job
+// after it is the pilot's.
 func (e *Engine) match(moduleID, recipeID string, runs int, limit time.Duration, now time.Time) (Attempt, bool) {
 	for _, a := range e.unconfirmed[moduleID] {
 		if !a.Lost {
 			continue
 		}
 		allowed := limit
-		if first, missing := e.missingSince[moduleID]; missing {
+		if a.Brief {
+			allowed = e.unconfirmedFor()
+		} else if a.SeenFree {
+			allowed = min(limit, e.unconfirmedFor()+TCalmMax)
+		} else if first, missing := e.missingSince[moduleID]; missing {
 			allowed = max(limit, first.Sub(a.At)+e.outOfSightFor()+a.Takes)
 		}
 		if a.RecipeID == recipeID && runs <= a.Runs && now.Sub(a.At) <= allowed {
@@ -172,6 +210,7 @@ func (e *Engine) readFree(moduleID string, now time.Time) {
 	for i := range list {
 		if now.Sub(list[i].At) >= e.Config.HoldFor {
 			list[i].free++
+			list[i].SeenFree = list[i].SeenFree || list[i].free >= e.goneAfter()
 		}
 	}
 }
