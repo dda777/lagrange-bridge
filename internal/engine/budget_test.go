@@ -15,6 +15,7 @@ func TestPlanThatNeverShrinksIsBounded(t *testing.T) {
 	if d := r.wantKind(BudgetSpent, 1)[0]; d.Recipe != "R7" || d.Runs != 9 {
 		t.Errorf("%+v", d)
 	}
+	r.wantKind(WaitingInput, 0)
 	r.wantCalls("collect_output", len(r.game.all("start_job")))
 	r.restart()
 	r.produce(time.Hour)

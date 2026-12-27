@@ -90,3 +90,26 @@ func TestRefusalEndsTheActionCalmDown(t *testing.T) {
 		t.Errorf("pause %v after an answered action", gap)
 	}
 }
+
+func TestConfirmationByStateEndsTheCalmDown(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.on("start_job", lost(r.put("1", job("50", "7", "ready", 5, true))))
+	r.game.on("collect_output", lost(r.put("1", "")))
+	r.tick()
+	r.control.State = StatePaused // No other action answers meanwhile.
+	r.after(TCalm)
+	if r.lostInRow != 0 || r.calm != 0 {
+		t.Errorf("a confirmed start: %d lost, %v", r.lostInRow, r.calm)
+	}
+	r.control.State = StateRunning
+	r.after(Tick)
+	r.wantCalls("collect_output", 1)
+	if r.lostInRow != 1 {
+		t.Fatal("the collect was not lost")
+	}
+	r.control.State = StatePaused
+	r.after(TCalm)
+	if r.lostInRow != 0 || r.calm != 0 {
+		t.Errorf("a confirmed collect: %d lost, %v", r.lostInRow, r.calm)
+	}
+}

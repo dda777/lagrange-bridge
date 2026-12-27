@@ -28,8 +28,8 @@ func TestJobReplacedDuringPlanning(t *testing.T) {
 		r.put("1", job("777", "7", "ready", 5, true))()
 		return Plan{}
 	}
-	r.acted = r.clock.now // The collection is not due before the plan is.
-	r.run(4 * Tick)
+	r.next(2 * Tick)
+	r.run(2 * Tick)
 	r.wantCalls("collect_output", 0)
 	r.wantKind(ForeignJob, 1)
 }
@@ -141,6 +141,15 @@ func TestStepWithBadIDsIsDropped(t *testing.T) {
 		if c := r.wantCalls("start_job", 1)[0]; string(c.args["recipe_id"]) != "8" {
 			t.Error(c)
 		}
+	}
+}
+
+func TestStepWithBadIDsCostsNoAction(t *testing.T) {
+	r := newRig(t, step7(5, "x"))
+	r.tick()
+	r.wantKind(DroppedStep, 1)
+	if r.NotBefore().After(r.clock.now) {
+		t.Error("the next action has to wait")
 	}
 }
 

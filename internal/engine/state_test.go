@@ -204,3 +204,41 @@ func TestStateIsSavedWhenCancelled(t *testing.T) {
 		t.Errorf("%+v", last)
 	}
 }
+
+func TestLongAttemptAgeDoesNotOutlastTheFirstReading(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.tick()
+	r.put("1", "")()
+	r.restart()
+	r.game.on("start_job", lost(nil))
+	r.run(TAct + Tick)
+	r.wantKind(StartUnconfirmed, 1)
+	r.control.State = StateIdle
+	r.after(time.Hour)
+	r.put("1", job("50", "7", "running", 1, true))()
+	r.control.State = StateRunning
+	r.after(Tick)
+	r.wantKind(ForeignJob, 1)
+}
+
+func TestRestoredTimesInTheFutureDoNotFreezeTheEngine(t *testing.T) {
+	r := newRig(t, step7(5))
+	later := r.clock.now.Add(100 * time.Hour)
+	r.Restore(State{Version: StateVersion, Acted: later, Stacked: later, CalmUntil: later})
+	r.run(DefaultLostActionsPause + 3*Tick)
+	if len(r.game.actions()) == 0 {
+		t.Error("no action")
+	}
+}
+
+func TestNotDoneWhileAnOwnJobIsOutOfSight(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.tick()
+	r.game.modules = r.game.modules[1:]
+	r.planner.plan.Steps = nil
+	r.run(2 * TReplan)
+	if r.after(Tick) {
+		t.Error("done")
+	}
+}

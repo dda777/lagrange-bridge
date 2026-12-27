@@ -101,6 +101,21 @@ func TestEveryLostStartOfAModuleIsRemembered(t *testing.T) {
 	r.wantCalls("collect_output", 1)
 }
 
+func TestPlanForAnotherRecipeDoesNotHideALostStart(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.recipes["8"] = recipe{covered: 9, maxRuns: 5}
+	r.game.on("start_job", lost(nil), lost(r.put("1", job("50", "7", "running", 5, true))))
+	r.tick()
+	r.planner.plan.Steps = []Step{recipe8(2)}
+	r.run(TCalm + 2*Tick)
+	if c := r.wantCalls("start_job", 2)[1]; string(c.args["recipe_id"]) != "8" {
+		t.Error(c)
+	}
+	r.run(2 * TCalm)
+	r.wantKind(ForeignJob, 0)
+	r.wantKind(Started, 1)
+}
+
 func TestAttemptsAreCapped(t *testing.T) {
 	r := newRig(t)
 	r.tick()
@@ -322,4 +337,37 @@ func TestRecipesReplyIsReadByID(t *testing.T) {
 	if c := r.wantCalls("start_job", 1)[0]; string(c.args["runs"]) != "3" {
 		t.Error(c)
 	}
+}
+
+func TestJobWithoutAnIDSettlesNoAttempt(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.on("start_job", lost(r.put("1", `{"recipe":"R7","recipe_id":7,"state":"ready","runs":5.0,"started_by_you":true}`)))
+	r.tick()
+	r.run(3 * TCalm)
+	r.wantKind(Started, 0)
+	r.wantKind(ForeignJob, 1)
+}
+
+func TestForeignJobInAnExcludedModuleIsNotReported(t *testing.T) {
+	r := newRig(t)
+	r.tick()
+	r.control.Excluded = map[string]bool{"1": true}
+	r.put("1", job("50", "8", "running", 1, true))()
+	r.run(TReplan)
+	r.wantKind(ForeignJob, 0)
+}
+
+func TestLostStartNeedsTwoReadingsOfItsModule(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	modules := r.game.modules
+	r.game.on("start_job", lost(func() { r.game.modules = modules[1:] }))
+	r.tick()
+	r.planner.plan.Steps = []Step{on("2", 5)}
+	r.next(TCalm) // The plan is made while the module is away.
+	r.game.modules = modules
+	r.next(Tick)
+	r.wantCalls("start_job", 1)
+	r.next(Tick)
+	r.wantCalls("start_job", 2)
 }
