@@ -73,7 +73,7 @@ func eventsLine(e *bridge.EventsStatus) string {
 	case e == nil:
 		return "not subscribed"
 	case e.State == "unavailable":
-		return e.State + " \u2014 " + e.Message
+		return e.State + ": " + e.Message
 	case e.State != "ok":
 		return e.State
 	case e.Last == nil:

@@ -164,10 +164,14 @@ func (e Exec) Events(ctx context.Context) (<-chan Event, error) {
 			refusal = failureIn(stdout.b, stderr.b)
 		}
 		end.Failed = !stopped && (readErr != nil || end.Lived < after || end.ExitCode != 0 || refusal.Raw != nil)
-		record := Record{Kind: OK, ExitCode: end.ExitCode, Duration: end.Lived}
+		record := Record{Kind: OK, ExitCode: end.ExitCode, Duration: end.Lived, Ended: true}
 		switch lived := end.Lived.Round(100 * time.Millisecond); {
 		case end.Failed:
-			end.Kind, end.Message = explain(refusal, readErr, lastLine(stderr.b), text, end.ExitCode)
+			silent := fmt.Sprintf("exited with status %d", end.ExitCode)
+			if end.Lived < after {
+				silent = fmt.Sprintf("exited at once with status %d", end.ExitCode)
+			}
+			end.Kind, end.Message = explain(refusal, readErr, lastLine(stderr.b), text, silent)
 			record.Kind, record.Reason = end.Kind, end.Message
 		case stopped:
 			record.Reason = fmt.Sprintf("events stopped after %v", lived)
@@ -206,8 +210,9 @@ func lastLine(b []byte) string {
 	return string(bytes.TrimSpace(b[bytes.LastIndexByte(b, '\n')+1:]))
 }
 
-// explain classifies a failed run and picks the words to tell of it.
-func explain(refusal Reply, readErr error, stderr, stdout string, exit int) (ErrKind, string) {
+// explain classifies a failed run and picks the words to tell of it: silent if
+// the program gave none.
+func explain(refusal Reply, readErr error, stderr, stdout, silent string) (ErrKind, string) {
 	kind, message := Pipe, ""
 	if refusal.Raw != nil {
 		top := object(refusal.Raw)
@@ -230,7 +235,7 @@ func explain(refusal Reply, readErr error, stderr, stdout string, exit int) (Err
 	case readErr != nil:
 		message = "printed a line that is too long"
 	default:
-		message = fmt.Sprintf("ended with exit status %d", exit)
+		message = silent
 	}
 	return kind, truncate(message, maxReason)
 }

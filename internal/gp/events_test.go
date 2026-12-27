@@ -156,12 +156,12 @@ func TestEventsFailedStarts(t *testing.T) {
 		message string
 	}{
 		"usage":         {map[string]string{"GP_MODE": "usage"}, Usage, 2, "unknown event (not in the catalog or outside --groups): server_shutdown"},
-		"exit 0":        {map[string]string{"GP_MODE": "exit0"}, Pipe, 0, "ended with exit status 0"},
+		"exit 0":        {map[string]string{"GP_MODE": "exit0"}, Pipe, 0, "exited at once with status 0"},
 		"stderr":        {map[string]string{"GP_STDERR": "noise\nwine: cannot open\n", "GP_EXIT": "1"}, Pipe, 1, "wine: cannot open"},
 		"not paired":    {map[string]string{"GP_STDERR": `{"data":{"code":"not_paired"},"message":"pair first"}`, "GP_EXIT": "1"}, NotPaired, 1, "pair first"},
 		"long message":  {map[string]string{"GP_STDOUT": `{"code":"usage","message":"` + long + `"}`, "GP_EXIT": "2"}, Usage, 2, truncate(long, maxReason)},
 		"large reply":   {map[string]string{"GP_STDOUT": `{"data":{"code":"usage","detail":"` + strings.Repeat("z", 8<<10) + `"},"message":"big"}`, "GP_EXIT": "2"}, Usage, 2, "big"},
-		"silent status": {map[string]string{"GP_EXIT": "3"}, Pipe, 3, "ended with exit status 3"},
+		"silent status": {map[string]string{"GP_EXIT": "3"}, Pipe, 3, "exited at once with status 3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, records := runEvents(t, c.env, 0)
@@ -174,7 +174,7 @@ func TestEventsFailedStarts(t *testing.T) {
 			if len(records) != 1 {
 				t.Fatalf("%+v", records)
 			}
-			if r := records[0]; r.Command != "events" || r.Kind != c.kind || r.ExitCode != c.exit || r.Reason != c.message || r.Duration <= 0 {
+			if r := records[0]; r.Command != "events" || r.Kind != c.kind || r.ExitCode != c.exit || r.Reason != c.message || r.Duration <= 0 || !r.Ended {
 				t.Errorf("%+v", r)
 			}
 		})
@@ -229,7 +229,14 @@ func TestEventsProvenByTimeAlone(t *testing.T) {
 	if len(got) != 2 || !got[0].Started || got[1].End == nil || got[1].End.Failed || got[1].End.ExitCode != 0 || got[1].End.Lived < 600*time.Millisecond {
 		t.Fatalf("%+v", got)
 	}
-	if len(records) != 2 || records[0].Reason != "events started" || records[1].Kind != OK || !strings.HasPrefix(records[1].Reason, "events ended after ") {
+	if len(records) != 2 || records[0].Reason != "events started" || records[0].Ended || records[1].Kind != OK || !records[1].Ended || !strings.HasPrefix(records[1].Reason, "events ended after ") {
 		t.Errorf("%+v", records)
+	}
+}
+
+func TestSilentFailureAfterAWhile(t *testing.T) {
+	got, _ := runEvents(t, map[string]string{"GP_SLEEP": "600ms", "GP_EXIT": "1"}, 100*time.Millisecond)
+	if len(got) != 2 || got[1].End == nil || got[1].End.Message != "exited with status 1" {
+		t.Fatalf("%+v", got)
 	}
 }
