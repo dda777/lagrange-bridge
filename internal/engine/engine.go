@@ -99,6 +99,12 @@ type Config struct {
 	// UnconfirmedFor is how long after a start without an answer its job may
 	// still appear. DefaultUnconfirmedFor if not set.
 	UnconfirmedFor time.Duration
+	// HoldFor is the least time for which a lost start keeps its recipe from
+	// being started again, whatever the readings say. It is for a caller whose
+	// calls are executed elsewhere: a call without an answer may still run later.
+	// Then set it to UnconfirmedFor. A longer HoldFor extends UnconfirmedFor. 0
+	// is right if the end of a call is known here.
+	HoldFor time.Duration
 	// MaxLostActions is how many calls of one command (start_job, collect_output
 	// or stack_all) in a row may bring no answer before that command stops for
 	// LostActionsPause. The pilot ends the stop sooner by a change of
@@ -138,9 +144,12 @@ type Engine struct {
 	collected   map[string]string  // the last job reported as collected
 	lostCollect map[string]string  // the last job collected without an answer
 	unconfirmed map[string][]Attempt
-	restored    bool  // no reading since Restore
-	saved       State // as Config.Persist last took it
-	observed    bool  // the industry was read at least once
+	restored    bool            // no reading since Restore
+	readAt      time.Time       // of the last good reading
+	wasIdle     bool            // not running all the time since then
+	wasExcluded map[string]bool // at some moment since then
+	saved       State           // as Config.Persist last took it
+	observed    bool            // the industry was read at least once
 	excluded    map[string]bool
 
 	// Spending, by recipe id, since the goal changed.
@@ -187,6 +196,10 @@ type Engine struct {
 	alerted       map[string]time.Time
 }
 
+// now is the wall clock. The monotonic part of a time is dropped: on Linux it
+// stands still while the computer sleeps, and Sub and Before go by it.
+func (e *Engine) now() time.Time { return e.Clock.Now().Round(0) }
+
 func (e *Engine) init() {
 	if e.seen != nil {
 		return
@@ -202,6 +215,7 @@ func (e *Engine) init() {
 	e.stoppedUntil = map[string]time.Time{}
 	e.lostCollect = map[string]string{}
 	e.unconfirmed = map[string][]Attempt{}
+	e.wasExcluded = map[string]bool{}
 	e.checks = map[checkKey]check{}
 	e.memos = map[stepKey]*memo{}
 	e.collectAfter = map[string]time.Time{}
@@ -254,11 +268,11 @@ func (e *Engine) readControl() Control {
 // may tick less often while it lasts.
 func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	e.init()
-	now := e.Clock.Now()
+	now := e.now()
 	jumped := e.clockJumped(now)
 	defer func() {
 		e.save()
-		e.lastTick = e.Clock.Now()
+		e.lastTick = e.now()
 	}()
 	control := e.readControl()
 	if e.state != "" && e.state != control.State {
@@ -269,6 +283,12 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	}
 	e.state = control.State
 	running := control.State == StateRunning
+	e.wasIdle = e.wasIdle || !running
+	for id, excluded := range control.Excluded {
+		if excluded {
+			e.wasExcluded[id] = true
+		}
+	}
 	if !running {
 		e.resetTimers()
 		if control.State != StatePaused {
@@ -288,6 +308,8 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 		e.excluded, e.replanDue = maps.Clone(control.Excluded), true
 	}
 	e.account(modules, now)
+	e.readAt, e.wasIdle = now, !running
+	clear(e.wasExcluded)
 	if running && !jumped && e.stack(ctx, now) {
 		return false, ctx.Err()
 	}
@@ -326,6 +348,7 @@ func (e *Engine) turnBack(now time.Time) {
 	}
 	limit(&e.acted, now)
 	limit(&e.stacked, now)
+	limit(&e.readAt, now)
 	limit(&e.calmUntil, now.Add(TCalmMax))
 	for command, until := range e.stoppedUntil {
 		limit(&until, now.Add(e.lostActionsPause()))
@@ -373,14 +396,14 @@ func (e *Engine) finished(modules []module) bool {
 
 func (e *Engine) emit(d Decision) {
 	if e.Emit != nil {
-		d.At = e.Clock.Now()
+		d.At = e.now()
 		e.Emit(d)
 	}
 }
 
 // alert emits d unless a decision with the same key was emitted within TAlert.
 func (e *Engine) alert(key string, d Decision) {
-	now := e.Clock.Now()
+	now := e.now()
 	if at, ok := e.alerted[key]; ok && now.Sub(at) < TAlert {
 		return
 	}

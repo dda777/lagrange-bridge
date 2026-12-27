@@ -30,7 +30,7 @@ func (e *Engine) lostActionsPause() time.Duration {
 // Losses are counted for each command: that the game answers one of them does
 // not prove that another goes through.
 func (e *Engine) lost(command string) {
-	now := e.Clock.Now()
+	now := e.now()
 	e.calm = min(TCalmMax, max(TCalm, 2*e.calm))
 	e.calmUntil = now.Add(e.calm)
 	e.lostInRow[command]++

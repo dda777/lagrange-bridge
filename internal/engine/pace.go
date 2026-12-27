@@ -75,7 +75,7 @@ func (e *Engine) call(ctx context.Context, command string, args map[string]json.
 	case kind == gp.Pipe:
 		r.outcome = unknown
 		e.readCalm = min(TCalmMax, max(TCalm, 2*e.readCalm))
-		e.readCalmUntil = e.Clock.Now().Add(e.readCalm)
+		e.readCalmUntil = e.now().Add(e.readCalm)
 	case kind == gp.OK:
 		r.outcome, e.readCalm = executed, 0
 	case kind == gp.Game:
@@ -119,7 +119,7 @@ func (e *Engine) NotBefore() time.Time {
 }
 
 func (e *Engine) mayAct() bool {
-	return !e.halted && !e.idle && !e.Clock.Now().Before(e.NotBefore())
+	return !e.halted && !e.idle && !e.now().Before(e.NotBefore())
 }
 
 // act makes one call that changes the game. The caller has asked mayAct. The
@@ -138,7 +138,7 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 	}
 	if attempt != nil {
 		before := e.acted
-		e.acted = e.Clock.Now()
+		e.acted = e.now()
 		attempt.At, attempt.Lost = e.acted, true
 		e.remember(moduleID, *attempt)
 		if !e.save() {
@@ -148,12 +148,16 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 		}
 	}
 	r := e.call(ctx, command, args)
-	e.acted = e.Clock.Now()
+	e.acted = e.now()
 	if attempt != nil {
-		e.forget(moduleID)
-		if r.outcome != notExecuted {
-			attempt.At, attempt.Lost = e.acted, r.outcome != refused
-			e.remember(moduleID, *attempt)
+		if r.outcome == notExecuted || r.reason == "busy" {
+			// Busy: whatever job is there, this call has not started it.
+			e.forget(moduleID)
+		} else {
+			list := e.unconfirmed[moduleID]
+			last := &list[len(list)-1]
+			last.At, last.Lost = e.acted, r.outcome != refused
+			e.trim(moduleID)
 		}
 	}
 	switch r.outcome {

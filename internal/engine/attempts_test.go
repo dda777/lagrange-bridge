@@ -121,6 +121,7 @@ func TestAttemptsAreCapped(t *testing.T) {
 	r.tick()
 	for i := range maxAttempts + 1 {
 		r.remember("1", Attempt{RecipeID: string(rune('1' + i)), Runs: 1, At: r.clock.now, Lost: true})
+		r.trim("1")
 	}
 	if a := r.unconfirmed["1"]; len(a) != maxAttempts || a[0].RecipeID != "2" {
 		t.Errorf("%+v", a)
@@ -131,29 +132,23 @@ func TestAttemptsAreCapped(t *testing.T) {
 func TestBusyWithOurJobSettlesTheStart(t *testing.T) {
 	ours := job("50", "7", "running", 5, true)
 	r := newRig(t, step7(5))
-	r.game.on("start_job", answer{raw: gameError("busy", `,"job":`+ours), then: r.put("1", ours)})
+	r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+ours), then: r.put("1", ours)})
 	r.tick()
+	r.after(TCalm)
 	r.wantKind(Started, 1)
 	r.game.finish("1")
 	r.after(TAct)
 	r.wantCalls("collect_output", 1)
-	r.wantKind(ForeignJob, 0)
-
-	// Without the job in the reply the next reading settles it.
-	r = newRig(t, step7(5))
-	r.game.on("start_job", answer{raw: gameError("busy", ""), then: r.put("1", ours)})
-	r.tick()
-	r.wantKind(Started, 0)
-	r.after(Tick)
-	r.wantKind(Started, 1)
 	r.wantKind(ForeignJob, 0)
 }
 
 func TestBusyWithAnotherJobSettlesNothing(t *testing.T) {
 	for _, other := range []string{job("50", "8", "running", 5, true), job("50", "7", "completing", 5, true), job("50", "7", "running", 5, false)} {
 		r := newRig(t, step7(5))
-		r.game.on("start_job", answer{raw: gameError("busy", `,"job":`+other)})
+		r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+other)})
 		r.tick()
+		r.after(TCalm)
+		r.wantCalls("start_job", 2)
 		r.wantKind(Started, 0)
 	}
 }

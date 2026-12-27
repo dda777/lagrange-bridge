@@ -56,8 +56,10 @@ type game struct {
 	modules []*facility
 	recipes map[string]recipe
 	script  map[string][]answer
-	calls   []gameCall
-	jobs    int
+	// refuse, if set, names the reason to refuse a call for.
+	refuse func(command string, args map[string]json.RawMessage) string
+	calls  []gameCall
+	jobs   int
 }
 
 func gameError(reason, detail string) string {
@@ -81,6 +83,11 @@ func (g *game) Call(_ context.Context, command string, args map[string]json.RawM
 			queue[0].then()
 		}
 		return gp.Reply{Raw: json.RawMessage(queue[0].raw)}, queue[0].err
+	}
+	if g.refuse != nil {
+		if reason := g.refuse(command, args); reason != "" {
+			return gp.Reply{Raw: json.RawMessage(gameError(reason, ""))}, nil
+		}
 	}
 	return gp.Reply{Raw: json.RawMessage(g.simulate(command, args))}, nil
 }
@@ -165,6 +172,9 @@ func (g *game) actions() []gameCall {
 	}
 	return got
 }
+
+// gpKilled stands for a call that the end of the program cut short.
+var gpKilled = gp.ErrTimeout
 
 type fakePlanner struct {
 	// ask, if set, answers instead of plan.

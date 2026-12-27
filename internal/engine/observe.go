@@ -140,11 +140,7 @@ func (e *Engine) owns(m module) bool {
 // meet decides whose job it is.
 func (e *Engine) meet(m module, now time.Time) {
 	job := m.Job
-	limit := e.unconfirmedFor()
-	if e.restored {
-		limit = restoredFor
-	}
-	a, tried := e.match(m.ID, job.RecipeID, job.Runs, limit, now)
+	a, tried := e.match(m.ID, job.RecipeID, job.Runs, e.settleFor(m.ID, now), now)
 	switch {
 	case job.ID == "" || !m.startedByYou:
 	case tried:

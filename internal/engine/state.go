@@ -3,7 +3,6 @@ package engine
 import (
 	"maps"
 	"reflect"
-	"slices"
 	"time"
 )
 
@@ -19,7 +18,7 @@ const restoredFor = 24 * time.Hour
 type State struct {
 	Version     int
 	Own         map[string]string    // module id -> job id
-	Unconfirmed map[string][]Attempt // module id -> attempts
+	Unconfirmed map[string][]Attempt // module id -> lost attempts
 	Acted       time.Time
 	Stacked     time.Time
 	CalmUntil   time.Time
@@ -52,13 +51,24 @@ func (e *Engine) Snapshot() State {
 		BudgetSet:    e.budgetSet,
 	}
 	for id, list := range e.unconfirmed {
-		list = slices.Clone(list)
-		for i := range list {
-			list[i].free = 0 // Counts the readings of this run of the program.
+		if list = lostOnly(list); len(list) > 0 {
+			s.Unconfirmed[id] = list
 		}
-		s.Unconfirmed[id] = list
 	}
 	return s
+}
+
+// lostOnly copies the attempts worth keeping. A refused one is not: by the next
+// run of the program such a job was rather started by hand.
+func lostOnly(list []Attempt) []Attempt {
+	var kept []Attempt
+	for _, a := range list {
+		if a.Lost {
+			a.free = 0 // Counts the readings of this run of the program.
+			kept = append(kept, a)
+		}
+	}
+	return kept
 }
 
 // Restore takes over a state stored earlier. It is called before the first
@@ -73,7 +83,9 @@ func (e *Engine) Restore(s State) {
 	}
 	maps.Copy(e.own, s.Own)
 	for id, list := range s.Unconfirmed {
-		e.unconfirmed[id] = slices.Clone(list)
+		if list = lostOnly(list); len(list) > 0 {
+			e.unconfirmed[id] = list
+		}
 	}
 	maps.Copy(e.started, s.StartedRuns)
 	maps.Copy(e.budget, s.Budget)
@@ -82,7 +94,7 @@ func (e *Engine) Restore(s State) {
 	maps.Copy(e.lostInRow, s.LostInRow)
 	maps.Copy(e.stoppedUntil, s.StoppedUntil)
 	e.restored = true
-	e.turnBack(e.Clock.Now())
+	e.turnBack(e.now())
 	e.saved = e.Snapshot()
 }
 

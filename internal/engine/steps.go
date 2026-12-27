@@ -118,7 +118,7 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 			}
 			limit = known.maxRuns
 		}
-		if e.held(s.RecipeID) {
+		if e.held(s.RecipeID, now) {
 			continue
 		}
 		allowed := e.allowance(s)
@@ -320,7 +320,8 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 }
 
 // settleBusy looks at the job the game named when it refused a start as busy: it
-// may be the one an earlier call has started.
+// may be the one an earlier lost call has started. If none was lost, the pilot
+// or another program has started it.
 func (e *Engine) settleBusy(moduleID string, reply gp.Reply) {
 	var job struct {
 		ID           observe.ID `json:"job_id"`
@@ -336,7 +337,10 @@ func (e *Engine) settleBusy(moduleID string, reply gp.Reply) {
 	if job.State != jobRunning && job.State != jobReady && job.State != jobPaused {
 		return
 	}
-	if a, ok := e.match(moduleID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.Clock.Now()); ok {
+	if e.own[moduleID] == string(job.ID) {
+		return // Counted already, only the reading was late.
+	}
+	if a, ok := e.match(moduleID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok && a.Lost {
 		e.confirm(moduleID, a, string(job.ID), job.Recipe, int(job.Runs))
 	}
 }

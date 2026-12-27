@@ -10,11 +10,16 @@ import (
 )
 
 var (
-	// ErrNotStarted means no process was started, so nothing was executed.
+	// ErrNotStarted means no process was started, or the command was never sent
+	// to where it would be executed, so nothing was executed.
 	ErrNotStarted = errors.New("ghostprotocol was not started")
 	// ErrTimeout means the process was killed while running. A command that
 	// acts may already have been executed by the game.
 	ErrTimeout = errors.New("ghostprotocol did not answer in time")
+	// ErrOutcomeUnknown is for a caller that has the command executed elsewhere:
+	// the command was sent and nobody can tell what became of it. As after
+	// ErrTimeout, it may have been executed.
+	ErrOutcomeUnknown = errors.New("the outcome of the command is not known")
 	// ErrOutputTooLarge means the process was killed for printing too much.
 	// A command that acts may already have been executed by the game.
 	ErrOutputTooLarge = errors.New("ghostprotocol printed too much")

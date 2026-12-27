@@ -28,23 +28,44 @@ type Attempt struct {
 
 func (e *Engine) unconfirmedFor() time.Duration {
 	if e.Config.UnconfirmedFor > 0 {
-		return e.Config.UnconfirmedFor
+		return max(e.Config.UnconfirmedFor, e.Config.HoldFor)
 	}
-	return DefaultUnconfirmedFor
+	return max(DefaultUnconfirmedFor, e.Config.HoldFor)
 }
 
-// remember adds an attempt. It takes the place of a refused one of its recipe.
+// settleFor is how old a lost attempt may be to have started a job that is seen
+// now. While the engine was off, or ran without a reading, nobody could see the
+// job earlier. While it was idle, or the module excluded, the pilot may have
+// started one by hand.
+func (e *Engine) settleFor(moduleID string, now time.Time) time.Duration {
+	blind := !e.readAt.IsZero() && now.Sub(e.readAt) > e.unconfirmedFor() && !e.wasIdle && !e.wasExcluded[moduleID]
+	if e.restored || blind {
+		return max(restoredFor, e.unconfirmedFor())
+	}
+	return e.unconfirmedFor()
+}
+
+// remember adds an attempt. It takes the place of a refused one of its recipe,
+// so the lost attempts of a recipe always come before a refused one.
 func (e *Engine) remember(moduleID string, a Attempt) {
 	list := slices.DeleteFunc(e.unconfirmed[moduleID], func(b Attempt) bool { return !b.Lost && b.RecipeID == a.RecipeID })
-	list = append(list, a)
-	if len(list) > maxAttempts {
-		e.alert("attempts:"+moduleID, Decision{Kind: Errors, ModuleID: moduleID, Runs: list[0].Runs, Text: "too many unconfirmed starts in the module, the oldest is forgotten"})
-		list = list[1:]
-	}
-	e.unconfirmed[moduleID] = list
+	e.unconfirmed[moduleID] = append(list, a)
 }
 
-// forget drops the last attempt: it did not reach the game.
+// trim keeps maxAttempts of the module: the refused ones go first.
+func (e *Engine) trim(moduleID string) {
+	list := e.unconfirmed[moduleID]
+	if len(list) <= maxAttempts {
+		return
+	}
+	drop := max(0, slices.IndexFunc(list, func(a Attempt) bool { return !a.Lost }))
+	if list[drop].Lost {
+		e.alert("attempts:"+moduleID, Decision{Kind: Errors, ModuleID: moduleID, Runs: list[drop].Runs, Text: "too many lost starts in the module, the oldest is forgotten"})
+	}
+	e.unconfirmed[moduleID] = slices.Delete(list, drop, drop+1)
+}
+
+// forget drops the last attempt: nothing came of it.
 func (e *Engine) forget(moduleID string) {
 	list := e.unconfirmed[moduleID]
 	if len(list) <= 1 {
@@ -54,16 +75,18 @@ func (e *Engine) forget(moduleID string) {
 	e.unconfirmed[moduleID] = list[:len(list)-1]
 }
 
-// match finds the attempt that may have started a job, a lost one first.
+// match finds the attempt that may have started a job. Only a lost one may be
+// as old as limit.
 func (e *Engine) match(moduleID, recipeID string, runs int, limit time.Duration, now time.Time) (Attempt, bool) {
-	var found Attempt
-	ok := false
 	for _, a := range e.unconfirmed[moduleID] {
-		if a.RecipeID == recipeID && runs <= a.Runs && now.Sub(a.At) <= limit && (!ok || a.Lost && !found.Lost) {
-			found, ok = a, true
+		if !a.Lost {
+			limit = min(limit, e.unconfirmedFor())
+		}
+		if a.RecipeID == recipeID && runs <= a.Runs && now.Sub(a.At) <= limit {
+			return a, true
 		}
 	}
-	return found, ok
+	return Attempt{}, false
 }
 
 // confirm takes a job over as the one an attempt has started. The module had
@@ -111,11 +134,11 @@ func (e *Engine) expire(now time.Time) {
 
 // held reports whether a lost start of the recipe may still turn up. The same
 // work must not start again, in any module, until its module was read as free
-// twice and a plan was made after it.
-func (e *Engine) held(recipeID string) bool {
+// twice and a plan was made after it, and not before HoldFor has passed.
+func (e *Engine) held(recipeID string, now time.Time) bool {
 	for _, list := range e.unconfirmed {
 		for _, a := range list {
-			if a.Lost && a.RecipeID == recipeID && (a.free < 2 || !e.made.After(a.At)) {
+			if a.Lost && a.RecipeID == recipeID && (now.Sub(a.At) < e.Config.HoldFor || a.free < 2 || !e.made.After(a.At)) {
 				return true
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -317,5 +318,12 @@ func TestRecordsOfRefusedCallsAreBounded(t *testing.T) {
 	e.Call(context.Background(), "jettison", map[string]json.RawMessage{"name": json.RawMessage(`"a"`)})
 	if got.Command != "jettison" || string(got.Args) != `{"name":"a"}` || strings.Contains(got.Reason, truncated) {
 		t.Errorf("short record changed: %+v", got)
+	}
+}
+
+func TestOutcomeUnknownMayHaveBeenExecuted(t *testing.T) {
+	err := fmt.Errorf("site: %w", ErrOutcomeUnknown)
+	if Kind(Reply{}, err) != Pipe || errors.Is(err, ErrNotStarted) {
+		t.Error(Kind(Reply{}, err))
 	}
 }

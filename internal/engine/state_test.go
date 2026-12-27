@@ -22,9 +22,14 @@ func (r *rig) restart() {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		r.t.Fatal(err)
 	}
-	old := r.Engine
-	r.Engine = &Engine{GP: old.GP, Planner: old.Planner, Clock: old.Clock, Emit: old.Emit, Control: old.Control, Config: old.Config}
+	r.Engine = r.reborn()
 	r.Restore(s)
+}
+
+// reborn returns a new engine with nothing but the settings of the old one.
+func (r *rig) reborn() *Engine {
+	old := r.Engine
+	return &Engine{GP: old.GP, Planner: old.Planner, Clock: old.Clock, Emit: old.Emit, Control: old.Control, Config: old.Config}
 }
 
 func TestOwnJobSurvivesARestart(t *testing.T) {
