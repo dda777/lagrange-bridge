@@ -28,6 +28,9 @@ const (
 	// executeWithin is the longest a call may wait for its execution, whatever
 	// its expiresAt says.
 	executeWithin = 30 * time.Second
+	// actionWithin is how long ghostprotocol may take over an action. It leaves
+	// room within answerWithin, which readings, with 60 s, nearly fill.
+	actionWithin = 45 * time.Second
 	// answerWithin is how long the site waits for a result.
 	answerWithin = 90 * time.Second
 	retryFirst   = time.Second
@@ -112,8 +115,8 @@ type Calls struct {
 	order []string // the ids in known, the oldest first
 	// posting holds the ids whose results are on their way.
 	posting map[string]bool
-	// broken: what was executed before is not known.
-	broken bool
+	// broken says why what was executed before is not known, or is empty.
+	broken string
 	// serverAt is the site's clock when the stream was asked for, at askedAt.
 	serverAt, askedAt time.Time
 }
@@ -126,8 +129,8 @@ func (c *Calls) Start(ctx context.Context) {
 	c.known, c.posting = map[string]*known{}, map[string]bool{}
 	entries, err := c.Store.Load()
 	if err != nil {
-		c.broken = true
-		c.note("the list of executed calls cannot be read, no call of the site is executed: " + err.Error())
+		c.broken = "the list of executed calls cannot be read, so no call of the site is executed until you delete calls.jsonl in the config folder: " + err.Error()
+		c.note(c.broken)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -142,6 +145,10 @@ func (c *Calls) Start(ctx context.Context) {
 		}
 	}
 }
+
+// Broken says why no call of the site is executed in this run, or is empty. It
+// is for the goroutine that called Start.
+func (c *Calls) Broken() string { return c.broken }
 
 // Wait returns when nothing is being sent any more; the ctx of Start is done.
 func (c *Calls) Wait() { c.sending.Wait() }
@@ -221,7 +228,7 @@ func (c *Calls) Execute(ctx context.Context, next Call) {
 		return
 	}
 	entry := Entry{ID: next.id, Command: next.command, At: c.Clock.Now()}
-	if c.broken || c.Store.Save(entry) != nil {
+	if c.broken != "" || c.Store.Save(entry) != nil {
 		c.refuse(ctx, next, site.ResultNotSent, "the bridge cannot keep the list of executed calls")
 		return
 	}
@@ -231,7 +238,23 @@ func (c *Calls) Execute(ctx context.Context, next Call) {
 		c.save(entry, site.CallResult{Kind: site.ResultExpired})
 		return
 	}
-	r := resultOf(c.Game.Call(ctx, next.command, next.args))
+	call := ctx
+	if next.Produces() {
+		var cancel context.CancelFunc
+		call, cancel = context.WithTimeout(ctx, actionWithin)
+		defer cancel()
+	}
+	// Game looks once more when nothing but the game is left to do.
+	call = gp.WithCheck(call, func() error {
+		if c.expired(next) {
+			return gp.ErrExpired
+		}
+		return nil
+	})
+	r := resultOf(c.Game.Call(call, next.command, next.args))
+	if r.Kind == site.ResultExpired && c.Record != nil {
+		c.Record(gp.Refusal(ctx, c.Clock.Now(), next.command, next.args, r.Kind+": "+r.Reason))
+	}
 	c.save(entry, r)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -269,6 +292,8 @@ func (c *Calls) refuse(ctx context.Context, next Call, kind, reason string) {
 func resultOf(reply gp.Reply, err error) site.CallResult {
 	r := site.CallResult{Reply: reply.Raw, Reason: gp.Reason(reply)}
 	switch kind := gp.Kind(reply, err); {
+	case errors.Is(err, gp.ErrExpired):
+		return site.CallResult{Kind: site.ResultExpired, Reason: "it came too late"}
 	case errors.Is(err, gp.ErrNotStarted):
 		return site.CallResult{Kind: site.ResultNotSent, Reason: "ghostprotocol was not started"}
 	case kind == gp.NotSent:

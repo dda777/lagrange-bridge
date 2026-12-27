@@ -2,7 +2,9 @@ package remote
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/dda777/lagrange-bridge/internal/statefile"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,5 +78,56 @@ func TestFileStoreErrors(t *testing.T) {
 	}
 	if s.Save(Entry{ID: "a"}) == nil || len(s.entries) != 0 {
 		t.Error("saved into a folder")
+	}
+}
+
+func TestAGarbageListIsNotAnEmptyOne(t *testing.T) {
+	const good = `{"id":"a","command":"start_job","at":"2026-12-27T00:00:00Z"}`
+	for name, data := range map[string]string{
+		"garbage":            "\x00\x00\x00\nxyz\n",
+		"in the middle":      good + "\nxyz\n" + good + "\n",
+		"first of two":       "{\n" + good + "\n",
+		"no id":              "{}\n" + good + "\n",
+		"before a torn line": "xyz\n{\"id\":",
+	} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, storeName), []byte(data), 0o600)
+		if got, err := NewFileStore(dir).Load(); err == nil {
+			t.Errorf("%s: read as %+v", name, got)
+		}
+	}
+	// The last line may be a torn write, with or without its end; it goes away
+	// with the next save.
+	for _, torn := range []string{`{"id":`, "xyz\n"} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, storeName), []byte(good+"\n"+torn), 0o600)
+		s := NewFileStore(dir)
+		if got, err := s.Load(); err != nil || len(got) != 1 {
+			t.Fatalf("%q: %+v %v", torn, got, err)
+		}
+		if err := s.Save(Entry{ID: "b", Command: "start_job"}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := NewFileStore(dir).Load(); err != nil || len(got) != 2 {
+			t.Errorf("%q: %+v %v", torn, got, err)
+		}
+	}
+}
+
+func TestAnActionIsSynced(t *testing.T) {
+	var synced int
+	var fail error
+	defer func(sync func(*os.File) error) { statefile.Sync = sync }(statefile.Sync)
+	statefile.Sync = func(*os.File) error { synced++; return fail }
+	s := NewFileStore(t.TempDir())
+	if err := s.Save(Entry{ID: "a", Command: "list_cargo"}); err != nil || synced != 0 {
+		t.Errorf("a reading: %d %v", synced, err)
+	}
+	if err := s.Save(Entry{ID: "b", Command: "start_job"}); err != nil || synced != 1 {
+		t.Errorf("an action: %d %v", synced, err)
+	}
+	fail = errors.New("disk")
+	if s.Save(Entry{ID: "c", Command: "start_job"}) == nil {
+		t.Error("an action that may be forgotten")
 	}
 }

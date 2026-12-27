@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -36,7 +37,9 @@ type FileStore struct {
 func NewFileStore(dir string) *FileStore { return &FileStore{path: filepath.Join(dir, storeName)} }
 
 // Load reads the file. A line cut short by a crash is of an entry that was still
-// being saved: either the call had not started yet, or its end is not known.
+// being saved: either the call had not started yet, or its end is not known. That
+// can only be the last one. Any other line that cannot be read is an error: an
+// id that is lost could be executed twice.
 func (s *FileStore) Load() ([]Entry, error) {
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -46,13 +49,21 @@ func (s *FileStore) Load() ([]Entry, error) {
 		return nil, err
 	}
 	s.entries, s.lines, s.torn = nil, 0, len(data) > 0 && data[len(data)-1] != '\n'
-	for _, line := range bytes.Split(data, []byte("\n")) {
-		var e Entry
-		if len(line) > 0 {
-			s.lines++
+	lines := bytes.Split(bytes.TrimRight(data, "\n"), []byte("\n"))
+	for i, line := range lines {
+		if len(line) == 0 {
+			continue
 		}
-		if json.Unmarshal(line, &e) == nil && e.ID != "" {
+		s.lines++
+		var e Entry
+		switch {
+		case json.Unmarshal(line, &e) == nil && e.ID != "":
 			s.keep(e)
+		case i == len(lines)-1:
+			// The next save writes the file anew, without it.
+			s.torn = true
+		default:
+			return nil, fmt.Errorf("line %d of %s cannot be read", i+1, storeName)
 		}
 	}
 	return slices.Clone(s.entries), nil
@@ -113,7 +124,7 @@ func (s *FileStore) write(e Entry, sync bool) error {
 	_, err = f.Write(append(line, '\n'))
 	// A power cut may forget a reading but not an action.
 	if err == nil && sync {
-		err = f.Sync()
+		err = statefile.Sync(f)
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		s.torn = true

@@ -38,6 +38,13 @@ func fakeGP() {
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	}
+	// A bridge of its own that makes a call and waits to be killed.
+	if os.Getenv("GP_CALL_PARENT") == "1" {
+		os.Unsetenv("GP_CALL_PARENT")
+		os.Setenv("GP_SLEEP", "30s")
+		_, _ = (Exec{Command: []string{os.Args[0]}}).Call(context.Background(), "list_industry", nil)
+		os.Exit(0)
+	}
 	if p := os.Getenv("GP_OWN_PID"); p != "" {
 		os.WriteFile(p, []byte(strconv.Itoa(os.Getpid())), 0o600)
 	}

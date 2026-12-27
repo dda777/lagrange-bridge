@@ -469,3 +469,30 @@ func TestAStoppedBridgeStartsNoCall(t *testing.T) {
 	r.Execute(ctx, <-r.Pending())
 	r.want(0)
 }
+
+// deadlines records how long each call may take.
+type deadlines struct{ left map[string]time.Duration }
+
+func (d deadlines) Call(ctx context.Context, command string, _ map[string]json.RawMessage) (gp.Reply, error) {
+	if at, ok := ctx.Deadline(); ok {
+		d.left[command] = time.Until(at)
+	}
+	return gp.Reply{Raw: json.RawMessage(`{}`)}, nil
+}
+
+// The site waits 90 s and its margin over a call of 60 s is nothing: an action
+// is cut off sooner.
+func TestActionsHaveLessTimeThanReadings(t *testing.T) {
+	d := deadlines{map[string]time.Duration{}}
+	r := newRig(t, &memory{}).begin()
+	r.Game = d
+	r.Accept(r.event(id, "start_job", start, 30*time.Second))
+	r.Accept(r.event("B", "list_cargo", `{}`, 30*time.Second))
+	r.work()
+	if left := d.left["start_job"]; left <= 40*time.Second || left > 45*time.Second {
+		t.Errorf("start_job has %v", left)
+	}
+	if left, ok := d.left["list_cargo"]; ok {
+		t.Errorf("list_cargo is cut after %v", left)
+	}
+}

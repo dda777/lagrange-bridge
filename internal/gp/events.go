@@ -365,6 +365,10 @@ func (e Exec) Pair(ctx context.Context, produce bool, stdout, stderr io.Writer) 
 		return err
 	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	dieWithParent(cmd)
+	// As in run: the thread stays with the child.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if err = cmd.Start(); err != nil {
 		err = fmt.Errorf("%w: %w", ErrNotStarted, err)
 	} else if err = cmd.Wait(); err != nil {

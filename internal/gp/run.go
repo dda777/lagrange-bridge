@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"time"
 )
 
@@ -74,7 +75,12 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), out, errOut
 	cmd.WaitDelay = waitDelay
 	killTree(cmd)
+	dieWithParent(cmd)
 
+	// Linux sends the parent death signal when the thread that started the child
+	// ends, so this one is kept until the child is gone.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	err := cmd.Run()
 	result := output{exit: -1}
 	if cmd.Process == nil {

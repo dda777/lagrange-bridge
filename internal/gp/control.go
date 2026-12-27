@@ -73,3 +73,22 @@ func sourceOf(ctx context.Context) string {
 	source, _ := ctx.Value(sourceKey{}).(string)
 	return source
 }
+
+// ErrExpired means the time of a call ran out before the game was called.
+var ErrExpired = fmt.Errorf("%w: it came too late", ErrNotStarted)
+
+type checkKey struct{}
+
+// WithCheck has a caller that takes its time before the game ask check once more
+// right before it, and not call if that fails.
+func WithCheck(ctx context.Context, check func() error) context.Context {
+	return context.WithValue(ctx, checkKey{}, check)
+}
+
+// Check asks the check of ctx, if there is one.
+func Check(ctx context.Context) error {
+	if check, ok := ctx.Value(checkKey{}).(func() error); ok {
+		return check()
+	}
+	return nil
+}
