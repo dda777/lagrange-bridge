@@ -105,13 +105,13 @@ type simLate struct {
 
 // simStats adds up over the seeds what has happened, to show that it did.
 type simStats struct {
-	starts, lostRun, lostNever, lateRun, lostCollects, refusals, busy    int
-	crashes, restarts, jumps, outages, pilotJobs, orphans, ticks, done   int
-	vanished, gone, forfeited, flickers, longReady                       int
-	unknownCollects, unknownStarts, lostAway, lostBack, lostForfeited    int
-	longForfeited                                                        int // still running when the window from the first missing reading ended
-	handMade, claimed, claimedRefused, blanks, lags, pauses, naps, goals int
-	swaps, approved, held, unknownOutputs, callsInAMinute                int
+	starts, lostRun, lostNever, lateRun, lostCollects, refusals, busy       int
+	crashes, restarts, jumps, outages, pilotJobs, orphans, ticks, done      int
+	vanished, gone, forfeited, flickers, longReady                          int
+	unknownCollects, unknownStarts, lostAway, lostBack, lostForfeited       int
+	longForfeited                                                           int // still running when the window from the first missing reading ended
+	handMade, claimed, claimedRefused, blanks, lags, pauses, naps, goals    int
+	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
 }
 
 type sim struct {
@@ -140,9 +140,10 @@ type sim struct {
 	lost       map[string]int // runs in modules that went away, to be done again
 	acted      time.Time      // when the last action ended
 
-	presses  int         // of the pilot asking to go on
-	checks   int         // list_recipes in this tick
-	calls    []time.Time // in the last minute
+	stops    map[string]bool // announced and not over
+	presses  int             // of the pilot asking to go on
+	checks   int             // list_recipes in this tick
+	calls    []time.Time     // in the last minute
 	goalID   string
 	goalAt   time.Time
 	gapAt    time.Time // the last restart, sleep, outage or late reading
@@ -545,7 +546,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 			s.stats.unknownOutputs++
 			outputs = "[]"
 		}
-		return fmt.Sprintf(`{"recipes":[{"recipe_id":%s,"name":"R","max_runs":5,"runs_covered":%d,"run_seconds":%d.0,"inputs_per_run":[],"outputs_per_run":%s}]}`, args["recipe_id"], covered, simSeconds[string(args["recipe_id"])], outputs), nil
+		return fmt.Sprintf(`{"recipes":[{"recipe_id":%s,"name":"R%s","max_runs":5,"runs_covered":%d,"run_seconds":%d.0,"inputs_per_run":[],"outputs_per_run":%s}]}`, args["recipe_id"], args["recipe_id"], covered, simSeconds[string(args["recipe_id"])], outputs), nil
 	case "stack_all":
 		return `{}`, nil
 	case "start_job":
@@ -700,11 +701,40 @@ func (s *sim) Plan(_ context.Context, cargo, industry json.RawMessage) (Plan, er
 	return plan, nil
 }
 
+// emit follows the stops as the site does.
+func (s *sim) emit(d Decision) {
+	s.feed = append(s.feed, d)
+	key := d.Reason + d.Recipe
+	switch {
+	case !slices.Contains(decisionKinds, d.Kind) || d.Resume != s.control.Resume:
+		s.fatalf("%+v", d)
+	case d.Kind == WaitingPilot:
+		s.stats.stops++
+		s.stops[key] = true
+	case d.Kind == WaitingOver && !s.stops[key]:
+		s.fatalf("%+v ends nothing", d)
+	case d.Kind == WaitingOver:
+		s.stats.stopsOver++
+		delete(s.stops, key)
+	}
+}
+
+// checkStops fails if the site believes in a stop that the engine does not know.
+func (s *sim) checkStops() {
+	n := len(s.engine.waits)
+	if s.engine.told {
+		n++
+	}
+	if n != len(s.stops) {
+		s.fatalf("the site knows the stops %v, the engine %v and away: %v", s.stops, s.engine.waits, s.engine.told)
+	}
+}
+
 // boot starts the program, with what the last run of it has saved.
 func (s *sim) boot() {
 	s.gapAt, s.held = s.time, nil
 	s.engine = &Engine{GP: s, Planner: s, Clock: s,
-		Emit:    func(d Decision) { s.feed = append(s.feed, d) },
+		Emit:    s.emit,
 		Control: func() Control { return s.control },
 		Config: Config{HoldFor: s.mode.holdFor, MaxChecksPerTick: s.maxChecks(), Persist: func(state State) (err error) {
 			if !s.mode.restarts && s.chance(0.02) {
@@ -753,6 +783,7 @@ func (s *sim) tick() (reached bool) {
 		}
 	}
 	s.checkHeld()
+	s.checkStops()
 	s.checkOwn()
 	s.checkHidden()
 	state := s.engine.Snapshot()
@@ -1067,7 +1098,7 @@ func TestSimulation(t *testing.T) {
 				s := &sim{t: t, seed: seed, mode: mode, rnd: rand.New(rand.NewSource(seed)), stats: stats,
 					time: time.Unix(1_700_000_000, 0), control: Control{State: StateRunning, Goal: "goal"},
 					modules: []*simModule{{id: "1"}, {id: "2"}, {id: "3"}, {id: "4"}},
-					cargos:  [2]map[string]int{{}, {}}, want: map[string]int{}}
+					cargos:  [2]map[string]int{{}, {}}, want: map[string]int{}, stops: map[string]bool{}}
 				s.cargo, s.home = s.cargos[0], -1
 				if mode.ships {
 					s.modules = append(s.modules, &simModule{id: "11", ship: 1}, &simModule{id: "12", ship: 1}, &simModule{id: "13", ship: 1})

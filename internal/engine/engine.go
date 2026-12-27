@@ -74,9 +74,12 @@ const (
 	// WaitingPilot: work stands still until Control.Resume rises or Control.Goal
 	// changes. Reason says why. A stop that ends by itself is never one.
 	WaitingPilot = "waiting_pilot"
+	// WaitingOver: the stop of the last WaitingPilot with the same Reason, and the
+	// same Recipe, has ended: by the pilot, or because the old modules are back.
+	WaitingOver = "waiting_over"
 )
 
-// Reasons of WaitingPilot.
+// Reasons of WaitingPilot and WaitingOver.
 const (
 	// ReasonBudget: Recipe may start no more runs for this goal.
 	ReasonBudget = "budget"
@@ -95,6 +98,9 @@ type Decision struct {
 	Text     string
 	// Reason is for programs, see ReasonBudget. It is empty for other kinds.
 	Reason string
+	// Resume is the last Control.Resume the engine had seen. A WaitingPilot with
+	// less than the pilot's last one is out of date.
+	Resume uint64
 }
 
 // States of Control. Any other state stands for StateIdle.
@@ -209,11 +215,12 @@ type Engine struct {
 	allowed      Control                // Excluded and Only at the last good reading
 
 	// Place, see locate.
-	home []string // the modules of the last good reading there, sorted
-	here []string // the modules of the last good reading that had any
-	away bool     // the last good reading was not of home
-	goOn bool     // the pilot asked to go on while away
-	told bool     // the pilot was asked to
+	home       []string // the modules of the last good reading there, sorted
+	here       []string // the modules of the last good reading that had any
+	away       bool     // the last good reading was not of home
+	goOn       bool     // the pilot asked to go on while away
+	told       bool     // a WaitingPilot has said so
+	toldBefore bool     // but not in this run of the program
 
 	// Spending, by recipe id, since the goal changed.
 	started   map[string]int
@@ -221,8 +228,9 @@ type Engine struct {
 	budgetSet bool
 	spent     map[string]bool   // reported
 	exhausted map[string]string // the recipes with no runs left, and their names
-	waits     map[string]bool   // of them, those the pilot was asked about
+	waits     map[string]bool   // of them, those announced by a WaitingPilot
 	rearmed   map[string]bool   // the next complete plan raises their budget
+	again     map[string]bool   // announced by the last run of the program, and not yet by this one
 
 	// Plan.
 	steps      []*step
@@ -287,6 +295,7 @@ func (e *Engine) init() {
 	e.exhausted = map[string]string{}
 	e.waits = map[string]bool{}
 	e.rearmed = map[string]bool{}
+	e.again = map[string]bool{}
 	e.lostInRow = map[string]int{}
 	e.stoppedUntil = map[string]time.Time{}
 	e.lostCollect = map[string]string{}
@@ -515,7 +524,7 @@ func (e *Engine) finished(modules []module) bool {
 
 func (e *Engine) emit(d Decision) {
 	if e.Emit != nil {
-		d.At = e.now()
+		d.At, d.Resume = e.now(), e.resumed
 		e.Emit(d)
 	}
 }

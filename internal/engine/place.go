@@ -24,14 +24,17 @@ func (e *Engine) locate(modules []module) {
 	case len(here) == 0 && len(e.home) == 0:
 		return
 	case len(e.home) == 0 || among(e.home), e.goOn && len(here) > 0 && (len(e.here) == 0 || among(e.here)):
-		e.home, e.away, e.told = here, false, false
+		e.home, e.away = here, false
+		e.closeAway()
 	case !e.away:
 		e.away = true
 		e.dropPlan()
 		e.resetTimers()
 	}
 	if len(here) > 0 { // Nothing listed is no place to go on in.
-		e.told = e.told && !e.goOn // If it was asked for another ship than this one.
+		if e.goOn { // It was asked for another ship than this one.
+			e.closeAway()
+		}
 		e.here, e.goOn = here, false
 	}
 }
@@ -43,9 +46,17 @@ func (e *Engine) reportAway(modules []module) {
 	}
 	d := Decision{Kind: Stuck, Text: "the modules changed: this looks like another ship; production waits for you to continue or for the old modules to come back"}
 	e.alert("away", d)
-	if !e.told {
-		e.told = true
+	if !e.told || e.toldBefore {
+		e.told, e.toldBefore = true, false
 		d.Kind, d.Reason = WaitingPilot, ReasonAway
 		e.emit(d)
+	}
+}
+
+// closeAway ends the announced stop, if there is one.
+func (e *Engine) closeAway() {
+	if e.told {
+		e.told, e.toldBefore = false, false
+		e.emit(Decision{Kind: WaitingOver, Reason: ReasonAway, Text: "production does not wait in another ship any more"})
 	}
 }
