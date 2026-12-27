@@ -112,10 +112,22 @@ func (e *Engine) NotBefore() time.Time {
 	if e.readCalmUntil.After(at) {
 		at = e.readCalmUntil
 	}
+	if e.heldUntil.After(at) {
+		at = e.heldUntil
+	}
 	if !e.acted.IsZero() && e.acted.Add(TAct).After(at) {
 		at = e.acted.Add(TAct)
 	}
 	return at
+}
+
+// HoldUntil puts off every action until at; the readings go on. It is for a
+// caller whose calls are executed elsewhere: until then a call without an answer
+// may still run there. Nothing ends the hold sooner. It is not part of State.
+func (e *Engine) HoldUntil(at time.Time) {
+	if at = at.Round(0); at.After(e.heldUntil) {
+		e.heldUntil = at
+	}
 }
 
 func (e *Engine) mayAct() bool {

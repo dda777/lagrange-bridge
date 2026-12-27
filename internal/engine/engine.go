@@ -262,6 +262,7 @@ type Engine struct {
 	unsaved       *Decision // the start of this tick, until the state is saved
 	calmUntil     time.Time // no action before
 	calm          time.Duration
+	heldUntil     time.Time            // see HoldUntil
 	lostInRow     map[string]int       // by command
 	stoppedUntil  map[string]time.Time // by command
 	readCalmUntil time.Time            // no call at all before
@@ -474,6 +475,7 @@ func (e *Engine) turnBack(now time.Time) {
 	limit(&e.acted, now)
 	limit(&e.stacked, now)
 	limit(&e.calmUntil, now.Add(TCalmMax))
+	limit(&e.heldUntil, now.Add(e.unconfirmedFor()))
 	for command, until := range e.stoppedUntil {
 		limit(&until, now.Add(e.lostActionsPause()))
 		e.stoppedUntil[command] = until
