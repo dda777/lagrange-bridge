@@ -119,6 +119,10 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 		if e.held(s.RecipeID) {
 			continue
 		}
+		allowed := e.allowance(s)
+		if allowed < 1 {
+			continue
+		}
 		c, ok := e.check(ctx, m, s, now)
 		if e.halted {
 			return false
@@ -129,7 +133,7 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 		if s.left <= 0 { // The check found that there is no such recipe.
 			continue
 		}
-		want := min(s.left, c.maxRuns)
+		want := min(s.left, c.maxRuns, allowed)
 		if limit > 0 {
 			want = min(want, limit)
 		}

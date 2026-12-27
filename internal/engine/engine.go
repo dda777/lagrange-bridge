@@ -62,6 +62,7 @@ const (
 	Errors           = "errors"
 	DroppedStep      = "dropped_step"
 	NoPlan           = "no_plan"
+	BudgetSpent      = "budget"
 )
 
 // Decision is one entry of the feed shown to the pilot. Text holds no error
@@ -101,6 +102,10 @@ type Config struct {
 	// change of Control.State or of the goal. The defaults are 3 and 10 min.
 	MaxLostActions   int
 	LostActionsPause time.Duration
+	// A goal may start at most planned runs * BudgetFactor + BudgetSlack of a
+	// recipe, whatever later plans say. The defaults are 1.5 and 1.
+	BudgetFactor float64
+	BudgetSlack  int
 	// Persist, if set, stores the state for Restore. It is called on every
 	// change, and before a start_job with the attempt already in it. If it fails
 	// then, the job is not started.
@@ -139,6 +144,7 @@ type Engine struct {
 	started   map[string]int
 	budget    map[string]int
 	budgetSet bool
+	spent     map[string]bool // reported
 
 	// Plan.
 	steps      []*step
@@ -186,6 +192,7 @@ func (e *Engine) init() {
 	e.collected = map[string]string{}
 	e.started = map[string]int{}
 	e.budget = map[string]int{}
+	e.spent = map[string]bool{}
 	e.lostCollect = map[string]string{}
 	e.unconfirmed = map[string][]Attempt{}
 	e.checks = map[checkKey]check{}
@@ -209,9 +216,7 @@ func (e *Engine) GoalChanged() {
 	e.init()
 	e.dropPlan()
 	e.resume()
-	clear(e.started)
-	clear(e.budget)
-	e.budgetSet = false
+	e.clearBudget()
 	e.save()
 }
 
@@ -406,6 +411,7 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 	}
 	e.planned, e.replanDue, e.made = true, false, now
 	e.incomplete = plan.Incomplete || plan.Skipped > 0 || len(plan.Missing) > 0
+	e.setBudget()
 	e.clean = true
 	for _, m := range modules {
 		if m.Job != nil {
