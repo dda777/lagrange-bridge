@@ -281,8 +281,6 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		e.started[s.RecipeID] += d.Runs
 		*known = memo{noItems: known.noItems}
 		delete(e.unconfirmed, m.ID)
-		delete(e.free, m.ID)
-		delete(e.startable, m.ID)
 		id := string(reply.JobID)
 		e.own[m.ID] = id
 		// It counts as running until the next reading says how long it takes.
@@ -314,10 +312,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 	} else {
 		e.replanDue = true
 	}
-	d.Kind, d.Text = Errors, "the game refused to start the job: "+r.reason
-	if r.reason == "missing_input" || r.reason == "no_run" {
-		d.Kind = WaitingInput
-	}
+	d.Kind, d.Text = RefusedStart, "the game refused to start the job: "+r.reason
 	e.alert("refused:"+m.ID+":"+s.RecipeID+":"+r.reason, d)
 	return false
 }

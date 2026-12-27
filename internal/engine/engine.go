@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,6 +62,7 @@ const (
 	Stuck            = "stuck"
 	Errors           = "errors"
 	DroppedStep      = "dropped_step"
+	RefusedStart     = "refused_start"
 	NoPlan           = "no_plan"
 	BudgetSpent      = "budget"
 )
@@ -153,6 +155,7 @@ type Engine struct {
 	planned    bool
 	replanDue  bool
 	incomplete bool // the plan leaves out work that is still to be done
+	announced  bool // a plan was reported
 	clean      bool // no job was there when the plan was made
 
 	// Choice of the next action.
@@ -286,7 +289,6 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	}
 	e.dropUnknown(modules, true)
 	asked := e.replan(ctx, industry, modules, now)
-	e.dropUnknown(modules, false)
 	// Asking for a plan takes long, and the reading is old by then: the actions
 	// are left to the next tick.
 	if running && !asked {
@@ -395,6 +397,7 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 		}
 		return true
 	}
+	before := e.openSteps()
 	e.steps = nil
 	for _, m := range e.memos {
 		m.noItems = false
@@ -418,12 +421,32 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 			e.clean = false
 		}
 	}
+	e.dropUnknown(modules, false)
+	if e.announced && slices.Equal(before, e.openSteps()) {
+		return true
+	}
+	e.announced = true
 	text := plan.Summary
 	if len(plan.Missing) > 0 {
 		text = strings.TrimSpace(text + " Missing: " + strings.Join(plan.Missing, ", ") + ".")
 	}
 	e.emit(Decision{Kind: Replanned, Text: text})
 	return true
+}
+
+// openSteps lists the work left, to tell whether a new plan changes it.
+func (e *Engine) openSteps() (open []openStep) {
+	for _, s := range e.steps {
+		if s.left > 0 {
+			open = append(open, openStep{s.key(), s.left})
+		}
+	}
+	return open
+}
+
+type openStep struct {
+	key  stepKey
+	left int
 }
 
 func (e *Engine) askPlanner(ctx context.Context, industry json.RawMessage) (Plan, bool) {

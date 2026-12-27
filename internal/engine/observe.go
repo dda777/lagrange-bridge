@@ -119,6 +119,8 @@ func (e *Engine) account(modules []module, now time.Time) {
 			}
 			continue
 		}
+		delete(e.free, m.ID)
+		delete(e.startable, m.ID)
 		if !e.owns(m) {
 			e.meet(m, now)
 		}
@@ -165,7 +167,7 @@ func (e *Engine) disown(moduleID string, job observe.Job, text string) {
 	}
 	e.foreign[moduleID] = job.ID
 	e.replanDue = true
-	e.emit(Decision{Kind: ForeignJob, ModuleID: moduleID, Recipe: job.Recipe, Runs: job.Runs, Text: text})
+	e.alert("foreign:"+moduleID, Decision{Kind: ForeignJob, ModuleID: moduleID, Recipe: job.Recipe, Runs: job.Runs, Text: text})
 }
 
 // gone handles a job that is no longer in its module.
