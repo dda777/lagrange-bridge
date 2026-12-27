@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/observe"
@@ -24,6 +22,7 @@ const (
 type module struct {
 	observe.Module
 	raw          json.RawMessage // the id as the game spelled it
+	entry        json.RawMessage // all of the module
 	startedByYou bool
 	left         time.Duration
 }
@@ -66,22 +65,25 @@ func parseModules(raw json.RawMessage) ([]module, error) {
 	if err := json.Unmarshal(raw, &extra); err != nil {
 		return nil, errors.New("list_industry: a job is not readable")
 	}
+	var entries struct {
+		Modules []json.RawMessage `json:"modules"`
+	}
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil, err
+	}
 	modules := make([]module, len(parsed))
 	for i, m := range parsed {
 		x := extra.Modules[i]
-		modules[i] = module{Module: m, raw: x.ID, startedByYou: x.Job.StartedByYou, left: time.Duration(x.Job.SecondsLeft * float64(time.Second))}
+		modules[i] = module{Module: m, raw: x.ID, entry: entries.Modules[i], startedByYou: x.Job.StartedByYou, left: time.Duration(x.Job.SecondsLeft * float64(time.Second))}
 	}
 	return modules, nil
 }
 
-// withoutExcluded returns the reply of list_industry for the planner. A free
-// excluded module is left out. One with a job stays, since the planner counts on
-// the output of the job, but without its name, by which the planner would find
-// work for it.
-func withoutExcluded(industry json.RawMessage, excluded map[string]bool) (json.RawMessage, error) {
-	if len(excluded) == 0 {
-		return industry, nil
-	}
+// forPlanner returns the reply of list_industry for the planner. A free excluded
+// module is left out. The planner counts on the output of every job of ours and
+// on that in excluded modules, listed or not, so those stay; but without a name,
+// by which the planner would find work for the module.
+func (e *Engine) forPlanner(industry json.RawMessage) (json.RawMessage, error) {
 	var reply map[string]json.RawMessage
 	var modules []map[string]json.RawMessage
 	if err := json.Unmarshal(industry, &reply); err != nil {
@@ -90,14 +92,26 @@ func withoutExcluded(industry json.RawMessage, excluded map[string]bool) (json.R
 	if err := json.Unmarshal(reply["modules"], &modules); err != nil {
 		return nil, err
 	}
+	noName := json.RawMessage(`""`)
+	listed := map[string]bool{}
 	kept := []map[string]json.RawMessage{}
 	for _, m := range modules {
-		if id, _ := idText(m["module_id"]); excluded[id] {
+		id, _ := idText(m["module_id"])
+		listed[id] = true
+		if e.excluded[id] {
 			if job := m["job"]; len(job) == 0 || string(job) == "null" {
 				continue
 			}
-			m["name"] = json.RawMessage(`""`)
+			m["name"] = noName
 		}
+		kept = append(kept, m)
+	}
+	for _, entry := range e.outOfSight(func(id string) bool { return listed[id] }) {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(entry, &m); err != nil {
+			return nil, err
+		}
+		m["name"] = noName
 		kept = append(kept, m)
 	}
 	list, err := json.Marshal(kept)
@@ -116,6 +130,7 @@ func (e *Engine) account(modules []module, now time.Time) {
 			e.gone(m.ID, was, now)
 		}
 		if m.Job == nil {
+			delete(e.jobs, m.ID)
 			for i := range e.unconfirmed[m.ID] {
 				e.unconfirmed[m.ID][i].free++
 			}
@@ -126,9 +141,15 @@ func (e *Engine) account(modules []module, now time.Time) {
 		if !e.owns(m) {
 			e.meet(m, now)
 		}
+		if e.owns(m) {
+			e.know(m, now)
+		} else {
+			delete(e.jobs, m.ID)
+		}
 		e.failOthers(m.ID, now)
 		e.seen[m.ID] = seenJob{Job: *m.Job, at: now, left: m.left}
 	}
+	e.missing(modules, now)
 	e.expire(now)
 	e.observed, e.restored = true, false
 }
@@ -142,8 +163,15 @@ func (e *Engine) owns(m module) bool {
 func (e *Engine) meet(m module, now time.Time) {
 	job := m.Job
 	a, tried := e.match(m.ID, job.RecipeID, job.Runs, e.settleFor(m.ID), now)
+	known, ok := e.jobs[m.ID]
 	switch {
 	case job.ID == "" || !m.startedByYou:
+	case ok && known.JobID == job.ID: // It was given up while its module was away.
+		e.own[m.ID] = job.ID
+		// The plan may have its work in it again.
+		e.take(m.ID, job.RecipeID, job.Runs)
+		e.replanDue = true
+		return
 	case tried:
 		e.confirm(m.ID, a, job.ID, job.Recipe, job.Runs)
 		return
@@ -203,12 +231,14 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 	if r.outcome == executed || r.outcome == refused && r.reason == "nothing_made" {
 		job := e.seen[m.ID]
 		delete(e.seen, m.ID)
+		delete(e.jobs, m.ID)
 		e.cargoVersion++
 		e.reportCollected(m.ID, job, "output collected")
 		return true
 	}
 	if r.outcome == refused && (r.reason == "not_yours" || r.reason == "unknown_module") {
 		delete(e.own, m.ID)
+		delete(e.jobs, m.ID)
 		e.disown(m.ID, *m.Job, "the game does not let the bridge collect this job: "+r.reason)
 		return false
 	}
@@ -221,28 +251,18 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 	return false
 }
 
-// watchHidden reports the finished jobs of the engine that it cannot collect.
-func (e *Engine) watchHidden(modules []module, now time.Time) {
-	for _, id := range slices.Sorted(maps.Keys(e.seen)) {
-		job := e.seen[id]
-		listed := slices.ContainsFunc(modules, func(m module) bool { return m.ID == id })
-		ready := job.State == jobReady || !listed && !now.Before(job.due())
-		if !ready || e.own[id] != job.ID {
-			continue
+// watchHidden reports the finished jobs of the engine in excluded modules.
+func (e *Engine) watchHidden(modules []module) {
+	for _, m := range modules {
+		if e.excluded[m.ID] && e.owns(m) && m.Job.State == jobReady {
+			e.alert("hidden:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: m.Job.Recipe, Runs: m.Job.Runs, Text: "the job is ready in an excluded module: allow the module or collect it by hand"})
 		}
-		text := "the job is ready in an excluded module: allow the module or collect it by hand"
-		if !listed {
-			text = "the job is ready in a module that is not listed any more, it cannot be collected"
-		} else if !e.excluded[id] {
-			continue
-		}
-		e.alert("hidden:"+id, Decision{Kind: Stuck, ModuleID: id, Recipe: job.Recipe, Runs: job.Runs, Text: text})
 	}
 }
 
 // watch reports the engine's jobs that are paused or long overdue.
 func (e *Engine) watch(modules []module, now time.Time) {
-	e.watchHidden(modules, now)
+	e.watchHidden(modules)
 	for _, m := range modules {
 		if e.excluded[m.ID] || !e.owns(m) {
 			delete(e.watched, m.ID)

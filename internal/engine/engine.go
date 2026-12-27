@@ -152,11 +152,12 @@ type Engine struct {
 	collected   map[string]string  // the last job reported as collected
 	lostCollect map[string]string  // the last job collected without an answer
 	unconfirmed map[string][]Attempt
-	restored    bool            // no reading since Restore
-	wasIdle     bool            // not running all the time since the last good reading
-	wasExcluded map[string]bool // at some moment since then
-	saved       State           // as Config.Persist last took it
-	observed    bool            // the industry was read at least once
+	jobs        map[string]KnownJob // ours, not collected yet
+	restored    bool                // no reading since Restore
+	wasIdle     bool                // not running all the time since the last good reading
+	wasExcluded map[string]bool     // at some moment since then
+	saved       State               // as Config.Persist last took it
+	observed    bool                // the industry was read at least once
 	excluded    map[string]bool
 
 	// Spending, by recipe id, since the goal changed.
@@ -227,6 +228,7 @@ func (e *Engine) init() {
 	e.stoppedUntil = map[string]time.Time{}
 	e.lostCollect = map[string]string{}
 	e.unconfirmed = map[string][]Attempt{}
+	e.jobs = map[string]KnownJob{}
 	e.wasExcluded = map[string]bool{}
 	e.checks = map[checkKey]check{}
 	e.memos = map[stepKey]*memo{}
@@ -359,6 +361,10 @@ func (e *Engine) clockJumped(now time.Time) bool {
 	e.asked = time.Time{}
 	if now.Before(e.lastTick) {
 		e.turnBack(now)
+		for id, known := range e.jobs {
+			known.Due = known.Due.Add(now.Sub(e.lastTick))
+			e.jobs[id] = known
+		}
 	}
 	return true
 }
@@ -402,8 +408,8 @@ func (e *Engine) finished(modules []module) bool {
 			return false
 		}
 	}
-	for id, job := range e.seen { // Of a module not listed at the moment.
-		if e.own[id] == job.ID {
+	for _, known := range e.jobs { // Also of a module not listed at the moment.
+		if !known.GivenUp {
 			return false
 		}
 	}
@@ -478,6 +484,11 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 			e.clean = false
 		}
 	}
+	for _, known := range e.jobs {
+		if !known.GivenUp {
+			e.clean = false
+		}
+	}
 	e.dropUnknown(modules, false)
 	if e.announced && slices.Equal(before, e.openSteps()) {
 		return true
@@ -514,7 +525,7 @@ func (e *Engine) askPlanner(ctx context.Context, industry json.RawMessage) (Plan
 	if cargo.outcome != executed || json.Unmarshal(cargo.reply.Raw, &shape) != nil || shape.Items == nil {
 		return Plan{}, false
 	}
-	industry, err := withoutExcluded(industry, e.excluded)
+	industry, err := e.forPlanner(industry)
 	if err != nil {
 		return Plan{}, false
 	}

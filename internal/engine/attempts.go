@@ -105,8 +105,9 @@ func (e *Engine) keepAttempts(moduleID string, keep func(Attempt) bool) {
 	}
 }
 
-// confirm takes a job over as the one an attempt has started.
-func (e *Engine) confirm(moduleID string, a Attempt, jobID, recipe string, runs int) {
+// confirm takes a job over as the one an attempt has started. It returns the
+// runs of the job.
+func (e *Engine) confirm(moduleID string, a Attempt, jobID, recipe string, runs int) int {
 	if runs < 1 {
 		runs = a.Runs
 	}
@@ -121,6 +122,7 @@ func (e *Engine) confirm(moduleID string, a Attempt, jobID, recipe string, runs 
 	}
 	e.take(moduleID, a.RecipeID, runs)
 	e.emit(Decision{Kind: Started, ModuleID: moduleID, Recipe: recipe, Runs: runs, Text: "started, as the state of the module shows"})
+	return runs
 }
 
 // take counts started runs off the steps of a recipe. A plan made since the

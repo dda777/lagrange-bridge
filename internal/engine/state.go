@@ -19,6 +19,7 @@ type State struct {
 	Version     int
 	Own         map[string]string    // module id -> job id
 	Unconfirmed map[string][]Attempt // module id -> lost attempts
+	Jobs        map[string]KnownJob  // module id -> the job of Own in it
 	Acted       time.Time
 	Stacked     time.Time
 	CalmUntil   time.Time
@@ -45,6 +46,7 @@ func (e *Engine) Snapshot() State {
 		Version:      StateVersion,
 		Own:          maps.Clone(e.own),
 		Unconfirmed:  map[string][]Attempt{},
+		Jobs:         maps.Clone(e.jobs),
 		Acted:        e.acted,
 		Stacked:      e.stacked,
 		CalmUntil:    e.calmUntil,
@@ -90,6 +92,7 @@ func (e *Engine) Restore(s State) {
 		return
 	}
 	maps.Copy(e.own, s.Own)
+	maps.Copy(e.jobs, s.Jobs)
 	for id, list := range s.Unconfirmed {
 		if list = lostOnly(list); len(list) > 0 {
 			e.unconfirmed[id] = list

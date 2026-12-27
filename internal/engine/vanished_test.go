@@ -1,0 +1,243 @@
+package engine
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+// goalOf5 plans what is neither in a job of the industry nor collected, for the
+// last module with a name.
+func (r *rig) goalOf5() {
+	r.planner.ask = func(industry json.RawMessage) Plan {
+		runs, free := jobsIn(industry)
+		for _, d := range r.kinds(Collected) {
+			runs += d.Runs
+		}
+		if runs >= 5 || len(free) == 0 {
+			return Plan{}
+		}
+		return Plan{Steps: []Step{{ModuleID: free[len(free)-1], RecipeID: "7", Runs: 5 - runs}}}
+	}
+}
+
+// vanished has a job of ours in module "3", which is then no longer listed.
+func vanished(t *testing.T) (r *rig, all []*facility) {
+	r = newRig(t)
+	r.game.add("2")
+	r.game.add("3")
+	r.goalOf5()
+	r.tick()
+	r.after(Tick)
+	all = r.game.modules
+	r.game.modules = all[:2]
+	return r, all
+}
+
+func TestJobInAVanishedModuleIsStillPlannedFor(t *testing.T) {
+	r, _ := vanished(t)
+	r.run(30 * time.Minute) // The job itself takes a minute.
+	r.wantCalls("start_job", 1)
+	if s := string(r.planner.industry); !strings.Contains(s, `"module_id":3`) || !strings.Contains(s, `"name":""`) {
+		t.Error(s)
+	}
+	if r.clean || r.Snapshot().Own["3"] == "" {
+		t.Error("the job is forgotten")
+	}
+	d := r.wantKind(Stuck, 3)[0]
+	if d.ModuleID != "3" || d.Recipe != "R7" || !strings.Contains(d.Text, "no longer listed") {
+		t.Errorf("%+v", d)
+	}
+
+	r.run(2 * time.Minute) // The window is over.
+	if r.Snapshot().Own["3"] != "" {
+		t.Error("still ours")
+	}
+	r.run(2 * replanSoon)
+	if c := r.wantCalls("start_job", 2)[1]; string(c.args["module_id"]) != "2" {
+		t.Error(c)
+	}
+	n := len(r.kinds(Stuck))
+	if d := r.kinds(Stuck)[n-1]; d.ModuleID != "3" || !strings.Contains(d.Text, "given up") {
+		t.Errorf("%+v", d)
+	}
+	r.wantKind(DroppedStep, 0) // Nothing was left of it.
+	r.run(time.Hour)
+	for _, d := range r.kinds(Stuck)[n:] {
+		if d.ModuleID == "3" {
+			t.Errorf("%+v", d)
+		}
+	}
+}
+
+func TestVanishedModuleBlocksDone(t *testing.T) {
+	r, all := vanished(t)
+	r.planner.ask = nil
+	r.run(20 * time.Minute)
+	if r.after(Tick) {
+		t.Error("done with a job out of sight")
+	}
+	r.run(20 * time.Minute)
+	if !r.after(Tick) {
+		t.Error("not done after the window")
+	}
+	_ = all
+}
+
+func TestVanishedModuleComesBack(t *testing.T) {
+	for name, away := range map[string]time.Duration{"in time": 20 * time.Minute, "late": 40 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			r, all := vanished(t)
+			r.run(away)
+			r.game.modules = all
+			r.game.finish("3")
+			r.run(5 * Tick)
+			if c := r.wantCalls("collect_output", 1)[0]; string(c.args["module_id"]) != "3" {
+				t.Error(c)
+			}
+			r.wantKind(ForeignJob, 0)
+			if len(r.Snapshot().Jobs) != len(r.game.all("start_job"))-1 {
+				t.Errorf("%+v", r.Snapshot().Jobs)
+			}
+		})
+	}
+}
+
+func TestVanishedModuleComesBackWithoutTheJob(t *testing.T) {
+	r, all := vanished(t)
+	r.run(time.Minute)
+	r.game.modules = all
+	r.put("3", "")()
+	r.after(Tick)
+	r.game.modules = all[:2]
+	stuck := len(r.kinds(Stuck))
+	r.run(time.Hour)
+	if s := r.Snapshot(); len(s.Jobs) != 0 {
+		t.Errorf("%+v", s.Jobs)
+	}
+	r.wantKind(Stuck, stuck)
+}
+
+func TestVanishedModuleIsKnownAfterARestart(t *testing.T) {
+	r, all := vanished(t)
+	r.restart()
+	r.run(20 * time.Minute)
+	r.wantCalls("start_job", 1)
+	if r.after(Tick) {
+		t.Error("done")
+	}
+	r.game.modules = all
+	r.game.finish("3")
+	r.run(3 * Tick)
+	r.wantCalls("collect_output", 1)
+
+	r, _ = vanished(t)
+	r.run(time.Minute)
+	r.restart()
+	r.run(40 * time.Minute)
+	r.wantCalls("start_job", 2)
+}
+
+// The module is gone before the job was read once: what it makes is known from
+// the recipe.
+func TestModuleVanishesRightAfterTheStart(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.game.on("list_recipes", answer{raw: `{"recipes":[{"recipe_id":7,"name":"R7","max_runs":9,"runs_covered":9,"run_seconds":120.0,"outputs_per_run":[{"name":"Plate","type_id":88,"per_run":2.0,"unit":"units"}]}]}`})
+	r.tick()
+	r.game.modules = r.game.modules[1:]
+	r.planner.plan.Steps = nil
+	r.run(TReplan + Tick)
+	var industry struct {
+		Modules []struct {
+			ID   json.RawMessage `json:"module_id"`
+			Name string
+			Job  *struct {
+				State string
+				Runs  float64
+				Makes []struct {
+					Quantity float64
+					TypeID   int    `json:"type_id"`
+					TypeName string `json:"type_name"`
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(r.planner.industry, &industry); err != nil {
+		t.Fatal(err)
+	}
+	if len(industry.Modules) != 2 {
+		t.Fatalf("%s", r.planner.industry)
+	}
+	m := industry.Modules[1]
+	if string(m.ID) != "1" || m.Name != "" || m.Job == nil || m.Job.State != "running" || m.Job.Runs != 5 || len(m.Job.Makes) != 1 ||
+		m.Job.Makes[0].Quantity != 10 || m.Job.Makes[0].TypeID != 88 || m.Job.Makes[0].TypeName != "Plate" {
+		t.Errorf("%s", r.planner.industry)
+	}
+	r.run(33 * time.Minute) // 10 min of work are not over yet with the half hour.
+	if r.Snapshot().Own["1"] == "" {
+		t.Error("given up too early")
+	}
+	r.run(5 * time.Minute)
+	if r.Snapshot().Own["1"] != "" {
+		t.Error("kept too long")
+	}
+}
+
+func TestFinishTimeFollowsThePausedJob(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.tick()
+	r.put("1", strings.Replace(r.game.module("1").job, "running", "paused", 1))()
+	saves := 0
+	r.Config.Persist = func(State) error { saves++; return nil }
+	r.run(time.Hour)
+	if saves == 0 || saves > 80 {
+		t.Errorf("%d saves in an hour", saves)
+	}
+	r.game.modules = r.game.modules[1:]
+	r.run(25 * time.Minute)
+	if r.Snapshot().Own["1"] == "" {
+		t.Error("given up too early")
+	}
+}
+
+func TestReadyJobDoesNotMoveItsFinishTime(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.add("2")
+	r.tick()
+	r.game.finish("1")
+	r.control.Excluded = map[string]bool{"1": true}
+	r.run(time.Hour)
+	r.game.modules = r.game.modules[1:]
+	r.after(Tick)
+	if r.Snapshot().Own["1"] != "" {
+		t.Error("a job that ended an hour ago has no window")
+	}
+}
+
+func TestClockSetBackMovesTheWindow(t *testing.T) {
+	r, _ := vanished(t)
+	r.after(Tick)
+	r.clock.now = r.clock.now.Add(-24 * time.Hour)
+	r.run(35 * time.Minute)
+	if r.Snapshot().Own["3"] != "" {
+		t.Error("the window has moved with the clock")
+	}
+}
+
+// The plan of the time when the job was given up does not know that it is back.
+func TestJobThatComesBackIsTakenOffThePlan(t *testing.T) {
+	r, all := vanished(t)
+	all[1].online = false // Nobody can start the work that is planned again.
+	r.run(32 * time.Minute)
+	if len(r.steps) != 1 || r.steps[0].ModuleID != "2" || r.steps[0].left != 5 {
+		t.Fatalf("%+v", r.openSteps())
+	}
+	r.asked = r.clock.now
+	r.game.modules, all[1].online = all, true
+	r.next(Tick)
+	r.run(TReplan)
+	r.wantCalls("start_job", 1)
+}

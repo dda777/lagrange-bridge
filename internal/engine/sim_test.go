@@ -44,11 +44,13 @@ type simJob struct {
 	pilot      bool      // not started by the engine
 	sent       time.Time // when the engine asked for it
 	givenUp    bool
+	excused    bool // the engine may have its work done again
 }
 
 type simModule struct {
 	id     string
 	job    *simJob
+	hidden time.Time // not listed until then
 	awayAt time.Time // when the engine last was not running, or not allowed here
 }
 
@@ -62,6 +64,7 @@ type simLate struct {
 type simStats struct {
 	starts, lostRun, lostNever, lateRun, lostCollects, refusals, busy  int
 	crashes, restarts, jumps, outages, pilotJobs, orphans, ticks, done int
+	vanished, gone, forfeited                                          int
 }
 
 type sim struct {
@@ -87,6 +90,7 @@ type sim struct {
 	want, need map[string]int // of the goal
 	spent      map[string]int // runs of the engine's starts, for the goal
 	givenUp    map[string]int // of them, those the engine cannot know about
+	lost       map[string]int // runs in modules that went away, to be done again
 	acted      time.Time      // when the last action ended
 }
 
@@ -121,8 +125,8 @@ func (s *sim) execute(m *simModule, recipe string, runs int, sent time.Time) str
 	s.jobs++
 	m.job = &simJob{id: fmt.Sprint(5000 + s.jobs), recipe: recipe, runs: runs, end: s.time.Add(s.between(5, 600)), mine: true, sent: sent}
 	s.spent[recipe] += runs
-	if s.spent[recipe] > s.need[recipe] && !s.mode.greedy {
-		s.fatalf("%d runs of %s started, the goal needed %d", s.spent[recipe], recipe, s.need[recipe])
+	if need := s.need[recipe] + s.lost[recipe]; s.spent[recipe] > need && !s.mode.greedy {
+		s.fatalf("%d runs of %s started, the goal needed %d", s.spent[recipe], recipe, need)
 	}
 	return m.job.id
 }
@@ -141,6 +145,8 @@ func (s *sim) pass(d time.Duration) {
 		return true
 	})
 }
+
+func (s *sim) hidden(m *simModule) bool { return m.hidden.After(s.time) }
 
 func (s *sim) jobJSON(j *simJob) string {
 	if j == nil {
@@ -184,6 +190,9 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 	case "list_industry":
 		var rows []string
 		for _, m := range s.modules {
+			if s.hidden(m) {
+				continue
+			}
 			rows = append(rows, fmt.Sprintf(`{"module_id":%s,"name":"Printer","online":%v,"job":%s}`, m.id, !s.chance(0.01), s.jobJSON(m.job)))
 		}
 		return `{"modules":[` + strings.Join(rows, ",") + `]}`, nil
@@ -218,6 +227,9 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 
 func (s *sim) start(id, recipe string, runs int, withItems bool) (string, error) {
 	m := s.module(id)
+	if s.hidden(m) {
+		return gameError("unknown_module", ""), nil
+	}
 	s.stats.starts++
 	if m.job != nil {
 		s.stats.busy++
@@ -377,6 +389,7 @@ func (s *sim) tick() (reached bool) {
 	s.stats.ticks++
 	reached, _ = s.engine.Tick(context.Background())
 	s.checkOwn()
+	s.checkHidden()
 	state := s.engine.Snapshot()
 	for _, recipe := range simRecipes {
 		if known := s.spent[recipe] - s.givenUp[recipe]; known > state.Budget[recipe] {
@@ -420,7 +433,22 @@ func (s *sim) disturb() {
 		s.pass(s.between(20, 4000))
 		s.boot()
 	}
+	away := 0
 	for _, m := range s.modules {
+		if s.hidden(m) {
+			away++
+		}
+	}
+	for _, m := range s.modules {
+		if !s.hidden(m) && away < 2 && s.chance(0.001) {
+			away++
+			s.stats.vanished++
+			m.hidden = s.time.Add(s.between(5, 2*3600))
+			if s.rnd.Intn(4) == 0 {
+				s.stats.gone++
+				m.hidden = s.time.Add(100 * 365 * 24 * time.Hour)
+			}
+		}
 		if s.control.State != StateRunning || s.control.Excluded[m.id] {
 			m.awayAt = s.time
 		}
@@ -440,13 +468,14 @@ func (s *sim) disturb() {
 }
 
 // checkOwn fails if the engine does not know its own job in a reading although it
-// had been running, and allowed in the module, since the start.
+// had been running, and allowed in the module, since the start. A lost start in a
+// module that went away is excused.
 func (s *sim) checkOwn() {
 	for _, m := range s.modules {
 		if m.job == nil || m.job.pilot || m.job.givenUp || s.engine.seen[m.id].ID != m.job.id || s.engine.own[m.id] == m.job.id {
 			continue
 		}
-		if m.awayAt.Before(m.job.sent) {
+		if m.awayAt.Before(m.job.sent) && !m.job.excused {
 			s.fatalf("job %+v in module %s was given up", *m.job, m.id)
 		}
 		m.job.givenUp = true
@@ -454,11 +483,40 @@ func (s *sim) checkOwn() {
 	}
 }
 
+// checkHidden fails if the engine forgets its job in a module that is not listed
+// before half an hour after its end. Afterwards, or if the start was lost and
+// nobody can know of the job, its work may be done again.
+func (s *sim) checkHidden() {
+	for _, m := range s.modules {
+		if !s.hidden(m) || m.job == nil || m.job.pilot || m.job.excused {
+			continue
+		}
+		known, ok := s.engine.jobs[m.id]
+		if ok = ok && known.JobID == m.job.id; ok && !known.GivenUp {
+			continue
+		}
+		// The finish time is saved to the minute.
+		if ok && s.time.Sub(m.job.end) < vanishedFor-dueDrift {
+			s.fatalf("job %+v in the hidden module %s was given up too early: %+v", *m.job, m.id, known)
+		}
+		if !ok && s.engine.own[m.id] == m.job.id {
+			s.fatalf("job %+v in the hidden module %s is not kept", *m.job, m.id)
+		}
+		m.job.excused = true
+		if !ok && !m.job.givenUp {
+			m.job.givenUp = true
+			s.givenUp[m.job.recipe] += m.job.runs
+		}
+		s.stats.forfeited++
+		s.lost[m.job.recipe] += m.job.runs
+	}
+}
+
 // rescue is the pilot collecting a job of the engine that the engine has given
 // up. It must have told so.
 func (s *sim) rescue() {
 	for _, m := range s.modules {
-		if m.job == nil || m.job.pilot || s.time.Sub(m.job.end) < time.Hour {
+		if m.job == nil || m.job.pilot || s.hidden(m) || s.time.Sub(m.job.end) < time.Hour {
 			continue
 		}
 		if !slices.ContainsFunc(s.feed, func(d Decision) bool { return d.Kind == ForeignJob && d.ModuleID == m.id }) {
@@ -471,13 +529,14 @@ func (s *sim) rescue() {
 }
 
 func (s *sim) goal(n int) {
-	s.need, s.spent, s.givenUp = map[string]int{}, map[string]int{}, map[string]int{}
+	s.need, s.spent, s.givenUp, s.lost = map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	for _, recipe := range simRecipes {
 		s.want[recipe] += simRuns
 		s.need[recipe] = max(0, s.want[recipe]-s.cargo[recipe])
 	}
 	for _, m := range s.modules {
-		if m.job != nil {
+		// The planner stops counting on a job of the pilot whose module goes away.
+		if m.job != nil && !m.job.excused && !m.job.pilot {
 			s.need[m.job.recipe] = max(0, s.need[m.job.recipe]-m.job.runs)
 		}
 	}
@@ -492,6 +551,10 @@ func (s *sim) goal(n int) {
 		s.disturb()
 		if !s.faulty {
 			s.rescue()
+			// Work that is lost with a module may need more than the budget.
+			if i%500 == 0 {
+				s.control.Resume++
+			}
 		}
 		if s.tick() {
 			s.stats.done++
@@ -522,7 +585,7 @@ func TestSimulation(t *testing.T) {
 			stats := &simStats{}
 			for seed := range int64(simSeeds) {
 				s := &sim{t: t, seed: seed, mode: mode, rnd: rand.New(rand.NewSource(seed)), stats: stats,
-					time: time.Unix(1_700_000_000, 0), control: Control{State: StateRunning},
+					time: time.Unix(1_700_000_000, 0), control: Control{State: StateRunning, Goal: "goal"},
 					modules: []*simModule{{id: "1"}, {id: "2"}, {id: "3"}, {id: "4"}},
 					cargo:   map[string]int{}, want: map[string]int{}}
 				s.boot()

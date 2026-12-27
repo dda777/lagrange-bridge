@@ -44,6 +44,8 @@ type check struct {
 	covered      int
 	maxRuns      int
 	missing      []string
+	outputs      []output
+	runSeconds   float64
 }
 
 // dropUnknown removes the steps of modules that are not there.
@@ -51,6 +53,9 @@ func (e *Engine) dropUnknown(modules []module, stale bool) {
 	e.steps = slices.DeleteFunc(e.steps, func(s *step) bool {
 		if slices.ContainsFunc(modules, func(m module) bool { return m.ID == s.ModuleID }) {
 			return false
+		}
+		if s.left < 1 {
+			return true
 		}
 		e.drop(s, "the module is not among the current ones, the step is dropped")
 		e.replanDue = e.replanDue || stale
@@ -213,6 +218,8 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 			Name    string     `json:"name"`
 			MaxRuns float64    `json:"max_runs"`
 			Covered float64    `json:"runs_covered"`
+			Seconds float64    `json:"run_seconds"`
+			Outputs []output   `json:"outputs_per_run"`
 			Inputs  []struct {
 				Name string  `json:"name"`
 				Per  float64 `json:"per_run"`
@@ -227,7 +234,7 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 		if string(recipe.ID) != s.RecipeID {
 			continue
 		}
-		c := check{at: now, cargoVersion: e.cargoVersion, covered: int(recipe.Covered), maxRuns: max(1, int(recipe.MaxRuns))}
+		c := check{at: now, cargoVersion: e.cargoVersion, covered: int(recipe.Covered), maxRuns: max(1, int(recipe.MaxRuns)), outputs: recipe.Outputs, runSeconds: recipe.Seconds}
 		for _, input := range recipe.Inputs {
 			if input.Have < input.Per {
 				c.missing = append(c.missing, input.Name)
@@ -291,7 +298,9 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		id := string(reply.JobID)
 		e.own[m.ID] = id
 		// It counts as running until the next reading says how long it takes.
-		e.seen[m.ID] = seenJob{Job: observe.Job{ID: id, RecipeID: s.RecipeID, Recipe: s.Name, Runs: d.Runs}, at: now, left: TStuck}
+		job := observe.Job{ID: id, RecipeID: s.RecipeID, Recipe: s.Name, Runs: d.Runs}
+		e.seen[m.ID] = seenJob{Job: job, at: now, left: TStuck}
+		e.expect(m, job, now)
 		e.emit(d)
 		e.unsaved = &d
 		return false
@@ -304,7 +313,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		e.drop(s, "the call was not permitted, the step is dropped")
 		return true
 	case r.outcome == notExecuted, r.reason == "busy":
-		e.settleBusy(m.ID, r.reply)
+		e.settleBusy(m, r.reply, now)
 		return false
 	}
 	e.memos[s.key()] = known
@@ -328,7 +337,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 // settleBusy looks at the job the game named when it refused a start as busy: it
 // may be the one an earlier lost call has started. If none was lost, the pilot
 // or another program has started it.
-func (e *Engine) settleBusy(moduleID string, reply gp.Reply) {
+func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 	var job struct {
 		ID           observe.ID `json:"job_id"`
 		RecipeID     observe.ID `json:"recipe_id"`
@@ -343,11 +352,12 @@ func (e *Engine) settleBusy(moduleID string, reply gp.Reply) {
 	if job.State != jobRunning && job.State != jobReady && job.State != jobPaused {
 		return
 	}
-	if e.own[moduleID] == string(job.ID) {
+	if e.own[m.ID] == string(job.ID) {
 		return // Counted already, only the reading was late.
 	}
-	if a, ok := e.match(moduleID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok && a.Lost {
-		e.confirm(moduleID, a, string(job.ID), job.Recipe, int(job.Runs))
+	if a, ok := e.match(m.ID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok && a.Lost {
+		runs := e.confirm(m.ID, a, string(job.ID), job.Recipe, int(job.Runs))
+		e.expect(m, observe.Job{ID: string(job.ID), RecipeID: a.RecipeID, Recipe: job.Recipe, Runs: runs}, now)
 	}
 }
 
