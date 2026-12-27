@@ -59,7 +59,7 @@ func TestEveryLayerMustHold(t *testing.T) {
 		"mode unknown":            {func(r *rig) { r.gate.site.Mode = "" }, idle, false, false, false},
 		"saved state damaged":     {func(r *rig) { r.gate.Broken = "x" }, idle, false, false, false},
 		"scope denied":            {func(r *rig) { r.gate.deny() }, paused, false, false, false},
-		"plan refused":            {func(r *rig) { r.gate.halt() }, paused, false, false, false},
+		"plan refused":            {func(r *rig) { r.gate.Halt() }, paused, false, false, false},
 		"no goal":                 {func(r *rig) { r.gate.site.Goal = "" }, run, false, false, true},
 		"site silent for 2 min":   {func(r *rig) { r.clock.Advance(SiteSilence) }, run, false, false, true},
 		"site silent for less":    {func(r *rig) { r.clock.Advance(SiteSilence - time.Second) }, run, true, true, true},

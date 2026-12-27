@@ -122,8 +122,8 @@ func (g *Gate) hint() string {
 // deny remembers that the game refused an action for lack of a scope.
 func (g *Gate) deny() { g.denied, g.proven = true, false }
 
-// halt holds until the site's next word: it does not let the engine plan.
-func (g *Gate) halt() { g.halted = true }
+// Halt holds until the site's next word: it does not let the engine work.
+func (g *Gate) Halt() { g.halted = true }
 
 // goalIs takes the goal a plan was made for, which is newer than the last word
 // about production; empty if there is none.

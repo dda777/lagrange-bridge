@@ -73,7 +73,8 @@ func (u *Unit) Status() *Status {
 	return &s
 }
 
-// Local is the engine inside the bridge.
+// Local is an engine of this process: the one inside the bridge, or that of one
+// pilot on the site.
 type Local struct {
 	engine *engine.Engine
 	gate   *Gate
@@ -85,19 +86,33 @@ type Local struct {
 // NewLocal builds the engine around caller. saved is the state of the last run
 // and save stores the next ones.
 func NewLocal(caller *Caller, planner *Planner, feed *Feed, saved engine.State, save func(engine.State) error) *Local {
+	// HoldFor stays 0: a call has ended when gp returns.
+	return newLocal(caller, planner, feed, saved, engine.Config{Persist: save}, caller.Gate.Control)
+}
+
+// NewServer builds the engine of the site, whose calls a bridge executes. config
+// says how long such a call may stay without an outcome. sync runs before the
+// gate is asked: it takes over what the site has said meanwhile.
+func NewServer(caller *Caller, planner *Planner, feed *Feed, saved engine.State, config engine.Config, sync func()) *Local {
+	return newLocal(caller, planner, feed, saved, config, func() engine.Control {
+		sync()
+		return caller.Gate.Control()
+	})
+}
+
+func newLocal(caller *Caller, planner *Planner, feed *Feed, saved engine.State, config engine.Config, control func() engine.Control) *Local {
 	gate := caller.Gate
 	l := &Local{gate: gate, caller: caller, clock: caller.Clock}
 	l.engine = &engine.Engine{
-		GP: caller, Planner: planner, Clock: caller.Clock, Control: gate.Control,
+		GP: caller, Planner: planner, Clock: caller.Clock, Control: control,
 		Emit: func(d engine.Decision) {
 			// Why there is no goal is said by Unit.Report.
-			if d.Kind == engine.NoPlan && gate.verdict().goal == "" {
+			if v := gate.verdict(); d.Kind == engine.NoPlan && v.goal == "" && v.why != "" {
 				return
 			}
 			feed.Add(d)
 		},
-		// HoldFor stays 0: a call has ended when gp returns.
-		Config: engine.Config{Persist: save},
+		Config: config,
 	}
 	if caller.Writer != nil {
 		l.engine.Writer = caller.Writer
@@ -150,6 +165,9 @@ func (l *Local) waiting() string {
 
 // Next is when the engine is to work again.
 func (l *Local) Next() time.Time { return l.next }
+
+// HoldUntil puts off every action, see engine.Engine.HoldUntil.
+func (l *Local) HoldUntil(at time.Time) { l.engine.HoldUntil(at) }
 
 // Hurry has the engine work at once: the pilot changed something.
 func (l *Local) Hurry() { l.next = time.Time{} }

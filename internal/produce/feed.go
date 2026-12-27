@@ -67,6 +67,9 @@ func cut(s string) string {
 	return s
 }
 
+// Hurry lets the next Flush send at once: the program ends.
+func (f *Feed) Hurry() { f.next = time.Time{} }
+
 // Flush sends one batch if it is time. The rest and what the site could not take
 // now stay queued. A batch with a line the site refuses is sent again line by
 // line, so that only that line is lost.

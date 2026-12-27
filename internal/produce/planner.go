@@ -29,7 +29,7 @@ func (p *Planner) Plan(ctx context.Context, cargo, industry json.RawMessage) (en
 		p.Gate.goalIs("")
 		return engine.Plan{Incomplete: true}, nil
 	case site.StatusOf(err) == http.StatusConflict:
-		p.Gate.halt()
+		p.Gate.Halt()
 		return engine.Plan{}, errHalted
 	case err != nil:
 		return engine.Plan{}, err
