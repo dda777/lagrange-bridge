@@ -83,6 +83,24 @@ does not produce. It prints one line that says whether to add `--engine local`
 or to remove it, and `status` shows the same. Two engines for one character
 could start the same work twice.
 
+To move the engine:
+
+1. Press Pause on the site. While production runs, the site does not let you move
+   it.
+2. Choose the other place on the site.
+3. Restart the bridge with or without `--engine local`, then start production on
+   the site again.
+
+For 3 minutes after the move no job is started, in either place. The last start of
+the old engine may still be without an answer, and by then the game shows whether
+its job is there. The same happens, for a minute or two, after a call of the site
+brought no answer. Jobs that are ready are still collected.
+
+`status` then says `collecting only: no new jobs for 170 s` and why. The site names
+the time that is left. The bridge counts it down by a clock that setting the time
+of your computer does not change. If you restart the bridge meanwhile, it starts
+nothing until the site has told it again how much is left.
+
 ### Only some modules
 
 `--only 700000000002` limits the bridge to one module. Several ids separated by
@@ -96,6 +114,10 @@ commas limit it to those modules.
   ship), the bridge says so in `status`, in the journal and in the terminal, and
   produces nothing.
 
+Use it with `--engine local`. The engine on the site does not know about `--only`:
+it keeps trying the other modules, the bridge refuses each time, and your one
+module waits longer between jobs.
+
 ### What it does in the game
 
 | Command | When |
@@ -107,7 +129,9 @@ commas limit it to those modules.
 
 The engine in the bridge leaves at least 15 seconds between two actions, because
 the client freezes for a moment on each. It does not touch jobs you started by
-hand, nor modules you excluded on the site.
+hand, nor modules you excluded on the site. The bridge looks at the excluded
+modules once more right before each action, also when the engine on the site asks
+for it.
 
 Each recipe has a budget for the current goal: 1.5 times the runs of the first
 complete plan, plus one.
@@ -160,6 +184,8 @@ The bridge also stops by itself:
 
 - It has not reached the site for 2 minutes. The engine in the bridge then starts
   no new jobs, but still collects its own.
+- The site holds new jobs after the engine was moved, see [Where the engine
+  runs](#where-the-engine-runs).
 - Three calls of one command in a row brought no answer. That command rests for
   10 minutes.
 - The planner on the site is empty. Ready jobs are still collected.
@@ -169,7 +195,8 @@ The bridge also stops by itself:
 - `engine.json` cannot be read. It holds which jobs are the bridge's and what the
   budget has left. Without it the bridge would do work twice, so it does not
   produce until you delete the file yourself. Jobs started before then count as
-  yours: collect them by hand.
+  yours: collect them by hand. `status` and the terminal name the file; the site
+  is only told that it cannot be read.
 - `calls.jsonl` cannot be read. It holds which calls of the site were already
   executed, so no call of the site is executed. Delete the file, wait a minute
   (a call is good for 30 seconds) and start the bridge again.
@@ -238,10 +265,14 @@ With `--produce` more is sent:
   excluded or left out of `--only` are removed, busy ones among them lose their
   name, and jobs of the bridge that this reading does not show are added;
 - with the engine on the site, the game's replies to the calls the site sends,
-  as the game gave them. Among them are the raw cargo and industry too.
+  as the game gave them. Among them are the raw cargo and industry too. Of an error
+  that `ghostprotocol` itself reports, only the short code is sent.
 
-`link` also sends a name for this computer (the hostname unless you pass
-`--name`), the platform and the permissions it asks for.
+`link` also sends a name for this computer (`bridge` unless you pass `--name`), the
+platform and the permissions it asks for.
+
+Folders, your user name and your hostname are not sent.
+[A test](cmd/lagrange-bridge/leak_test.go) looks for them in every kind of request.
 
 Never sent by the bridge on its own: the ship's position, its solar system, its
 ids, the local journal. Without `--produce` nothing but the totals of `list_cargo`
@@ -305,7 +336,8 @@ Start the game and log in. External programs must be allowed in the game
 The production page on the site then shows your modules and jobs. To have jobs
 started for you, see [Letting it run production](#letting-it-run-production).
 
-`link --name <name>` sets the name of this computer shown on the site.
+`link --name <name>` sets the name of this computer shown on the site. Without it
+the name is `bridge`, so pass one if you link more than one computer.
 `link --force` links again when this computer is already linked. The old entry
 stays on the site until you remove it in Settings, under Linked programs. An
 account may have up to 5 programs.
@@ -449,8 +481,24 @@ refuses a public address.
 - The state of each pilot is on the disk before a start is sent
   (`accounts/<id>/engine.json`), so a killed engine does not start a job twice. A
   state that cannot be read stops that pilot's production, and only his.
+- The API names a time in which it wants no new job: after a pilot has moved his
+  engine, or while the outcome of a call is not known. Then nothing is started, and
+  what is ready is still collected.
+- If the API refuses the list of accounts, for example because the secrets differ,
+  the log has an error line every 5 minutes. The health check stays green, as a
+  restart would not help.
 - On SIGTERM nothing new begins, and an action that was sent has 20 seconds to be
   answered.
+
+To stop it for longer, remove `COMPOSE_PROFILES=engine` from `.env` first and then
+stop the container. With the profile still there, the next `docker compose up -d`
+for the site starts it again.
+
+An `engine.json` from a backup does not know the jobs started since. They count as
+foreign, and a start that had no answer yet may be done again. So put it back no
+sooner than 3 minutes after the last start, and look in the game at what is
+running. After going back to an older image, every account stands still if the
+older engine does not know the version of the state, until the newer image is back.
 
 `lagrange-engine` without arguments lists its settings. I measured 1000 made-up
 accounts with short jobs and 100 KB of cargo each: 183 ticks a second, 53 MiB at
