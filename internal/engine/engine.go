@@ -252,6 +252,7 @@ type Engine struct {
 	exhausted map[string]string // the recipes with no runs left, and their names
 	waits     map[string]bool   // of them, those announced by a WaitingPilot
 	rearmed   map[string]bool   // the next plan that has them raises their budget
+	raised    map[string]bool   // their budget is one the pilot has asked for
 	again     map[string]bool   // announced by the last run of the program, and not yet by this one
 
 	// Plan.
@@ -326,6 +327,7 @@ func (e *Engine) init() {
 	e.exhausted = map[string]string{}
 	e.waits = map[string]bool{}
 	e.rearmed = map[string]bool{}
+	e.raised = map[string]bool{}
 	e.again = map[string]bool{}
 	e.lostInRow = map[string]int{}
 	e.stoppedUntil = map[string]time.Time{}

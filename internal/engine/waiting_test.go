@@ -219,6 +219,52 @@ func TestProvisionalBudgetWaitsForThePilot(t *testing.T) {
 	}
 }
 
+// One word of the pilot is worth one budget, counted from the plan that takes it. The first
+// complete plan is no second word.
+func TestOneContinueIsNeverTwoBudgets(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		r := newRig(t, step7(5))
+		r.planner.plan.Incomplete = true
+		r.tick()
+		want := func(when string, runs int) {
+			t.Helper()
+			if restart {
+				r.restart()
+			}
+			r.produce(2 * time.Hour)
+			if n := r.game.runs(); n != runs {
+				t.Errorf("restart %v, %s: %d runs, want %d", restart, when, n, runs)
+			}
+		}
+		want("at first", 9)
+		r.control.Resume++
+		want("after Continue", 18)
+		r.planner.plan.Incomplete = false
+		want("the first complete plan", 18)
+		r.wantOpen(1, "budgetR7")
+		r.control.Resume++
+		want("after another Continue", 27)
+		r.control.Goal = "new"
+		want("a new goal", 36)
+	}
+}
+
+// The other recipes still get their budget from the first complete plan.
+func TestAContinueLeavesTheBudgetOfOthers(t *testing.T) {
+	r := newRig(t, step7(5), recipe8(1))
+	r.game.recipes["8"] = recipe{covered: 0, maxRuns: 50}
+	r.planner.plan.Incomplete = true
+	r.tick()
+	r.produce(time.Hour)
+	r.control.Resume++
+	r.produce(time.Hour)
+	r.planner.plan.Steps, r.planner.plan.Incomplete = []Step{step7(5), recipe8(10)}, false
+	r.produce(time.Hour)
+	if s := r.Snapshot(); s.Budget["7"] != 18 || s.Budget["8"] != 16 {
+		t.Errorf("%+v", s.Budget)
+	}
+}
+
 // The first complete plan sets the real budget, and that ends the stop too.
 func TestACompletePlanEndsAProvisionalStop(t *testing.T) {
 	r := newRig(t, step7(5))

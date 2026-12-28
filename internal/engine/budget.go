@@ -18,7 +18,8 @@ const (
 //
 // If the pilot asks to go on when the budget of a recipe is used up, the next plan with
 // that recipe may start its runs in full once more, whether it is complete or not:
-// a queue that lacks some material may lack it for days.
+// a queue that lacks some material may lack it for days. That is once for each word of the
+// pilot: the first complete plan does not raise such a budget again.
 func (e *Engine) setBudget() {
 	factor, slack := e.Config.BudgetFactor, e.Config.BudgetSlack
 	if factor <= 0 {
@@ -40,13 +41,14 @@ func (e *Engine) setBudget() {
 	for id, runs := range planned {
 		old, ok := e.budget[id]
 		more := e.rearmed[id]
-		if ok && !final && !more {
+		if ok && !more && (!final || e.raised[id]) {
 			continue
 		}
 		// The plan holds what is left to do, without the runs started already.
 		e.budget[id] = e.started[id] + int(math.Ceil(float64(runs)*factor)) + slack
 		if more {
 			e.budget[id] = max(old, e.budget[id])
+			e.raised[id] = true
 		}
 		delete(e.rearmed, id)
 		e.unspend(id)
@@ -121,5 +123,6 @@ func (e *Engine) clearBudget() {
 	clear(e.budget)
 	clear(e.spent)
 	clear(e.rearmed)
+	clear(e.raised)
 	e.budgetSet = false
 }
