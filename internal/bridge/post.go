@@ -86,11 +86,15 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 	if s.Cargo != nil || s.CargoDropped {
 		l.forgetCargo()
 	}
+	if err != nil {
+		l.nearbyPosted(s, nil)
+	}
 	switch {
 	case ctx.Err() != nil:
 		return nil
 	case err == nil:
 		l.sent(s)
+		l.nearbyPosted(s, &reply)
 		if s.Cargo != nil {
 			l.ackedCargo, l.ackedAt = sha256.Sum256(s.Cargo), l.lastPost
 			l.refusedCargoAt = time.Time{}
@@ -107,6 +111,8 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		l.status.LastPostAt = &at
 		l.setSite("ok", "")
 		return nil
+	case (errors.Is(err, site.ErrTooLarge) || status(err) == http.StatusBadRequest) && l.nearbyRefused(s, err):
+		// The rest goes out with the next snapshot.
 	case errors.Is(err, site.ErrTooLarge):
 		if s.Cargo != nil {
 			l.cargoRefused = len(s.Cargo)

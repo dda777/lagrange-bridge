@@ -75,7 +75,7 @@ func (c *remoteCaller) hold(at time.Time) {
 }
 
 func (c *remoteCaller) Call(ctx context.Context, command string, args map[string]json.RawMessage) (gp.Reply, error) {
-	if err := allow.Check(command, args, true); err != nil {
+	if err := allow.Check(command, args, allow.Produce); err != nil {
 		return gp.Reply{}, err
 	}
 	if c.stopping.Err() != nil {

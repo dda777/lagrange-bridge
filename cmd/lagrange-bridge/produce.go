@@ -26,6 +26,7 @@ var clock wallclock.Clock = wallclock.System{}
 // runOptions is what the pilot allows this run to do in the game.
 type runOptions struct {
 	produce bool
+	loot    bool
 	engine  string
 	only    []string
 }
@@ -33,12 +34,13 @@ type runOptions struct {
 func runFlags(args []string, stderr io.Writer) (runOptions, error) {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	produceOn := flags.Bool("produce", false, "allow starting and collecting production jobs in the game")
+	lootOn := flags.Bool("loot", false, "read what lies near the ship and pick up what the pilot clicks on the site")
 	engine := flags.String("engine", site.ModeServer, "where the engine runs: server (on the site) or local (in this bridge)")
 	only := flags.String("only", "", "act only in these modules: ids separated by commas")
 	if err := noArgs(flags, args, stderr); err != nil {
 		return runOptions{}, err
 	}
-	o := runOptions{produce: *produceOn, engine: *engine}
+	o := runOptions{produce: *produceOn, loot: *lootOn, engine: *engine}
 	if o.engine != site.ModeServer && o.engine != site.ModeLocal {
 		return o, fmt.Errorf("--engine is server or local, not %q", o.engine)
 	}
@@ -58,12 +60,13 @@ func runFlags(args []string, stderr io.Writer) (runOptions, error) {
 }
 
 // setUpProduction gives the loop its way to the game, exec, for its own readings
-// and for what may act. Without --produce nothing may: the gate stays shut and
-// calls of the site are refused.
+// and for what may act. Without --produce and --loot nothing may: the gate stays
+// shut and calls of the site are refused.
 func setUpProduction(loop *bridge.Loop, o runOptions, dir string, exec gp.Exec, client *site.Client, source *auth.Source, j *journal.Journal) error {
+	exec.Look = o.loot
 	loop.Clock, loop.GP = clock, exec
-	exec.Produce = o.produce // Not for the readings, which have their copy.
-	gate := &produce.Gate{Local: o.produce, Engine: o.engine, Only: o.only, Scope: source.Scope, Clock: clock}
+	exec.Produce, exec.Loot = o.produce, o.loot // Not for the readings, which have their copy.
+	gate := &produce.Gate{Local: o.produce, Loot: o.loot, Engine: o.engine, Only: o.only, Scope: source.Scope, Clock: clock}
 	caller := &produce.Caller{Game: exec, Gate: gate, Clock: clock}
 	feed := &produce.Feed{Clock: clock, Post: func(ctx context.Context, decisions []site.Decision) (int, error) {
 		var reply site.DecisionsReply
@@ -75,7 +78,7 @@ func setUpProduction(loop *bridge.Loop, o runOptions, dir string, exec gp.Exec, 
 	}}
 	loop.Produce = &produce.Unit{Gate: gate, Feed: feed, Caller: caller}
 	loop.Calls = &remote.Calls{
-		Game: caller, Produce: o.produce, Allowed: gate.Serve, Store: remote.NewFileStore(dir), Clock: clock, Record: j.Record,
+		Game: caller, Produce: o.produce, Loot: o.loot, Allowed: gate.Serve, Store: remote.NewFileStore(dir), Clock: clock, Record: j.Record,
 		Post: func(ctx context.Context, id string, r site.CallResult) error {
 			return site.WithToken(ctx, source, func(token string) error { return client.PostResult(ctx, token, id, r) })
 		},
@@ -123,6 +126,9 @@ func showProduction(stdout io.Writer, s *produce.Status) {
 	}
 	for _, waiting := range s.Waiting {
 		line("the site says", waiting)
+	}
+	if s.PickUp != "" {
+		line("picking up", s.PickUp)
 	}
 	if s.Last != nil {
 		line("last decision", s.Last.At.Local().Format(time.DateTime)+" "+s.Last.Text)

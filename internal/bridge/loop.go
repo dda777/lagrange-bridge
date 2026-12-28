@@ -30,7 +30,14 @@ const (
 	blockedFor   = 5 * time.Minute
 	pipeFirst    = 30 * time.Second
 	pipeMax      = 120 * time.Second
-	wakeAtLeast  = 30 * time.Second
+	// The client may freeze over an action of its own accord, and then the action
+	// and the reading after it get no answer. It comes back soon: the reading waits
+	// settleFor, and the first pause if it fails is pipeAfterAction, provided that
+	// the action was not longer than stalledFor ago.
+	settleFor       = 5 * time.Second
+	pipeAfterAction = 10 * time.Second
+	stalledFor      = time.Minute
+	wakeAtLeast     = 30 * time.Second
 	// fullCargoEvery is how often unchanged cargo is sent whole anyway.
 	fullCargoEvery = 10 * time.Minute
 	restartFirst   = time.Second
@@ -148,7 +155,10 @@ type Loop struct {
 	refusedCargoAt time.Time
 	// cargoNotes are the latest notes about the cargo, by kind.
 	cargoNotes [cargoNoteKinds]string
+	around     around
 	queue      []site.Event
+	// stalled is when an action last brought no answer, until the pause after it.
+	stalled time.Time
 	// engineRead is when the engine last read the industry.
 	engineRead time.Time
 
@@ -273,6 +283,9 @@ func (l *Loop) Abort(err error) { l.stopped(err) }
 func (l *Loop) polled() {
 	if l.now().Sub(l.cargoRead) >= pollCargoAge {
 		l.cargoRead = time.Time{}
+	}
+	if l.now().Sub(l.around.read) >= pollCargoAge {
+		l.around.read = time.Time{}
 	}
 	l.hurry()
 }

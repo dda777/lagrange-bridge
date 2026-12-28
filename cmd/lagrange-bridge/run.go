@@ -157,6 +157,9 @@ func runBridge(ctx context.Context, args []string, stdout, stderr io.Writer) (er
 	if options.produce {
 		logger.Print("It may start and collect production jobs. To stop that, press Pause on the site or Ctrl+C here.")
 	}
+	if options.loot {
+		logger.Print("It reads what lies near your ship and picks up what you click on the site.")
+	}
 	started = true
 	return loop.Run(ctx)
 }
@@ -164,6 +167,7 @@ func runBridge(ctx context.Context, args []string, stdout, stderr io.Writer) (er
 func pair(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("pair", flag.ContinueOnError)
 	produce := flags.Bool("produce", false, "also ask to run production jobs and move cargo")
+	loot := flags.Bool("loot", false, "also ask to pick up objects near the ship")
 	if err := noArgs(flags, args, stderr); err != nil {
 		return err
 	}
@@ -176,7 +180,7 @@ func pair(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout, "Click Allow in the game window.")
-	return exec.Pair(ctx, *produce, stdout, stderr)
+	return exec.Pair(ctx, *produce, *loot, stdout, stderr)
 }
 
 func showStatus(args []string, stdout, stderr io.Writer) error {

@@ -80,10 +80,12 @@ func TestEventsNotStarted(t *testing.T) {
 }
 
 func TestPairUsesFixedArguments(t *testing.T) {
-	for produce, scopes := range map[bool]string{false: "observe", true: "observe,industry,cargo"} {
+	for on, scopes := range map[[2]bool]string{
+		{false, false}: "observe", {true, false}: "observe,industry,cargo", {false, true}: "observe,cargo", {true, true}: "observe,industry,cargo",
+	} {
 		f := newFake(t, map[string]string{"GP_STDOUT": "click Allow\n"})
 		var out strings.Builder
-		if err := f.exec().Pair(context.Background(), produce, &out, io.Discard); err != nil {
+		if err := f.exec().Pair(context.Background(), on[0], on[1], &out, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 		if argv := f.argv(); !slices.Equal(argv, []string{"--program Lagrange pair --scopes " + scopes}) {
@@ -94,7 +96,7 @@ func TestPairUsesFixedArguments(t *testing.T) {
 		}
 	}
 	f := newFake(t, map[string]string{"GP_EXIT": "2"})
-	if err := f.exec().Pair(context.Background(), false, io.Discard, os.Stderr); err == nil {
+	if err := f.exec().Pair(context.Background(), false, false, io.Discard, os.Stderr); err == nil {
 		t.Error("exit status ignored")
 	}
 }

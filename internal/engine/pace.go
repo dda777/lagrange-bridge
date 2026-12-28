@@ -62,7 +62,7 @@ func (e *Engine) call(ctx context.Context, command string, args map[string]json.
 		return result{outcome: notExecuted, reason: "cancelled"}
 	}
 	var reply gp.Reply
-	err := allow.Check(command, args, true)
+	err := allow.Check(command, args, allow.Produce)
 	if err == nil {
 		reply, err = e.GP.Call(ctx, command, args)
 	}

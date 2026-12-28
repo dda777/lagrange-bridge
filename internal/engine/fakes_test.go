@@ -72,7 +72,7 @@ func job(id, recipeID, state string, runs int, mine bool) string {
 
 func (g *game) Call(_ context.Context, command string, args map[string]json.RawMessage) (gp.Reply, error) {
 	g.t.Helper()
-	if err := allow.Check(command, args, true); err != nil {
+	if err := allow.Check(command, args, allow.Produce); err != nil {
 		g.t.Errorf("a call the allow list refuses: %v", err)
 		return gp.Reply{}, err
 	}

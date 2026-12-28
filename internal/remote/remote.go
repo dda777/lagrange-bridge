@@ -19,6 +19,7 @@ import (
 
 	"github.com/dda777/lagrange-bridge/internal/allow"
 	"github.com/dda777/lagrange-bridge/internal/gp"
+	"github.com/dda777/lagrange-bridge/internal/nearby"
 	"github.com/dda777/lagrange-bridge/internal/site"
 	"github.com/dda777/lagrange-bridge/internal/wallclock"
 )
@@ -77,10 +78,13 @@ type Call struct {
 	expires time.Time
 }
 
-// Produces tells whether the call is one that acts in the game.
-func (c Call) Produces() bool {
+// Acts tells whether the call is one that changes something in the game.
+func (c Call) Acts() bool { return allow.Acts(c.command) }
+
+// PicksUp tells whether the call is about something in space.
+func (c Call) PicksUp() bool {
 	class, _ := allow.ClassOf(c.command)
-	return class == allow.Produce
+	return class == allow.Look || class == allow.Loot
 }
 
 // known is a call in memory: not executed yet while result is nil.
@@ -98,6 +102,8 @@ type Calls struct {
 	// Produce is the pilot's local switch: without it no production command
 	// passes the allow list.
 	Produce bool
+	// Loot is the other local switch, for what lies in space.
+	Loot bool
 	// Allowed gives a reason not to execute a command now. gp.ByPilot tells it
 	// whose the call is.
 	Allowed func(ctx context.Context, command string, args map[string]json.RawMessage) error
@@ -210,11 +216,22 @@ func (c *Calls) Accept(e site.ServerEvent) {
 // Pending gives the calls to hand to Execute, one after the other.
 func (c *Calls) Pending() <-chan Call { return c.pending }
 
-// Execute carries out one call, or says why not. It is called by the goroutine
+func (c *Calls) on() (classes []allow.Class) {
+	if c.Produce {
+		classes = append(classes, allow.Produce)
+	}
+	if c.Loot {
+		classes = append(classes, allow.Look, allow.Loot)
+	}
+	return classes
+}
+
+// Execute carries out one call, or says why not. stalled: it was to change
+// something and the game did not answer. It is called by the goroutine
 // that owns the game, so nothing else calls the game meanwhile.
-func (c *Calls) Execute(ctx context.Context, next Call) {
+func (c *Calls) Execute(ctx context.Context, next Call) (stalled bool) {
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	source := Source
 	if next.origin == originPilot {
@@ -223,9 +240,9 @@ func (c *Calls) Execute(ctx context.Context, next Call) {
 	ctx = gp.WithSource(ctx, source)
 	if c.expired(next) {
 		c.refuse(ctx, next, site.ResultExpired, "it came too late")
-		return
+		return false
 	}
-	err := allow.Check(next.command, next.args, c.Produce)
+	err := allow.Check(next.command, next.args, c.on()...)
 	if err == nil && next.badArgs {
 		err = allow.ErrBadArgument
 	}
@@ -237,21 +254,21 @@ func (c *Calls) Execute(ctx context.Context, next Call) {
 	}
 	if err != nil {
 		c.refuse(ctx, next, site.ResultNotAllowed, err.Error())
-		return
+		return false
 	}
 	entry := Entry{ID: next.id, Command: next.command, At: c.Clock.Now()}
 	if c.broken != "" || c.Store.Save(entry) != nil {
 		c.refuse(ctx, next, site.ResultNotSent, "the bridge cannot keep the list of executed calls")
-		return
+		return false
 	}
 	// Writing may have taken its time.
 	if c.expired(next) {
 		c.refuse(ctx, next, site.ResultExpired, "it came too late")
 		c.save(entry, site.CallResult{Kind: site.ResultExpired})
-		return
+		return false
 	}
 	call := ctx
-	if next.Produces() {
+	if next.Acts() {
 		var cancel context.CancelFunc
 		call, cancel = context.WithTimeout(ctx, actionWithin)
 		defer cancel()
@@ -264,6 +281,9 @@ func (c *Calls) Execute(ctx context.Context, next Call) {
 		return nil
 	})
 	r := resultOf(c.Game.Call(call, next.command, next.args))
+	if next.PicksUp() {
+		r = withoutTexts(next.command, r)
+	}
 	if r.Kind == site.ResultExpired && c.Record != nil {
 		c.Record(gp.Refusal(ctx, c.Clock.Now(), next.command, next.args, r.Kind+": "+r.Reason))
 	}
@@ -271,6 +291,17 @@ func (c *Calls) Execute(ctx context.Context, next Call) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.settle(next.id, r)
+	return next.Acts() && r.Kind == site.ResultPipe
+}
+
+// withoutTexts reduces what the game said about something in space to codes and
+// numbers: its reply may name other pilots.
+func withoutTexts(command string, r site.CallResult) site.CallResult {
+	switch r.Kind {
+	case site.ResultOK, site.ResultGame:
+		r.Reason, r.Reply = nearby.Reason(r.Reason), nearby.Result(command, r.Reply)
+	}
+	return r
 }
 
 func (c *Calls) save(e Entry, r site.CallResult) {

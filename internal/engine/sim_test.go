@@ -588,7 +588,7 @@ func (s *sim) jobJSON(j *simJob) string {
 }
 
 func (s *sim) Call(_ context.Context, command string, args map[string]json.RawMessage) (gp.Reply, error) {
-	if err := allow.Check(command, args, true); err != nil {
+	if err := allow.Check(command, args, allow.Produce); err != nil {
 		s.fatalf("the allow list refuses %s: %v", command, err)
 	}
 	s.checkRate(command)

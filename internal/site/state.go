@@ -27,15 +27,28 @@ type Snapshot struct {
 	CargoAt    *int64          `json:"cargoAt"`
 	// CargoSame means the cargo read at CargoAt is what the site already has,
 	// so Cargo is nil.
-	CargoSame    bool    `json:"cargoSame,omitempty"`
-	CargoDropped bool    `json:"cargoDropped,omitempty"`
-	Events       []Event `json:"events"`
+	CargoSame    bool `json:"cargoSame,omitempty"`
+	CargoDropped bool `json:"cargoDropped,omitempty"`
+	// Nearby is what lies in space around the ship, or nil. It goes out only to a
+	// site that has said it takes it, see Reply.
+	Nearby *Nearby `json:"nearby,omitempty"`
+	Events []Event `json:"events"`
+}
+
+// Nearby holds objects that can be picked up, read at At. Same means they are
+// those the site already has, so there are no Items.
+type Nearby struct {
+	At    int64           `json:"at"`
+	Items json.RawMessage `json:"items,omitempty"`
+	Same  bool            `json:"same,omitempty"`
 }
 
 type Bridge struct {
 	Version  string `json:"version"`
 	Platform string `json:"platform"`
 	Engine   string `json:"engine"`
+	// Loot: things may be picked up through this bridge (--loot).
+	Loot bool `json:"loot,omitempty"`
 }
 
 // Ship is all that is told about the ship: no position and no ids.
@@ -63,6 +76,10 @@ type Reply struct {
 	NeedCargo bool `json:"needCargo"`
 	// CargoSpace: the site takes the room in the cargo along with its totals.
 	CargoSpace bool `json:"cargoSpace"`
+	// Nearby: the site takes Snapshot.Nearby and Bridge.Loot; NeedNearby asks for
+	// the list in the next snapshot.
+	Nearby     bool `json:"nearby"`
+	NeedNearby bool `json:"needNearby"`
 	// Production is what the pilot has set on the site, or nil if the site did
 	// not say or said it in a form that is not understood.
 	Production *Production `json:"-"`

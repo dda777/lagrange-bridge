@@ -7,7 +7,9 @@ on <https://lagrange.social/production/process>.
 
 By default it only reads. Started with `run --produce`, it can also start and
 collect production jobs for you, see [Letting it run
-production](#letting-it-run-production).
+production](#letting-it-run-production). Started with `run --loot`, it shows what
+lies near your ship and picks up what you click, see [Picking up from
+space](#picking-up-from-space).
 
 Status: early version, no binary releases yet (install from source).
 
@@ -24,6 +26,10 @@ change something, all of them about production: `start_job`, `collect_output`,
 your cargo. What has to hold before one of them is sent is described in [Letting
 it run production](#letting-it-run-production).
 
+Started as `lagrange-bridge run --loot`, it can send four commands about things in
+space: `list_nearby` and `list_container` read, `take` and `loot` pick up. `--loot`
+and `--produce` are separate switches. Neither turns on the other's commands.
+
 The allow list compiled into the program
 ([internal/allow/allow.go](internal/allow/allow.go)) also permits these read
 commands: `list_recipes`, `list_modules`, `list_sections`, `list_storage`,
@@ -38,7 +44,7 @@ The other ways the bridge starts `ghostprotocol`:
   `--groups industry,messages`, the two groups those events belong to
   ([internal/allow/events.go](internal/allow/events.go));
 - `pair --scopes observe`, when you run `lagrange-bridge pair`
-  (`observe,industry,cargo` with `--produce`);
+  (`observe,industry,cargo` with `--produce`, `observe,cargo` with `--loot` alone);
 - `control status`, `control claim --seconds 90` and `control release`, only
   with `--produce --engine local`
   ([internal/allow/control.go](internal/allow/control.go)). The bridge asks
@@ -77,7 +83,7 @@ One click is one `collect_output` for that module.
 The button needs the first three things of the list above and not the fourth: it
 works while production is off or paused, wherever the engine runs, and in modules
 you told the engine to leave alone. `--only` still counts. A call made by a click
-can carry no other command, the bridge refuses it.
+can carry no other command of production, the bridge refuses it.
 
 If your cargo has too little room, the game refuses, and the product stays in the
 module. The page shows how much room it needs and how much is free, before the
@@ -235,6 +241,73 @@ can be reached. A pause you pressed yourself is not a line in the feed.
 - I have tested all of this against a stand-in for `ghostprotocol`, not against
   the live game. That goes for the `control` commands above all.
 
+## Picking up from space
+
+The production page can show what lies near your ship: chunks of ore, wrecks and
+containers, with the distance. Within 2.5 km each has a button. One click is one
+`take` (ore) or one `loot` (everything in a wreck or container) in the game. For
+wrecks and containers there is a second button that reads what is inside with
+`list_container` and takes nothing.
+
+To turn it on:
+
+1. The game: `lagrange-bridge pair --loot`, then click Allow. It asks for the scopes
+   `observe,cargo`.
+2. The link: `lagrange-bridge link --loot` (add `--force` if this computer is linked
+   already). It asks the site for `bridge:loot`.
+3. This computer: `lagrange-bridge run --loot`.
+
+If you also want production, give both flags to all three commands, for example
+`lagrange-bridge run --produce --loot`. Linking again with only one of them takes
+the other right away.
+
+About the pairing you should know this: if you paired with `--produce` before, the
+game already permits the bridge to take and loot, because `collect_output` and
+`take` need the same `cargo` scope there. The game does not tell the two apart. What
+keeps a bridge without `--loot` from picking things up is this program, its
+[allow list](internal/allow/allow.go) and [gate](internal/produce/loot.go), and the
+separate `bridge:loot` right of the link on the site.
+
+### What the site gets of it
+
+Every 30 seconds the bridge asks the game for celestials, entities and asteroids
+within 10 km. Ships are a category of their own, and it does not ask for that one.
+Of the reply it keeps the chunks of ore left by mining (groups named like
+"Carbonaceous Regoliths"), wrecks, and the containers of the group "Spawn
+Container". Whole asteroids, debris you still have to cut, and anything already
+emptied are left out.
+
+For each object five things are sent: its id, the type id, the name of the type, the
+kind and the distance rounded up to 10 m. The game also gives the owner, the
+owner's name and the name of the object, and a wreck is often named after somebody's
+ship. Those are dropped on your computer
+([internal/nearby/nearby.go](internal/nearby/nearby.go)), and
+[a test](internal/bridge/nearby_test.go) looks for them in everything that is sent.
+At most 100 objects go out, and only when the list has changed.
+
+Of the game's answer to a click the site gets codes and numbers: whether it went
+through, whether the hold is full, whether the game is asking you something, how many
+stacks arrived. From `list_container` it gets the type, quantity and volume of each
+stack.
+
+### What it will not do
+
+- Pick anything up without your click. The engine has no way to do it, here or on
+  the site.
+- Take something it has not seen itself. The object has to be in the bridge's own
+  latest reading, not older than 90 seconds, and within 2.5 km there.
+- Answer the game. If the hold is overloaded, the game may open a window. The site
+  tells you if the game says so in its answer, and you close the window in the game.
+- Fly to an object, or throw anything out of the hold.
+
+`take` answers before the harpoon has pulled the object in, so its answer does not say
+whether the object fitted. Look at the next list: if the object is still there, check
+the game for a message.
+
+I have not seen the live game answer `loot` or `list_container` yet. The bridge reads
+those answers as the game's own catalogue describes them. If it does not recognise
+the contents of a container, the site says so.
+
 ## What leaves your computer
 
 A snapshot of your production holds:
@@ -256,7 +329,9 @@ A snapshot of your production holds:
   module name, a recipe name and a number of runs, or the time of the shutdown
   and the seconds left;
 - the bridge version, your platform (for example `linux/amd64`), whether the
-  game is running, and the times of the readings.
+  game is running, and the times of the readings;
+- with `--loot`, that it is on and what lies near your ship, see [What the site gets
+  of it](#what-the-site-gets-of-it).
 
 The cargo totals are sent when they change. In between, a snapshot only says
 that the cargo is the same, with the time it was last read. The totals also go
@@ -270,7 +345,7 @@ cannot be read, the last reading is sent again with the time it was made. While
 the game is closed, a snapshot holds only the version, the platform, "closed"
 and any events still waiting. The bridge also holds a stream open, on which the
 site asks for a fresh snapshot, says that the link was removed or, with
-`--produce`, sends a call for the game.
+`--produce` or `--loot`, sends a call for the game.
 
 With `--produce` more is sent:
 
@@ -399,7 +474,7 @@ The unit restarts the bridge after 10 seconds, except on exit codes 2 and 3:
 
 - `lagrange-bridge status` shows whether the site and the game are reached, when
   the last snapshot was sent and the last error. It also shows the four things
-  that let the bridge produce, what the engine does, what the site says waits
+  that let the bridge produce, whether it may pick things up, what the engine does, what the site says waits
   for you and the engine's last decision.
 - `lagrange-bridge log [-n 50]` prints the latest lines of the journal.
 - `lagrange-bridge version` prints the version (`dev` for a build from source).
@@ -463,9 +538,13 @@ turns. It makes at most one action every 15 seconds.
 With the engine on the site, the calls it sends come on top of the bridge's own
 6 a minute. The site sends one at a time.
 
+With `--loot` two `list_nearby` a minute are added, and one more after each pick-up.
+
 While the game is closed, it runs only `ghostprotocol list`, every 15 seconds.
 If the client does not answer, the bridge leaves it alone for 30, then 60, then
-120 seconds. If the game needs you (not paired, a missing permission, versions
+120 seconds. The client can freeze while it collects a job, and then the collect
+itself gets no answer. After that the bridge waits 5 seconds, reads the modules to
+see what happened, and tries once more 10 seconds later if that fails. If the game needs you (not paired, a missing permission, versions
 that do not match), it waits 5 minutes. A failed call is never retried within
 the same cycle.
 

@@ -48,7 +48,7 @@ func (e Exec) Control(ctx context.Context, subcommand, controller string) (reply
 
 type controllerKey struct{}
 
-// WithController has the production calls made with ctx carry the id of the
+// WithController has the calls that act, made with ctx, carry the id of the
 // claim they rely on.
 func WithController(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, controllerKey{}, id)
@@ -65,7 +65,7 @@ func controllerOf(ctx context.Context) string {
 type sourceKey struct{}
 
 // SourcePilot marks a call the pilot asked for by a click on the site. It is more
-// than a label: the gate lets such a call collect and nothing else.
+// than a label: the gate lets such a call collect or pick up and nothing else.
 const SourcePilot = "pilot"
 
 // WithSource has the records of the calls made with ctx say who asked for them.

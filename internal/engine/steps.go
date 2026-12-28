@@ -293,7 +293,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 	if len(s.ItemIDs) > 0 && !known.noItems {
 		args["item_ids"] = s.itemsArg()
 	}
-	if allow.Check("start_job", args, true) != nil {
+	if allow.Check("start_job", args, allow.Produce) != nil {
 		e.drop(s, "the plan has an id that is not one, the step is dropped")
 		return false
 	}

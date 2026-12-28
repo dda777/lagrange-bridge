@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,11 @@ var wantRead = []string{
 }
 
 var wantProduce = []string{"start_job", "collect_output", "pause_job", "resume_job", "stack_all"}
+
+var (
+	wantLook = []string{"list_nearby", "list_container"}
+	wantLoot = []string{"take", "loot"}
+)
 
 func catalog(t *testing.T) map[string]string {
 	t.Helper()
@@ -50,17 +56,23 @@ func TestOnlyTheListedCommandsOfTheCatalogAreAllowed(t *testing.T) {
 	for _, n := range wantProduce {
 		want[n] = Produce
 	}
+	for _, n := range wantLook {
+		want[n] = Look
+	}
+	for _, n := range wantLoot {
+		want[n] = Loot
+	}
 	for name, class := range want {
 		effect, ok := effects[name]
 		if !ok {
 			t.Errorf("%s is not in the game catalog", name)
 		}
-		if (effect == "read") != (class == Read) {
+		if (effect == "read") != (class == Read || class == Look) || Acts(name) == (effect == "read") {
 			t.Errorf("%s: catalog effect %q does not fit class %d", name, effect, class)
 		}
 	}
 	for name := range effects {
-		err := Check(name, minimal(name), true)
+		err := Check(name, minimal(name), Produce, Look, Loot)
 		class, listed := ClassOf(name)
 		if wantClass, ok := want[name]; ok {
 			if err != nil || !listed || class != wantClass {
@@ -70,7 +82,7 @@ func TestOnlyTheListedCommandsOfTheCatalogAreAllowed(t *testing.T) {
 			t.Errorf("%s: err=%v listed=%v, want ErrNotAllowed", name, err, listed)
 		}
 	}
-	if got := len(readCommands) + len(produceCommands); got != len(want) {
+	if got := len(readCommands) + len(produceCommands) + len(lookCommands) + len(lootCommands); got != len(want) {
 		t.Errorf("the list has %d commands, want %d", got, len(want))
 	}
 }
@@ -78,9 +90,10 @@ func TestOnlyTheListedCommandsOfTheCatalogAreAllowed(t *testing.T) {
 func TestDangerousAndOddNamesAreRefused(t *testing.T) {
 	for _, name := range []string{
 		"jettison", "jettison_industry_items", "jettison_section", "sign_dapp_transaction",
-		"give_money", "warp_to", "stop_job", "", "START_JOB", "start_job ", "list_cargo\n", "call-json",
+		"give_money", "warp_to", "stop_job", "", "list_prompts", "answer_prompt", "take_from_container", "approach", "jettison_items",
+		"START_JOB", "start_job ", "list_cargo\n", "call-json",
 	} {
-		if err := Check(name, nil, true); !errors.Is(err, ErrNotAllowed) {
+		if err := Check(name, nil, Produce, Look, Loot); !errors.Is(err, ErrNotAllowed) {
 			t.Errorf("%q: err=%v, want ErrNotAllowed", name, err)
 		}
 	}
@@ -88,13 +101,32 @@ func TestDangerousAndOddNamesAreRefused(t *testing.T) {
 
 func TestProductionCommandsNeedProduce(t *testing.T) {
 	for _, name := range wantProduce {
-		if err := Check(name, nil, false); !errors.Is(err, ErrProduceOff) {
+		if err := Check(name, nil, Look, Loot); !errors.Is(err, ErrProduceOff) {
 			t.Errorf("%s: err=%v, want ErrProduceOff", name, err)
 		}
 	}
 	for _, name := range wantRead {
-		if err := Check(name, minimal(name), false); err != nil {
+		if err := Check(name, minimal(name)); err != nil {
 			t.Errorf("%s: err=%v, want nil", name, err)
+		}
+	}
+}
+
+// Each switch turns on its own group and no other.
+func TestGroupsAreSeparate(t *testing.T) {
+	all := map[Class][]string{Produce: wantProduce, Look: wantLook, Loot: wantLoot}
+	for on := range all {
+		for class, names := range all {
+			for _, name := range names {
+				err := Check(name, minimal(name), on)
+				off := ErrLootOff
+				if class == Produce {
+					off = ErrProduceOff
+				}
+				if class == on && err != nil || class != on && !errors.Is(err, off) {
+					t.Errorf("%s with class %d on: %v", name, on, err)
+				}
+			}
 		}
 	}
 }
@@ -107,12 +139,19 @@ var needs = map[string]string{
 	"list_recipes":   "module_id",
 	"preview_recipe": "module_id recipe_id",
 	"list_storage":   "ball_id",
+	"list_nearby":    "distance category_ids",
+	"list_container": "ball_id",
+	"take":           "ball_id",
+	"loot":           "ball_id",
 }
 
 func minimal(command string) map[string]json.RawMessage {
 	m := map[string]json.RawMessage{}
 	for _, key := range strings.Fields(needs[command]) {
 		m[key] = json.RawMessage(`1`)
+		if key == "category_ids" {
+			m[key] = json.RawMessage(`[25]`)
+		}
 	}
 	return m
 }
@@ -172,9 +211,22 @@ func TestArguments(t *testing.T) {
 		{"list_cargo", "name", `"` + strings.Repeat("a", 101) + `"`, false},
 		{"list_cargo", "name", `7`, false},
 		{"list_cargo", "name", `null`, false},
+		{"take", "ball_id", `"9223372036828392761"`, true},
+		{"take", "ball_id", `-1`, false},
+		{"loot", "ball_id", `[1]`, false},
+		{"list_nearby", "distance", `10000`, true},
+		{"list_nearby", "distance", `100001`, false},
+		{"list_nearby", "distance", `0`, false},
+		{"list_nearby", "distance", `1.5`, false},
+		{"list_nearby", "category_ids", `[2,11,25]`, true},
+		{"list_nearby", "category_ids", `[]`, false},
+		{"list_nearby", "category_ids", `null`, false},
+		{"list_nearby", "category_ids", `[25,6]`, false},
+		{"list_nearby", "category_ids", `[25,"6"]`, false},
+		{"list_nearby", "category_ids", `6`, false},
 	}
 	for _, c := range cases {
-		err := Check(c.command, with(c.command, c.key, c.value), true)
+		err := Check(c.command, with(c.command, c.key, c.value), Produce, Look, Loot)
 		if c.ok && err != nil {
 			t.Errorf("%s %s=%.40s: %v", c.command, c.key, c.value, err)
 		}
@@ -189,6 +241,7 @@ func TestEachCommandTakesOnlyItsOwnKeys(t *testing.T) {
 		"module_id": `1`, "recipe_id": `1`, "ball_id": `1`, "runs": `1`, "item_ids": `[1]`,
 		"only_runnable": `true`, "only_available": `true`, "name": `"a"`,
 		"destination_id": `1`, "character": `"a"`,
+		"distance": `1`, "category_ids": `[25]`, "group_ids": `[1]`, "mine": `true`, "skip_category_ids": `[25]`, "skip_group_ids": `[1]`,
 	}
 	allowed := map[string]string{
 		"list_recipes":       "module_id recipe_id only_runnable",
@@ -200,11 +253,15 @@ func TestEachCommandTakesOnlyItsOwnKeys(t *testing.T) {
 		"collect_output":     "module_id",
 		"pause_job":          "module_id",
 		"resume_job":         "module_id",
+		"list_nearby":        "distance category_ids",
+		"list_container":     "ball_id",
+		"take":               "ball_id",
+		"loot":               "ball_id",
 	}
-	for _, command := range append(append([]string{}, wantRead...), wantProduce...) {
+	for _, command := range slices.Concat(wantRead, wantProduce, wantLook, wantLoot) {
 		for key, value := range values {
 			want := strings.Contains(" "+allowed[command]+" ", " "+key+" ")
-			err := Check(command, with(command, key, value), true)
+			err := Check(command, with(command, key, value), Produce, Look, Loot)
 			if want && err != nil {
 				t.Errorf("%s %s: %v", command, key, err)
 			}
@@ -217,13 +274,13 @@ func TestEachCommandTakesOnlyItsOwnKeys(t *testing.T) {
 
 func TestRequiredArguments(t *testing.T) {
 	for command, keys := range needs {
-		if err := Check(command, nil, true); !errors.Is(err, ErrBadArgument) {
+		if err := Check(command, nil, Produce, Look, Loot); !errors.Is(err, ErrBadArgument) {
 			t.Errorf("%s without arguments: err=%v", command, err)
 		}
 		for _, key := range strings.Fields(keys) {
 			m := minimal(command)
 			delete(m, key)
-			err := Check(command, m, true)
+			err := Check(command, m, Produce, Look, Loot)
 			if !errors.Is(err, ErrBadArgument) || !strings.Contains(err.Error(), `"`+key+`"`) {
 				t.Errorf("%s without %s: err=%v, want ErrBadArgument naming the key", command, key, err)
 			}
@@ -234,7 +291,7 @@ func TestRequiredArguments(t *testing.T) {
 func TestStartJobWithoutRunsIsRefused(t *testing.T) {
 	m := minimal("start_job")
 	delete(m, "runs")
-	err := Check("start_job", m, true)
+	err := Check("start_job", m, Produce, Look, Loot)
 	if !errors.Is(err, ErrBadArgument) || !strings.Contains(err.Error(), "runs") {
 		t.Errorf("err=%v", err)
 	}
@@ -242,11 +299,11 @@ func TestStartJobWithoutRunsIsRefused(t *testing.T) {
 
 func TestValuesMustBeStrictJSON(t *testing.T) {
 	for _, value := range []string{"1\u00a0", "\u00a01", "1\v", "1\f", "1\u0085", "1\u2028"} {
-		if err := Check("pause_job", with("pause_job", "module_id", value), true); !errors.Is(err, ErrBadArgument) {
+		if err := Check("pause_job", with("pause_job", "module_id", value), Produce, Look, Loot); !errors.Is(err, ErrBadArgument) {
 			t.Errorf("%q: err=%v", value, err)
 		}
 	}
-	if err := Check("pause_job", with("pause_job", "module_id", " \t\r\n1 \t\r\n"), true); err != nil {
+	if err := Check("pause_job", with("pause_job", "module_id", " \t\r\n1 \t\r\n"), Produce, Look, Loot); err != nil {
 		t.Errorf("JSON whitespace: %v", err)
 	}
 }
@@ -256,12 +313,12 @@ func TestStringsMustBeUnicodeText(t *testing.T) {
 		"\"a\xff\"", "\"\xed\xa0\x80\"", `"\ud800"`, `"\udc00"`, `"a\ud800b"`, `"\ud800\u0041"`,
 		`"\udc00\ud800"`, `"\ud800\ud800\udc00"`,
 	} {
-		if err := Check("list_cargo", with("list_cargo", "name", value), true); !errors.Is(err, ErrBadArgument) {
+		if err := Check("list_cargo", with("list_cargo", "name", value), Produce, Look, Loot); !errors.Is(err, ErrBadArgument) {
 			t.Errorf("%q: err=%v", value, err)
 		}
 	}
 	for _, value := range []string{`"\ud83d\ude00"`, `"\\ud800"`, `"\u0041 \n \""`, "\"\ufffd\""} {
-		if err := Check("list_cargo", with("list_cargo", "name", value), true); err != nil {
+		if err := Check("list_cargo", with("list_cargo", "name", value), Produce, Look, Loot); err != nil {
 			t.Errorf("%q: %v", value, err)
 		}
 	}
