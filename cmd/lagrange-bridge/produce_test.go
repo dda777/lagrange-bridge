@@ -308,6 +308,52 @@ func TestStatusShowsTheLayers(t *testing.T) {
 	}
 }
 
+// The same for --loot: neither flag turns on what belongs to the other.
+func TestOnlyItsFlagLetsTheBridgePickUp(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{nil, false}, {[]string{"--produce"}, false}, {[]string{"--loot"}, true}, {[]string{"--produce", "--loot"}, true},
+	} {
+		options, err := runFlags(c.args, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		loop := &bridge.Loop{}
+		if err := setUpProduction(loop, options, dir, gp.Exec{Command: []string{"none"}}, nil, &auth.Source{Store: auth.OpenStore(dir)}, journal.New(dir)); err != nil {
+			t.Fatal(err)
+		}
+		acts, reads := loop.Produce.Caller.Game.(gp.Exec), loop.GP.(gp.Exec)
+		if acts.Loot != c.want || acts.Look != c.want || reads.Look != c.want || loop.Calls.Loot != c.want || loop.Produce.Gate.Loot != c.want {
+			t.Errorf("%q: %v %v %v %v %v", c.args, acts.Loot, acts.Look, reads.Look, loop.Calls.Loot, loop.Produce.Gate.Loot)
+		}
+		if reads.Loot {
+			t.Errorf("%q: the readings may pick things up", c.args)
+		}
+	}
+}
+
+func TestLinkAsksForPickUpOnlyWithItsFlag(t *testing.T) {
+	for flags, want := range map[string]string{
+		"": `"scope":"bridge:read"`, "--produce": `"scope":"bridge:read bridge:produce"`,
+		"--loot": `"scope":"bridge:read bridge:loot"`, "--produce --loot": `"scope":"bridge:read bridge:produce bridge:loot"`,
+	} {
+		var asked string
+		environment(t, func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			asked = string(body)
+			w.WriteHeader(400)
+			io.WriteString(w, `{"error":"invalid_scope","message":"invalid_scope"}`)
+		})
+		_, _, errOut := cli(t, append([]string{"link"}, strings.Fields(flags)...)...)
+		if !strings.Contains(asked, want) || strings.Contains(flags, "--loot") != strings.Contains(errOut, "run link without --loot") {
+			t.Errorf("%q: %s %s", flags, asked, errOut)
+		}
+	}
+}
+
 // Three switches keep a bridge from acting, and each must follow --produce by
 // itself: one that is always on would go unnoticed behind the others.
 func TestOnlyTheFlagLetsTheBridgeAct(t *testing.T) {
@@ -315,7 +361,7 @@ func TestOnlyTheFlagLetsTheBridgeAct(t *testing.T) {
 		args []string
 		want bool
 	}{
-		{nil, false}, {[]string{"--produce"}, true}, {[]string{"--produce", "--engine", "local"}, true},
+		{nil, false}, {[]string{"--loot"}, false}, {[]string{"--produce"}, true}, {[]string{"--produce", "--engine", "local"}, true},
 	} {
 		options, err := runFlags(c.args, io.Discard)
 		if err != nil {

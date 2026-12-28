@@ -47,7 +47,7 @@ const badReply = "bad_reply"
 // Kind classifies the result of Call. See ErrKind about Pipe.
 func Kind(r Reply, err error) ErrKind {
 	switch {
-	case errors.Is(err, allow.ErrNotAllowed), errors.Is(err, allow.ErrProduceOff), errors.Is(err, allow.ErrBadArgument):
+	case errors.Is(err, allow.ErrNotAllowed), errors.Is(err, allow.ErrProduceOff), errors.Is(err, allow.ErrLootOff), errors.Is(err, allow.ErrBadArgument):
 		return NotSent
 	case err != nil:
 		return Pipe

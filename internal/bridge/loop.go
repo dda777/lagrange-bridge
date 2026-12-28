@@ -30,7 +30,14 @@ const (
 	blockedFor   = 5 * time.Minute
 	pipeFirst    = 30 * time.Second
 	pipeMax      = 120 * time.Second
-	wakeAtLeast  = 30 * time.Second
+	// The client may freeze over an action of its own accord, and then the action
+	// and the reading after it get no answer. It comes back soon: the reading waits
+	// settleFor, and the first pause if it fails is pipeAfterAction, provided that
+	// the action was not longer than stalledFor ago.
+	settleFor       = 5 * time.Second
+	pipeAfterAction = 10 * time.Second
+	stalledFor      = time.Minute
+	wakeAtLeast     = 30 * time.Second
 	// fullCargoEvery is how often unchanged cargo is sent whole anyway.
 	fullCargoEvery = 10 * time.Minute
 	restartFirst   = time.Second
@@ -110,6 +117,9 @@ type Loop struct {
 	// answered is what polls was when the last post the site took was begun.
 	answered uint64
 	nextTick time.Time
+	// settled is before when no cycle starts, whoever asks: the client needs the
+	// time after a pick-up or an action that got no answer.
+	settled  time.Time
 	poll     time.Duration
 	lastPost time.Time
 	// lastCycle is when the latest cycle started, whatever came of it.
@@ -148,7 +158,10 @@ type Loop struct {
 	refusedCargoAt time.Time
 	// cargoNotes are the latest notes about the cargo, by kind.
 	cargoNotes [cargoNoteKinds]string
+	around     around
 	queue      []site.Event
+	// stalled is when an action last brought no answer, until the pause after it.
+	stalled time.Time
 	// engineRead is when the engine last read the industry.
 	engineRead time.Time
 
@@ -274,6 +287,9 @@ func (l *Loop) polled() {
 	if l.now().Sub(l.cargoRead) >= pollCargoAge {
 		l.cargoRead = time.Time{}
 	}
+	if l.now().Sub(l.around.read) >= pollCargoAge {
+		l.around.read = time.Time{}
+	}
 	l.hurry()
 }
 
@@ -296,6 +312,9 @@ func (l *Loop) tick(ctx context.Context) error {
 		if t := last.Add(postGap); !last.IsZero() && t.After(free) {
 			free = t
 		}
+	}
+	if l.settled.After(free) {
+		free = l.settled
 	}
 	if now.Before(free) {
 		l.nextTick = free

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strconv"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -13,7 +14,14 @@ const (
 	maxRuns    = 100000
 	maxItemIDs = 512
 	maxName    = 100
+	// maxDistance is in metres.
+	maxDistance = 100000
 )
+
+// lookCategories are the only categories of objects the game may be asked for:
+// celestials (wrecks), entities (containers) and asteroids (ore). Ships are not
+// among them.
+var lookCategories = []string{"2", "11", "25"}
 
 var (
 	wholeNumber = regexp.MustCompile(`^(0|[1-9][0-9]{0,19})$`)
@@ -37,6 +45,18 @@ func valid(key string, raw json.RawMessage) bool {
 		}
 		n, err := strconv.Atoi(string(v))
 		return err == nil && n >= 1 && n <= maxRuns
+	case "distance":
+		if !wholeNumber.Match(v) {
+			return false
+		}
+		n, err := strconv.Atoi(string(v))
+		return err == nil && n >= 1 && n <= maxDistance
+	case "category_ids":
+		var ids []json.RawMessage
+		if json.Unmarshal(v, &ids) != nil || len(ids) == 0 {
+			return false
+		}
+		return !slices.ContainsFunc(ids, func(id json.RawMessage) bool { return !slices.Contains(lookCategories, string(id)) })
 	case "item_ids":
 		var ids []json.RawMessage
 		if json.Unmarshal(v, &ids) != nil || ids == nil || len(ids) > maxItemIDs {

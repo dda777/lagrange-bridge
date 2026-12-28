@@ -238,13 +238,13 @@ func TestPair(t *testing.T) {
 	environment(t, approving)
 	t.Setenv("CMD_GP", "1")
 	t.Setenv("LAGRANGE_GP", os.Args[0])
-	for flag, scopes := range map[string]string{"--produce=false": "observe", "--produce": "observe,industry,cargo"} {
-		code, out, errOut := cli(t, "pair", flag)
+	for flags, scopes := range map[string]string{"--produce=false": "observe", "--produce": "observe,industry,cargo", "--loot": "observe,cargo", "--produce --loot": "observe,industry,cargo"} {
+		code, out, errOut := cli(t, append([]string{"pair"}, strings.Fields(flags)...)...)
 		if code != 0 || !strings.Contains(out, "--program Lagrange pair --scopes "+scopes+"\n") || !strings.Contains(out, "Allow") {
 			t.Errorf("%d %q %q", code, out, errOut)
 		}
 	}
-	if lines, err := journal.Tail(os.Getenv("LAGRANGE_BRIDGE_HOME"), 10); err != nil || len(lines) != 2 {
+	if lines, err := journal.Tail(os.Getenv("LAGRANGE_BRIDGE_HOME"), 10); err != nil || len(lines) != 4 {
 		t.Errorf("%q %v", lines, err)
 	}
 	if code, _, _ := cli(t, "pair", "observe,control"); code != 1 {

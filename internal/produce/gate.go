@@ -17,6 +17,7 @@ import (
 	"github.com/dda777/lagrange-bridge/internal/allow"
 	"github.com/dda777/lagrange-bridge/internal/engine"
 	"github.com/dda777/lagrange-bridge/internal/gp"
+	"github.com/dda777/lagrange-bridge/internal/nearby"
 	"github.com/dda777/lagrange-bridge/internal/site"
 	"github.com/dda777/lagrange-bridge/internal/wallclock"
 )
@@ -39,6 +40,9 @@ const (
 type Gate struct {
 	// Local is the switch of this computer, --produce.
 	Local bool
+	// Loot is the other switch of this computer, --loot. It has nothing to do with
+	// production, see mayLoot.
+	Loot bool
 	// Engine is where this bridge expects the engine: site.ModeServer, whose
 	// calls it executes, or site.ModeLocal, its own.
 	Engine string
@@ -59,8 +63,12 @@ type Gate struct {
 	// stray: none of the ids of Only is a module the game lists.
 	stray bool
 
-	linked   bool
-	linkedAt time.Time
+	// linked and lootLinked: the link may produce, and may pick things up.
+	linked, lootLinked bool
+	linkedAt           time.Time
+	// near is what lies nearby, as the bridge read it at nearAt.
+	near   []nearby.Item
+	nearAt time.Time
 	// denied: the game refused an action for lack of a scope; proven: it has
 	// answered one otherwise.
 	denied, proven bool
@@ -115,6 +123,7 @@ func (g *Gate) CheckLink(maxAge time.Duration) {
 	if now := g.Clock.Now(); g.linkedAt.IsZero() || wallclock.Since(now, g.linkedAt) >= maxAge {
 		scope, err := g.Scope()
 		g.linked, g.linkedAt = err == nil && slices.Contains(scope, ScopeProduce), now
+		g.lootLinked = err == nil && slices.Contains(scope, ScopeLoot)
 		// A locked keyring can hold this up for as long as the pilot is away.
 		g.stalled = g.stalled || wallclock.Since(g.Clock.Now(), now) > slowLink
 	}
@@ -185,7 +194,7 @@ func (g *Gate) verdict() verdict {
 	case g.Broken != "":
 		return idle(g.Broken, engine.Errors)
 	case !g.linked:
-		return idle("the link to the site does not permit production, run `lagrange-bridge link --produce --force`", engine.Errors)
+		return idle("the link to the site does not permit production, run `lagrange-bridge link"+g.flags(true, false)+" --force`", engine.Errors)
 	case g.site == nil:
 		return idle("the site has not said whether to produce", "")
 	case g.site.State != site.StateRunning && g.site.State != site.StatePaused:
@@ -285,7 +294,7 @@ func (g *Gate) may(command, moduleID string) error {
 // mayPilot is may for a click of the pilot on the site. It needs this computer to
 // let the bridge act and the link to permit it. Where the engine runs, whether it
 // does and what it was told to leave alone say nothing about what the pilot does
-// himself. A click may collect and nothing else.
+// himself. A click may collect and nothing else; for picking up see mayLoot.
 func (g *Gate) mayPilot(command, moduleID string) error {
 	g.CheckLink(0)
 	switch {
@@ -307,10 +316,14 @@ func (g *Gate) mayPilot(command, moduleID string) error {
 // all but the site's state: it reaches the bridge later than the first call.
 func (g *Gate) Serve(ctx context.Context, command string, args map[string]json.RawMessage) error {
 	g.fresh()
-	if gp.ByPilot(ctx) {
-		return g.mayPilot(command, moduleOf(args))
+	class, _ := allow.ClassOf(command)
+	if class == allow.Look || class == allow.Loot {
+		return g.mayLoot(ctx, command, idOf(args, "ball_id"))
 	}
-	if class, _ := allow.ClassOf(command); class == allow.Produce {
+	if gp.ByPilot(ctx) {
+		return g.mayPilot(command, idOf(args, "module_id"))
+	}
+	if class == allow.Produce {
 		if g.Engine != site.ModeServer {
 			return off("this bridge runs the engine itself")
 		}
@@ -334,7 +347,9 @@ type Status struct {
 	Local   string `json:"local"`
 	Site    string `json:"site"`
 	// Engine is what is done now, or why nothing is.
-	Engine string   `json:"engine"`
+	Engine string `json:"engine"`
+	// PickUp says whether things in space may be picked up.
+	PickUp string   `json:"pickUp,omitempty"`
 	Only   []string `json:"only,omitempty"`
 	// Waiting holds the stops the site knows of that only the pilot can end.
 	Waiting []string  `json:"waiting,omitempty"`
@@ -350,7 +365,7 @@ type Decision struct {
 func (g *Gate) status() Status {
 	s := Status{
 		Pairing: "not known until the first action (`lagrange-bridge pair --produce`)", Link: "no production (`lagrange-bridge link --produce --force`)",
-		Local: "off (`lagrange-bridge run --produce`)", Site: "nothing said yet", Only: g.Only,
+		Local: "off (`lagrange-bridge run --produce`)", Site: "nothing said yet", Only: g.Only, PickUp: g.pickup(),
 	}
 	switch {
 	case g.denied:

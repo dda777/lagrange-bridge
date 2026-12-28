@@ -125,10 +125,21 @@ func (l *Loop) serve(ctx context.Context) {
 
 func (l *Loop) execute(ctx context.Context, call remote.Call) {
 	l.keepStatusFresh()
-	l.Calls.Execute(ctx, call)
-	if call.Produces() {
+	stalled := l.Calls.Execute(ctx, call)
+	if call.Acts() {
 		// The site is to see what came of it, or the bridge that it may act.
 		l.hurry()
+	}
+	if call.Acts() && call.PicksUp() {
+		l.cargoRead, l.around.read = time.Time{}, time.Time{}
+		// The harpoon takes up to 3 s to reel an object in.
+		l.nextTick = l.now().Add(settleFor)
+		l.settled = l.nextTick
+	}
+	if stalled {
+		l.stalled = l.now()
+		l.nextTick = l.now().Add(settleFor)
+		l.settled = l.nextTick
 	}
 	if l.Produce != nil {
 		l.Produce.Report()

@@ -44,17 +44,22 @@ func (c *Caller) Call(ctx context.Context, command string, args map[string]json.
 		c.Before()
 	}
 	class, _ := allow.ClassOf(command)
+	if class == allow.Look || class == allow.Loot {
+		if err := c.Gate.mayLoot(ctx, command, idOf(args, "ball_id")); err != nil {
+			return gp.Reply{}, err
+		}
+	}
 	if class == allow.Produce {
 		may := c.Gate.may
 		if gp.ByPilot(ctx) {
 			may = c.Gate.mayPilot
 		}
-		if err := may(command, moduleOf(args)); err != nil {
+		if err := may(command, idOf(args, "module_id")); err != nil {
 			return gp.Reply{}, err
 		}
-		if c.Writer != nil {
-			ctx = c.Writer.carry(ctx)
-		}
+	}
+	if allow.Acts(command) && c.Writer != nil {
+		ctx = c.Writer.carry(ctx)
 	}
 	if err := gp.Check(ctx); err != nil {
 		return gp.Reply{}, err
@@ -76,9 +81,10 @@ func (c *Caller) Call(ctx context.Context, command string, args map[string]json.
 	return reply, err
 }
 
-func moduleOf(args map[string]json.RawMessage) string {
+// idOf is the id under key, or empty.
+func idOf(args map[string]json.RawMessage, key string) string {
 	var id observe.ID
-	if json.Unmarshal(args["module_id"], &id) != nil {
+	if json.Unmarshal(args[key], &id) != nil {
 		return ""
 	}
 	return string(id)

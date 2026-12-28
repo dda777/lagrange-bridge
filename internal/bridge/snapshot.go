@@ -28,7 +28,7 @@ func (l *Loop) heartbeat() *site.Snapshot {
 	return &site.Snapshot{
 		V:      1,
 		At:     l.now().UnixMilli(),
-		Bridge: site.Bridge{Version: truncate(l.Version, maxVersion), Platform: runtime.GOOS + "/" + runtime.GOARCH, Engine: engine},
+		Bridge: site.Bridge{Version: truncate(l.Version, maxVersion), Platform: runtime.GOOS + "/" + runtime.GOARCH, Engine: engine, Loot: l.lootFlag()},
 		Game:   "closed",
 		Events: []site.Event{},
 	}
@@ -104,6 +104,9 @@ func (l *Loop) fit(s *site.Snapshot) {
 	}
 	if s.Cargo != nil && l.tooLarge(s) {
 		dropCargo(s)
+	}
+	if s.Nearby != nil && l.tooLarge(s) {
+		s.Nearby = nil
 	}
 	if s.Industry != nil && l.tooLarge(s) {
 		s.Industry, s.IndustryAt = nil, nil

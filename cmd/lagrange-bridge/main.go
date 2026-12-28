@@ -22,9 +22,9 @@ import (
 )
 
 const usage = `usage:
-  lagrange-bridge pair [--produce]
-  lagrange-bridge link [--name <name>] [--produce] [--force]
-  lagrange-bridge run [--produce [--engine server|local] [--only <module id>,...]]
+  lagrange-bridge pair [--produce] [--loot]
+  lagrange-bridge link [--name <name>] [--produce] [--loot] [--force]
+  lagrange-bridge run [--produce [--engine server|local] [--only <module id>,...]] [--loot]
   lagrange-bridge status
   lagrange-bridge log [-n <lines>]
   lagrange-bridge version
@@ -93,6 +93,7 @@ func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags.SetOutput(stderr)
 	name := flags.String("name", defaultName, "name of this computer shown on the site")
 	produce := flags.Bool("produce", false, "also ask to start production jobs")
+	loot := flags.Bool("loot", false, "also ask to pick up objects near the ship")
 	force := flags.Bool("force", false, "link again, replacing the stored tokens")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -123,10 +124,16 @@ func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *produce {
 		scope = append(scope, "bridge:produce")
 	}
+	if *loot {
+		scope = append(scope, "bridge:loot")
+	}
 	tokens, err := auth.Link(ctx, client, deviceName(*name), scope, func(userCode, uri string) {
 		fmt.Fprintf(stdout, "Your code: %s\nOpen %s and confirm that the site shows the same code.\nWaiting...\n", userCode, uri)
 	}, linkOptions...)
 	var api *site.APIError
+	if *loot && errors.As(err, &api) && api.Code == "invalid_scope" {
+		return errors.New("this server does not offer picking up objects yet, run link without --loot")
+	}
 	if *produce && errors.As(err, &api) && api.Code == "invalid_scope" {
 		return errors.New("this server does not offer production yet, run link without --produce")
 	}
@@ -137,11 +144,14 @@ func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err := save(context.WithoutCancel(ctx), store, tokens, stderr); err != nil {
 		return fmt.Errorf("saving the tokens: %w", err)
 	}
+	may := []string{"The bridge is linked"}
 	if slices.Contains(tokens.Scope, "bridge:produce") {
-		fmt.Fprintln(stdout, "The bridge is linked and may start production jobs.")
-	} else {
-		fmt.Fprintln(stdout, "The bridge is linked.")
+		may = append(may, "may start production jobs")
 	}
+	if slices.Contains(tokens.Scope, "bridge:loot") {
+		may = append(may, "may pick up objects when you click on the site")
+	}
+	fmt.Fprintln(stdout, strings.Join(may, " and ")+".")
 	return nil
 }
 

@@ -354,10 +354,14 @@ func parseEvent(line []byte) (event Event, ok bool) {
 
 // Pair asks the game to pair this program: the pilot clicks Allow in the game
 // window. The arguments are fixed; there is no time limit but ctx.
-func (e Exec) Pair(ctx context.Context, produce bool, stdout, stderr io.Writer) error {
+func (e Exec) Pair(ctx context.Context, produce, loot bool, stdout, stderr io.Writer) error {
 	scopes := "observe"
-	if produce {
+	switch {
+	case produce:
+		// Picking up needs no more of the game than this.
 		scopes = "observe,industry,cargo"
+	case loot:
+		scopes = "observe,cargo"
 	}
 	cmd, err := e.command(ctx, "pair", "--scopes", scopes)
 	if err != nil {

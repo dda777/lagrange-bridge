@@ -9,17 +9,25 @@ import (
 	"slices"
 )
 
-// Class tells whether a command only reads the game or changes production.
+// Class tells what a command does and with it what has to be turned on for it.
 type Class int
 
 const (
+	// Read changes nothing and needs nothing turned on.
 	Read Class = iota + 1
+	// Produce changes production; the pilot's --produce turns it on.
 	Produce
+	// Look reads what is in space around the ship, other pilots included, so it
+	// needs --loot although it changes nothing.
+	Look
+	// Loot moves things from space into the cargo; --loot turns it on.
+	Loot
 )
 
 var (
 	ErrNotAllowed  = errors.New("command is not in the allow list")
 	ErrProduceOff  = errors.New("production commands are turned off")
+	ErrLootOff     = errors.New("pick-up commands are turned off")
 	ErrBadArgument = errors.New("argument is not allowed")
 )
 
@@ -49,6 +57,20 @@ var produceCommands = map[string][]string{
 	"stack_all":      nil,
 }
 
+// Pick-up commands: refused unless the pilot turned pick-up on. Turning production
+// on does not do it, although the game asks for the same permission of the pairing.
+var lookCommands = map[string][]string{
+	"list_nearby":    {"distance", "category_ids"},
+	"list_container": {"ball_id"},
+}
+
+var lootCommands = map[string][]string{
+	"take": {"ball_id"},
+	"loot": {"ball_id"},
+}
+
+var commandsOf = map[Class]map[string][]string{Read: readCommands, Produce: produceCommands, Look: lookCommands, Loot: lootCommands}
+
 // Argument keys a command may not be sent without. The game fills a missing
 // argument with a default: without runs, start_job refines everything the
 // stacks cover, which would get around the limit on runs.
@@ -60,34 +82,45 @@ var requiredArgs = map[string][]string{
 	"collect_output": {"module_id"},
 	"pause_job":      {"module_id"},
 	"resume_job":     {"module_id"},
+	// Without them the game lists everything within 100 km, ships included.
+	"list_nearby":    {"distance", "category_ids"},
+	"list_container": {"ball_id"},
+	"take":           {"ball_id"},
+	"loot":           {"ball_id"},
 }
 
 // ClassOf returns the class of a listed command and false for any other name.
 func ClassOf(command string) (Class, bool) {
-	if _, ok := readCommands[command]; ok {
-		return Read, true
-	}
-	if _, ok := produceCommands[command]; ok {
-		return Produce, true
+	for class, commands := range commandsOf {
+		if _, ok := commands[command]; ok {
+			return class, true
+		}
 	}
 	return 0, false
 }
 
-// Check returns nil only if the command is listed, its class is enabled,
+// Acts tells whether a listed command changes something in the game.
+func Acts(command string) bool {
+	class, _ := ClassOf(command)
+	return class == Produce || class == Loot
+}
+
+// Check returns nil only if the command is listed, its class is Read or among on,
 // every argument has a listed key and a well-formed value, and no required
 // argument is missing.
-func Check(command string, args map[string]json.RawMessage, produce bool) error {
+func Check(command string, args map[string]json.RawMessage, on ...Class) error {
 	class, ok := ClassOf(command)
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrNotAllowed, command)
 	}
-	keys := readCommands[command]
-	if class == Produce {
-		if !produce {
-			return fmt.Errorf("%w: %q", ErrProduceOff, command)
+	if class != Read && !slices.Contains(on, class) {
+		off := ErrLootOff
+		if class == Produce {
+			off = ErrProduceOff
 		}
-		keys = produceCommands[command]
+		return fmt.Errorf("%w: %q", off, command)
 	}
+	keys := commandsOf[class][command]
 	for key, value := range args {
 		if !slices.Contains(keys, key) || !valid(key, value) {
 			return fmt.Errorf("%w: %q for %q", ErrBadArgument, key, command)

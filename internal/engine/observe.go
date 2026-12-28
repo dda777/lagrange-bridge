@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -280,7 +279,7 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 	}
 	if r.outcome == refused {
 		e.collectAfter[m.ID] = now.Add(TRecheck)
-		if bytes.Contains(r.reply.Raw, []byte("DestinationFull")) {
+		if cargoFull(r.reply) {
 			e.alert("cargo_full", Decision{Kind: CargoFull, ModuleID: m.ID, Recipe: m.Job.Recipe, Runs: m.Job.Runs, Text: "the cargo is full, the output stays in the module"})
 		}
 	}

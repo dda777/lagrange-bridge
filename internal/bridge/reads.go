@@ -9,6 +9,7 @@ import (
 	"github.com/dda777/lagrange-bridge/internal/gp"
 	"github.com/dda777/lagrange-bridge/internal/observe"
 	"github.com/dda777/lagrange-bridge/internal/site"
+	"github.com/dda777/lagrange-bridge/internal/wallclock"
 )
 
 type gameState int
@@ -61,9 +62,9 @@ func (l *Loop) classify(ctx context.Context, command string, reply gp.Reply, err
 		l.gameAfter = l.now().Add(blockedFor)
 		l.unreadable = true
 		what := advice[kind]
-		if l.Produce != nil && l.Produce.Gate.Local {
-			// Pairing without --produce would take the right to produce away.
-			what = strings.Replace(what, "`lagrange-bridge pair`", "`lagrange-bridge pair --produce`", 1)
+		if l.Produce != nil {
+			// Pairing without the flags of this run would take rights away.
+			what = strings.Replace(what, "lagrange-bridge pair", l.Produce.Gate.PairCommand(), 1)
 		}
 		l.setGame("cannot read the game: " + kind.String() + ", " + what)
 		return readBlocked
@@ -116,6 +117,9 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 	now, result := l.now(), readOK
 	if l.cargoRead.IsZero() || !now.Before(l.cargoRead.Add(cargoEvery)) {
 		result = l.readCargoAndShip(ctx)
+	}
+	if result == readOK {
+		result = l.readNearby(ctx)
 	}
 	var wait time.Duration
 	switch result {
@@ -210,6 +214,9 @@ func (l *Loop) lastReading() *site.Snapshot {
 	if l.takesSpace {
 		s.Cargo = l.cargoSpaced
 	}
+	if s.Game == "running" {
+		l.addNearby(s)
+	}
 	return s
 }
 
@@ -281,15 +288,22 @@ func (l *Loop) closed() *site.Snapshot {
 	l.cargo, l.cargoSpaced, l.cargoAt, l.cargoRead, l.ship = nil, nil, nil, time.Time{}, nil
 	l.backoff, l.gameAfter, l.unreadable = 0, time.Time{}, false
 	l.forgetCargo()
+	l.forgetNearby()
 	l.stopEvents()
 	l.setGame("closed")
 	return l.heartbeat()
 }
 
-// backOff leaves the game alone after it did not answer, for 30, 60, 120 s, and
+// backOff leaves the game alone after it did not answer, for 30, 60, 120 s (from
+// 10 s on if that was right after an action), and
 // returns that pause.
 func (l *Loop) backOff() time.Duration {
-	l.backoff = min(max(pipeFirst, 2*l.backoff), pipeMax)
+	first := pipeFirst
+	if !l.stalled.IsZero() && wallclock.Since(l.now(), l.stalled) <= stalledFor {
+		first = pipeAfterAction
+	}
+	l.stalled = time.Time{}
+	l.backoff = min(max(first, 2*l.backoff), pipeMax)
 	l.gameAfter = l.now().Add(l.backoff)
 	return l.backoff
 }

@@ -39,6 +39,9 @@ type Exec struct {
 	Timeout time.Duration
 	// Produce enables the production commands of the allow list.
 	Produce bool
+	// Look enables the readings of what is in space, Loot the commands that pick
+	// it up.
+	Look, Loot bool
 	// OnCall, if set, receives every call, refused ones included.
 	OnCall func(Record)
 	// proveAfter replaces proveAfter's default in tests.
@@ -73,7 +76,7 @@ func (e Exec) Call(ctx context.Context, command string, args map[string]json.Raw
 			e.OnCall(record)
 		}()
 	}
-	if err := allow.Check(command, args, e.Produce); err != nil {
+	if err := allow.Check(command, args, e.classes()...); err != nil {
 		return Reply{}, err
 	}
 	request, err := json.Marshal(struct {
@@ -92,13 +95,23 @@ func (e Exec) Call(ctx context.Context, command string, args map[string]json.Raw
 	}
 	argv := append(slices.Clone(e.Command), "--program", e.program(), "--groups", groups)
 	if id := controllerOf(ctx); id != "" {
-		if class, _ := allow.ClassOf(command); class == allow.Produce {
+		if allow.Acts(command) {
 			argv = append(argv, "--controller", id)
 		}
 	}
 	result, err := run(ctx, append(argv, "call-json"), request, e.Timeout)
 	exit = result.exit
 	return replyOf(result, err)
+}
+
+// classes are the ones of the allow list that are turned on.
+func (e Exec) classes() (on []allow.Class) {
+	for class, enabled := range map[allow.Class]bool{allow.Produce: e.Produce, allow.Look: e.Look, allow.Loot: e.Loot} {
+		if enabled {
+			on = append(on, class)
+		}
+	}
+	return on
 }
 
 func (e Exec) program() string {

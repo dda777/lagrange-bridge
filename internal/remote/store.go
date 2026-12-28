@@ -81,13 +81,13 @@ func (s *FileStore) keep(e Entry) {
 }
 
 func (s *FileStore) Save(e Entry) error {
-	class, _ := allow.ClassOf(e.Command)
-	if e.Kind != "" && len(e.Reply) > 0 && (class != allow.Produce || len(e.Reply) > maxSavedReply) {
+	acts := allow.Acts(e.Command)
+	if e.Kind != "" && len(e.Reply) > 0 && (!acts || len(e.Reply) > maxSavedReply) {
 		e.Reply, e.Reason = nil, "the reply is no longer kept"
 	}
 	before := slices.Clone(s.entries)
 	s.keep(e)
-	err := s.write(e, class == allow.Produce)
+	err := s.write(e, acts)
 	if err != nil {
 		s.entries = before
 	}

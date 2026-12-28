@@ -28,6 +28,7 @@ type Unit struct {
 	hinted  string
 	strayed bool
 	held    bool // and that starts are held
+	noLoot  bool // and that the link does not permit --loot
 }
 
 // Report tells the pilot, once, why production has stopped although it is on.
@@ -42,6 +43,11 @@ func (u *Unit) Report() {
 		u.Feed.Note(v.why)
 	}
 	u.held = v.held
+	noLoot := u.Gate.Loot && !u.Gate.lootLinked
+	if noLoot && !u.noLoot {
+		u.Feed.Note("nothing is picked up: " + u.Gate.lootLinkWhy())
+	}
+	u.noLoot = noLoot
 	// A stop that is told below names the flag by itself.
 	if hint := u.Gate.hint(); hint != u.hinted {
 		if u.hinted = hint; hint != "" && v.stop == "" {

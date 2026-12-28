@@ -40,6 +40,8 @@ type factory struct {
 	lose, deny string
 	// full, if set, is the answer to a collect.
 	full string
+	// nearby is the answer to list_nearby, picked that to a pick-up.
+	nearby, picked string
 	// shows: jobs are not listed before.
 	shows time.Time
 	busy  int // calls under way
@@ -139,6 +141,13 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 		return `{"ok":true}`
 	case "stack_all":
 		return `{"ok":true}`
+	case "list_nearby":
+		if string(args["category_ids"]) != "[2,11,25]" {
+			panic("ships are asked for")
+		}
+		return f.nearby
+	case "take", "loot", "list_container":
+		return f.picked
 	case "control status":
 		return `{"draining":false,"required":false,"writer":null}`
 	}
@@ -273,7 +282,7 @@ func (r *prodRig) connect() {
 		}}
 		r.loop.Produce.Engine = produce.NewLocal(caller, planner, feed, saved, file.Save)
 	}
-	r.loop.Calls = &remote.Calls{Game: caller, Produce: r.gate.Local, Allowed: r.gate.Serve, Store: remote.NewFileStore(r.dir), Clock: r.clock,
+	r.loop.Calls = &remote.Calls{Game: caller, Produce: r.gate.Local, Loot: r.gate.Loot, Allowed: r.gate.Serve, Store: remote.NewFileStore(r.dir), Clock: r.clock,
 		Post: func(_ context.Context, id string, result site.CallResult) error {
 			r.site.mu.Lock()
 			defer r.site.mu.Unlock()
