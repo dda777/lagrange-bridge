@@ -164,7 +164,7 @@ func TestTimesFitTogether(t *testing.T) {
 	if slowest := queueTTL + executeWithin + resultGrace; callTimeout <= slowest || unconfirmedFor != slowest+settleMargin {
 		t.Errorf("%v %v", callTimeout, unconfirmedFor)
 	}
-	if c := engineConfig(nil); c.HoldFor != unconfirmedFor || c.MaxChecksPerTick < 1 {
+	if c := (&Fleet{}).engineConfig(nil); c.HoldFor != unconfirmedFor || c.MaxChecksPerTick < 1 {
 		t.Errorf("%+v", c)
 	}
 }

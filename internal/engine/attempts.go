@@ -206,6 +206,9 @@ func (e *Engine) expire(now time.Time) {
 
 // readFree counts a reading that shows the module without a job.
 func (e *Engine) readFree(moduleID string, now time.Time) {
+	if !e.counts {
+		return
+	}
 	list := e.unconfirmed[moduleID]
 	for i := range list {
 		if now.Sub(list[i].At) >= e.Config.HoldFor {

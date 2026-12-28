@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dda777/lagrange-bridge/internal/engine"
 	"github.com/dda777/lagrange-bridge/internal/fleet"
 	"github.com/dda777/lagrange-bridge/internal/lockfile"
 	"github.com/dda777/lagrange-bridge/internal/version"
@@ -36,6 +37,8 @@ environment:
   ENGINE_STATE_DIR          where the state of the accounts is kept (/state)
   ENGINE_HEALTH_ADDR        loopback address of the health check (127.0.0.1:8795)
   ENGINE_MAX_ACCOUNTS       how many accounts to run at most (1000)
+  ENGINE_ACTIONS_PER_TICK   actions after one reading: 0 for two in each module,
+                            1 for one every 15 s (0)
 `
 
 // lockWait is how long another engine with the same state may take to end.
@@ -78,6 +81,7 @@ type settings struct {
 	state       string
 	health      string
 	maxAccounts int
+	perTick     int
 }
 
 func or(value, otherwise string) string {
@@ -108,6 +112,10 @@ func readSettings(env func(string) string) (s settings, err error) {
 	if err != nil || s.maxAccounts < 1 {
 		return s, errors.New("ENGINE_MAX_ACCOUNTS must be a number above 0")
 	}
+	s.perTick, err = strconv.Atoi(or(env("ENGINE_ACTIONS_PER_TICK"), "0"))
+	if err != nil || s.perTick < 0 || s.perTick > engine.MaxActionsPerTick {
+		return s, fmt.Errorf("ENGINE_ACTIONS_PER_TICK must be a number from 0 to %d", engine.MaxActionsPerTick)
+	}
 	return s, nil
 }
 
@@ -126,7 +134,7 @@ func serve(ctx context.Context, env func(string) string, stdout io.Writer) error
 	if err != nil {
 		return fmt.Errorf("the health check: %w", err)
 	}
-	f := &fleet.Fleet{Client: s.client, StateDir: s.state, Clock: wallclock.System{}, Log: log, MaxAccounts: s.maxAccounts}
+	f := &fleet.Fleet{Client: s.client, StateDir: s.state, Clock: wallclock.System{}, Log: log, MaxAccounts: s.maxAccounts, ActionsPerTick: s.perTick}
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		h := f.Health()
 		w.Header().Set("Content-Type", "application/json")

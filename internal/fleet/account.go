@@ -299,7 +299,7 @@ func (a *account) load() {
 		return err
 	}
 	planner := &produce.Planner{Gate: a.gate, Ask: a.askPlan}
-	a.unit.Engine = produce.NewServer(a.caller, planner, a.unit.Feed, saved, engineConfig(save), a.sync)
+	a.unit.Engine = produce.NewServer(a.caller, planner, a.unit.Feed, saved, a.fleet.engineConfig(save), a.sync)
 	a.unit.Engine.HoldUntil(a.remote.holdUntil)
 }
 

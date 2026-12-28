@@ -110,6 +110,7 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		}
 		l.answered = asked
 		l.takesSpace, l.takesContainers, l.takesOnly = reply.CargoSpace, reply.CargoContainers, reply.Only
+		l.takesActions = reply.Actions
 		l.accepts.taken = reply.CargoAccepts
 		l.refineTaken = reply.Refine
 		l.refineRefused = l.refineRefused && !reply.Refine
@@ -122,10 +123,10 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		return nil
 	case (errors.Is(err, site.ErrTooLarge) || status(err) == http.StatusBadRequest) && l.nearbyRefused(s, err):
 		// The rest goes out with the next snapshot.
-	case status(err) == http.StatusBadRequest && s.Bridge.Only != nil:
-		// An older site refuses the field. If it was something else, the next snapshot
-		// tells, and a site that takes the field says so again.
-		l.takesOnly = false
+	case status(err) == http.StatusBadRequest && (s.Bridge.Only != nil || s.Bridge.Actions != 0):
+		// An older site refuses the fields. If it was something else, the next snapshot
+		// tells, and a site that takes them says so again.
+		l.takesOnly, l.takesActions = false, false
 	case errors.Is(err, site.ErrTooLarge):
 		if s.Cargo != nil {
 			l.cargoRefused = len(s.Cargo)

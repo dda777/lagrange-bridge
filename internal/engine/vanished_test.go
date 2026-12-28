@@ -332,6 +332,7 @@ func TestGivenUpAndRecognizedJobsRequestAPlan(t *testing.T) {
 
 func TestModuleVanishesRightAfterABusyReply(t *testing.T) {
 	r := newRig(t, step7(5))
+	r.Config.ActionsPerTick = 1
 	r.game.add("2")
 	r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+job("50", "7", "running", 5, true))})
 	r.tick()

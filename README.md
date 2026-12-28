@@ -158,8 +158,15 @@ rules. If some of the ore is to stay, the bridge asks the game how much there is
 right before the start and never goes below that. How much comes out depends on
 the ore; the bridge does not promise it.
 
-The engine in the bridge leaves at least 15 seconds between two actions, because
-the client freezes for a moment on each. It does not touch jobs you started by
+The engine looks at your modules, collects every job of its own that is ready, looks
+again, and starts the next job in every free module the plan has work for. It sends
+one command at a time and waits a second after each, because the client freezes for a
+moment. Your word on the site counts before the next command, and if the game refuses
+one or does not answer, the rest waits for a new look. If the game stutters, try
+`--action-pause 3s`. With `--actions-per-tick 1` the engine in the bridge works as it
+did before: one command, then 15 seconds of rest.
+
+The engine does not touch jobs you started by
 hand, nor modules you excluded on the site. The bridge looks at the excluded
 modules once more right before each action, also when the engine on the site asks
 for it.
@@ -368,6 +375,9 @@ A snapshot of your production holds:
   and the seconds left;
 - the bridge version, your platform (for example `linux/amd64`), whether the
   game is running, and the times of the readings;
+- with `--engine local`, how many jobs the engine collects and starts at most after one
+  look at your modules (a number, 16 unless you set `--actions-per-tick`), once the site
+  says it takes that;
 - with `--produce --only`, the ids of those modules, once the site says it takes
   them;
 - whether `--loot` is on, once the site says it takes that, and with it what lies
@@ -611,18 +621,23 @@ minute:
 
 | | 2 modules, long jobs | 2 modules, short jobs, recipes waiting | 12 modules, short jobs | 12 modules, nothing can start, 60 recipes waiting |
 | - | - | - | - | - |
-| `list_industry` | 9 | 11 | 17 | 9 |
-| `list_cargo` | 1 | 3.5 | 5 | 1 |
-| `get_ship_state` | 1 | 2.5 | 4 | 1 |
-| `list_recipes` | 0 | 4 | 1.5 | 33 |
-| `control status` | 0.1 | 2.5 | 4 | 0.1 |
-| actions | 0.1 | 2.5 | 4 | 0.1 |
-| all, on average | 11 | 26 | 35 | 44 |
-| all, busiest minute | 14 | 29 | 37 | 47 |
+| `list_industry` | 9 | 12 | 13 | 9 |
+| `list_cargo` | 1 | 3 | 3.5 | 1 |
+| `get_ship_state` | 1 | 2 | 2.5 | 1 |
+| `list_recipes` | 0 | 6 | 7 | 34 |
+| `control status` | 0.1 | 4 | 16 | 0.1 |
+| actions | 0.1 | 4 | 16 | 0.1 |
+| all, on average | 11 | 30 | 57 | 45 |
+| all, busiest minute | 15 | 34 | 82 | 49 |
 
-The last case is close to the ceiling. The engine asks `list_recipes` at most 4
-times in one of its 7 second steps, however many recipes wait, and they take
-turns. It makes at most one action every 15 seconds.
+In these cases a call takes no time. In the game it takes from half a second to
+several, and the next one is sent only when the last has come back. With the times I
+measured there and five busy modules it is 33 calls a minute, 7 of them actions, where
+one action every 15 seconds made 23 calls and 3 actions (`TestFiveModulesWorkSideBySide`).
+
+After one look the engine asks `list_recipes` at most 4 times, and once more after
+each start, however many recipes wait, and they take turns. It collects at most one job
+and starts at most one in each module, 16 actions in all, and begins none after 45 seconds.
 
 While production is off, the bridge asks `list_recipes` again when your cargo has got
 new stacks for a recipe the engine asked about in this run: once for each change, at most

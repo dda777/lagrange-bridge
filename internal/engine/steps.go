@@ -33,12 +33,14 @@ type memo struct {
 	unknown int       // times in a row the game did not know the listed module
 }
 
-// checkKey has the name of the module and not its id: modules of one name run
+// checkKey: with rounds each module has its own turn and its own answers, see keyOf and
+// answer. With one action in a tick, as of old, it has the name of the module and not its id: modules of one name run
 // the same recipes from the same cargo.
-type checkKey struct{ moduleName, recipeID string }
+type checkKey struct{ module, recipeID string }
 
 // check is what list_recipes said about the input of a recipe.
 type check struct {
+	name         string // of the module it was asked for
 	at           time.Time
 	cargoVersion int
 	covered      int
@@ -51,6 +53,9 @@ type check struct {
 	takes map[string]bool
 	// have and perRun are of the input, if the recipe has just one.
 	have, perRun float64
+	inputs       []input // less what the last starts have taken, see spend
+	// corrected: that made a difference. Such an answer holds for TAct only.
+	corrected bool
 }
 
 // covers is how many runs of s the cargo is good for. Of a step that is to leave some of
@@ -166,8 +171,7 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 		if allowed < 1 {
 			continue
 		}
-		key := checkKey{m.Name, s.RecipeID}
-		if c, ok := e.checks[key]; !e.granted[key] && !(ok && e.valid(c, s, now)) {
+		if c, ok := e.answer(m, s, now); !e.granted[e.keyOf(m, s.RecipeID)] && !(ok && e.valid(c, s, now)) {
 			// Not its turn: it keeps waiting, or a start waits for a new answer.
 			if ok && c.covers(s) < 1 {
 				waiting = append(waiting, s)
@@ -243,12 +247,16 @@ func since(times map[string]time.Time, id string, now time.Time) time.Time {
 
 // check asks how many runs the cargo covers. ok is false if the game did not say.
 func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (check, bool) {
-	key := checkKey{m.Name, s.RecipeID}
-	if c, ok := e.checks[key]; ok && e.valid(c, s, now) {
+	key := e.keyOf(m, s.RecipeID)
+	if c, ok := e.answer(m, s, now); ok && e.valid(c, s, now) {
+		e.checks[key] = c
 		return c, true
 	}
 	e.checksAsked[key] = now
 	delete(e.granted, key)
+	if e.round != nil {
+		e.round.checks--
+	}
 	r := e.call(ctx, "list_recipes", map[string]json.RawMessage{"module_id": m.raw, "recipe_id": s.recipeArg()})
 	if r.outcome == refused && r.reason == unknownModule {
 		e.unknownHere(m, s, now)
@@ -274,9 +282,10 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 			Seconds float64    `json:"run_seconds"`
 			Outputs []output   `json:"outputs_per_run"`
 			Inputs  []struct {
-				Name string  `json:"name"`
-				Per  float64 `json:"per_run"`
-				Have float64 `json:"you_have"`
+				Name string          `json:"name"`
+				Type json.RawMessage `json:"type_id"`
+				Per  float64         `json:"per_run"`
+				Have float64         `json:"you_have"`
 				// Stacks are those that qualify: not every stack of a type does.
 				Stacks []struct {
 					ID observe.ID `json:"item_id"`
@@ -291,7 +300,7 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 		if string(recipe.ID) != s.RecipeID {
 			continue
 		}
-		c := check{at: now, cargoVersion: e.cargoVersion, covered: int(recipe.Covered), maxRuns: max(1, int(recipe.MaxRuns)), outputs: recipe.Outputs, runSeconds: recipe.Seconds}
+		c := check{name: m.Name, at: now, cargoVersion: e.cargoVersion, covered: int(recipe.Covered), maxRuns: max(1, int(recipe.MaxRuns)), outputs: recipe.Outputs, runSeconds: recipe.Seconds}
 		if len(recipe.Inputs) > 0 {
 			c.takes = map[string]bool{}
 		}
@@ -299,22 +308,32 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 			if input.Stacks == nil {
 				c.takes = nil
 			}
+			var stacks []string
 			for _, stack := range input.Stacks {
+				stacks = append(stacks, string(stack.ID))
 				if c.takes != nil {
 					c.takes[string(stack.ID)] = true
 				}
 			}
-			if input.Have < input.Per {
+			in := e.leftOf(s, inputOf(input.Name, input.Type, input.Have, input.Per, input.Stacks != nil, stacks))
+			if in.have < input.Have {
+				c.covered, c.corrected = coveredBy(c.covered, in), true
+			}
+			c.inputs = append(c.inputs, in)
+			if in.have < in.perRun {
 				c.missing = append(c.missing, input.Name)
 			}
 		}
 		if len(recipe.Inputs) == 1 {
-			c.have, c.perRun = recipe.Inputs[0].Have, recipe.Inputs[0].Per
+			c.have, c.perRun = c.inputs[0].have, c.inputs[0].perRun
 		}
 		if recipe.Name != "" {
 			s.Name = recipe.Name
 		}
 		e.checks[key] = c
+		if e.round != nil && c.covered > 0 {
+			e.round.asked[checkKey{m.Name, s.RecipeID}] = true
+		}
 		return c, true
 	}
 	return check{}, false
@@ -338,7 +357,7 @@ func (e *Engine) namesStacks(m module, s *step) bool {
 	if len(s.ItemIDs) == 0 || e.noStacks[s.RecipeID] {
 		return false
 	}
-	takes := e.checks[checkKey{m.Name, s.RecipeID}].takes
+	takes := e.checks[e.keyOf(m, s.RecipeID)].takes
 	return takes == nil || !slices.ContainsFunc(s.ItemIDs, func(id string) bool { return !takes[id] })
 }
 
@@ -381,6 +400,8 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		}
 		s.left -= d.Runs
 		e.started[s.RecipeID] += d.Runs
+		e.planUsed = true
+		e.spend(e.keyOf(m, s.RecipeID), d.Runs)
 		*known = memo{}
 		e.forget(m.ID)
 		e.failOthers(m.ID, e.now())
@@ -398,7 +419,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		e.unsaved = &d
 		return false
 	case r.outcome == executed || r.outcome == unknown:
-		e.replanDue = true
+		e.replanDue, e.last = true, unknown
 		d.Kind, d.Text = StartUnconfirmed, "no answer to the start, the next reading will tell"
 		e.emit(d)
 		return false
@@ -443,6 +464,9 @@ func (e *Engine) unknownHere(m module, s *step, now time.Time) {
 	known.unknown++
 	known.rest = now.Add(pause)
 	e.outOfReach(m.ID, now, true)
+	if e.round != nil {
+		e.round.unknown[m.ID] = true
+	}
 	e.alert("unknown:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: s.Name, RecipeID: s.RecipeID, Runs: s.left, Text: fmt.Sprintf("%s: %s is tried again in %d min", unknownText(m.ID), e.Called(s.RecipeID, s.Name), int(pause.Minutes()))})
 }
 

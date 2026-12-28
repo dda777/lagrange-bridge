@@ -37,7 +37,8 @@ const (
 	TIdle = 120 * time.Second
 	// TStuck is how long a job may be overdue, or a step may wait for input.
 	TStuck = 600 * time.Second
-	// TAct is the least time between two actions: the client freezes on each.
+	// TAct is the least time between two actions if there is one in a tick, see
+	// Config.ActionsPerTick: the client freezes on each.
 	TAct = 15 * time.Second
 	// TCalm is the pause after a call without an answer. It doubles up to TCalmMax.
 	TCalm    = 30 * time.Second
@@ -182,6 +183,14 @@ type Config struct {
 	// MaxChecksPerTick is how many calls of list_recipes a tick may make. The steps
 	// of the plan take turns. DefaultMaxChecksPerTick if not set.
 	MaxChecksPerTick int
+	// ActionsPerTick is how many actions may follow from one reading, see round. 0, the
+	// default, stands for twice the modules the engine is allowed in; more than
+	// MaxActionsPerTick are never made. 1 is the pace of a client that needs its rest: one
+	// action, and the next one TAct later after a new reading.
+	ActionsPerTick int
+	// ActionPause is the least time between two actions of a round. DefaultActionPause if
+	// not set.
+	ActionPause time.Duration
 	// MaxLostActions is how many calls of one command (start_job, collect_output
 	// or stack_all) in a row may bring no answer before that command stops for
 	// LostActionsPause. A change of Control.Goal or Control.Resume ends the stop
@@ -270,6 +279,7 @@ type Engine struct {
 	checks       map[checkKey]check
 	checksAsked  map[checkKey]time.Time // when each was last asked for
 	granted      map[checkKey]bool      // those this tick may ask for
+	drawn        []draw                 // what the last starts took
 	cargoVersion int
 	memos        map[stepKey]*memo
 	// noStacks: by recipe, the game has refused a start for the stacks it named. It is
@@ -287,6 +297,13 @@ type Engine struct {
 
 	// Pace.
 	acted         time.Time
+	round         *round    // open: more actions may follow from its reading
+	quick         bool      // the next action may follow the last one after ActionPause
+	eager         bool      // see Eager
+	last          outcome   // of the last action
+	planUsed      bool      // a job was started from the plan in use
+	counts        bool      // the last reading counts for GoneAfter
+	countedAt     time.Time // the last one that did
 	stacked       time.Time
 	stackDenied   bool      // the program may not stack
 	unsaved       *Decision // the start of this tick, until the state is saved
@@ -412,8 +429,9 @@ func (e *Engine) readControl() Control {
 	return control
 }
 
-// Tick reads the production once and does at most one action. It never waits: an
-// action whose time has not come is left to a later tick, see NotBefore. done
+// Tick does at most one action. It never waits: an action whose time has not come is
+// left to a later call, see NotBefore. As a rule it reads the production first; while a
+// round is open, see Eager, it goes on from the reading the round has. done
 // means the goal is reached and every module is free. In another ship the engine
 // only reads, until the pilot asks to go on there, see Control.Resume.
 // An error means the production could not be read or ctx is done; the caller
@@ -429,6 +447,8 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	}()
 	control := e.readControl()
 	e.follow(control)
+	open := e.round
+	e.round, e.eager = nil, false
 	running := control.State == StateRunning
 	aimless := control.Goal == ""
 	if running {
@@ -445,6 +465,12 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 		return false, ctx.Err()
 	}
 	e.idle, e.halted, e.gaveUp = false, false, false
+	if open != nil && !jumped && open.holds(control, now) {
+		e.round = open
+		return false, cmp.Or(e.advance(ctx, now), ctx.Err())
+	}
+	// A plan that is due needs a cargo that has settled.
+	e.quick = e.quick && !e.planDue(now)
 
 	industry, modules, err := e.readIndustry(ctx)
 	if err != nil {
@@ -454,10 +480,7 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 		e.replanDue = true
 	}
 	e.allowed = Control{Excluded: maps.Clone(control.Excluded), Only: slices.Clone(control.Only)}
-	e.locate(modules)
-	e.join(modules)
-	e.resumeReading(now)
-	e.account(modules, now)
+	e.takeOver(modules, now)
 	if running && aimless {
 		e.alert("no_goal", Decision{Kind: NoPlan, Text: "no goal"})
 	}
@@ -471,15 +494,22 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 		return false, ctx.Err()
 	}
 	e.dropUnknown(modules, true)
-	asked := !aimless && e.replan(ctx, industry, modules, now)
+	asked := !aimless && !e.settling(now) && e.replan(ctx, industry, modules, now)
+	// A planner that failed is asked again at the usual pace.
+	e.eager = asked && e.batches() && e.planned && e.made.Equal(now)
 	// Asking for a plan takes long, and the reading is old by then: the actions
 	// are left to the next tick.
 	if running && !asked {
 		e.watch(modules, now)
 		e.watchHold(ctx, modules, now)
-		e.work(ctx, modules, now, aimless)
+		if e.batches() {
+			e.round = e.newRound(control, modules, now)
+			err = e.advance(ctx, now)
+		} else {
+			e.work(ctx, modules, now, aimless)
+		}
 	}
-	if err := ctx.Err(); err != nil {
+	if err := cmp.Or(err, ctx.Err()); err != nil {
 		return false, err
 	}
 	return !aimless && e.fresh(now) && e.finished(modules), nil
@@ -589,12 +619,17 @@ func (e *Engine) alert(key string, d Decision) {
 	e.emit(d)
 }
 
-func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules []module, now time.Time) (asked bool) {
+// planDue reports whether it is time to ask for a plan.
+func (e *Engine) planDue(now time.Time) bool {
 	wait := TReplan
 	if e.replanDue {
 		wait = replanSoon
 	}
-	if e.halted || !e.asked.IsZero() && now.Sub(e.asked) < wait {
+	return e.asked.IsZero() || now.Sub(e.asked) >= wait
+}
+
+func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules []module, now time.Time) (asked bool) {
+	if e.halted || !e.planDue(now) {
 		return false
 	}
 	e.asked = now
@@ -622,7 +657,7 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 			e.steps = append(e.steps, &step{Step: s, left: s.Runs})
 		}
 	}
-	e.planned, e.replanDue, e.made = true, false, now
+	e.planned, e.replanDue, e.made, e.planUsed = true, false, now, false
 	e.incomplete = plan.Incomplete || plan.Skipped > 0 || len(plan.Missing) > 0
 	e.setBudget()
 	e.clean = true

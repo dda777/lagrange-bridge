@@ -62,6 +62,52 @@ func TestASiteThatRefusesOnlyGetsTheRest(t *testing.T) {
 	}
 }
 
+func TestTheSiteHearsHowManyActionsATickHas(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*prodRig)
+		want   int
+	}{
+		"the default":            {func(*prodRig) {}, 16},
+		"--actions-per-tick 1":   {func(r *prodRig) { r.perTick = 1 }, 1},
+		"--actions-per-tick 5":   {func(r *prodRig) { r.perTick = 5 }, 5},
+		"without --produce":      {func(r *prodRig) { r.gate.Local = false }, 0},
+		"the engine on the site": {func(r *prodRig) { r.gate.Engine = site.ModeServer }, 0},
+		"an older site":          {func(r *prodRig) { r.harness.site.takesActions = false }, 0},
+	} {
+		r := newProdRig(t, site.ModeLocal, func(r *prodRig) { r.harness.site.takesActions = true }, c.change)
+		r.tick()
+		if s := r.site.last(t); s.Bridge.Actions != 0 {
+			t.Errorf("%s: %d before the site has said that it takes it", name, s.Bridge.Actions)
+		}
+		r.wait()
+		s := r.site.last(t)
+		if text, _ := json.Marshal(s.Bridge); s.Bridge.Actions != c.want || strings.Contains(string(text), "actions") != (c.want != 0) {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+}
+
+// The site has gone back to a version that refuses the field: one snapshot is lost, no more.
+func TestASiteThatRefusesActionsGetsTheRest(t *testing.T) {
+	r := newProdRig(t, site.ModeLocal, func(r *prodRig) { r.harness.site.takesActions = true })
+	r.tick()
+	r.wait()
+	r.harness.site.takesActions = false
+	r.harness.site.refuse = func(s site.Snapshot) error {
+		if s.Bridge.Actions != 0 {
+			return &site.APIError{Status: 400}
+		}
+		return nil
+	}
+	posts := r.harness.site.count()
+	for range 8 {
+		r.wait()
+	}
+	if n := r.harness.site.count() - posts; n != 7 {
+		t.Errorf("%d snapshots of 8 were taken", n)
+	}
+}
+
 func TestTheSiteHearsThatRefiningIsUnderstood(t *testing.T) {
 	r := newProdRig(t, site.ModeLocal)
 	r.tick()

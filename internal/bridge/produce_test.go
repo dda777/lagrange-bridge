@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dda777/lagrange-bridge/internal/engine"
 	"github.com/dda777/lagrange-bridge/internal/gp"
 	"github.com/dda777/lagrange-bridge/internal/produce"
 	"github.com/dda777/lagrange-bridge/internal/remote"
@@ -33,6 +34,11 @@ type factory struct {
 	short   int
 	// ship is added to the ids of the modules: another one is another ship.
 	ship int
+	// shop, if set, tells the recipes apart. ran holds the times of the jobs, made
+	// how many were collected.
+	shop *shop
+	ran  [][2]time.Time
+	made int
 	// takes is how long a run lasts.
 	takes time.Duration
 	// lose has the answers of one command lost after it was carried out, deny has
@@ -121,7 +127,11 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 				id, text = fmt.Sprint(f.ship, id[1:]), "null"
 				id = strings.ReplaceAll(id, " ", "")
 			}
-			modules = append(modules, fmt.Sprintf(`{"module_id":%s,"name":"Emergency Printer","kind":"printer","online":true,"job":%s}`, id, text))
+			name := "Emergency Printer"
+			if f.shop != nil {
+				name = f.shop.names[len(modules)]
+			}
+			modules = append(modules, fmt.Sprintf(`{"module_id":%s,"name":%q,"kind":"printer","online":true,"job":%s}`, id, name, text))
 		}
 		return `{"modules":[` + strings.Join(modules, ",") + `]}`
 	case "list_cargo":
@@ -131,6 +141,9 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 	case "list_recipes":
 		if f.recipes != "" {
 			return f.recipes
+		}
+		if f.shop != nil {
+			return f.shop.recipe(string(args["recipe_id"]))
 		}
 		covered := 1000
 		if recipe, _ := strconv.Atoi(string(args["recipe_id"])); f.short != 0 && recipe >= f.short {
@@ -146,6 +159,10 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 		json.Unmarshal(args["recipe_id"], &j.recipe)
 		json.Unmarshal(args["runs"], &j.runs)
 		j.end = f.clock.Now().Add(time.Duration(j.runs) * f.takes)
+		if f.shop != nil {
+			j.end = f.clock.Now().Add(time.Duration(j.runs) * f.shop.run[string(args["recipe_id"])])
+		}
+		f.ran = append(f.ran, [2]time.Time{f.clock.Now(), j.end})
 		f.jobs[module] = j
 		return fmt.Sprintf(`{"job_id":%d,"runs":%d}`, j.id, j.runs)
 	case "collect_output":
@@ -156,6 +173,7 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 			return f.full
 		}
 		delete(f.jobs, module)
+		f.made++
 		return `{"ok":true}`
 	case "stack_all":
 		return `{"ok":true}`
@@ -250,6 +268,7 @@ type prodRig struct {
 	site    *prodSite
 	gate    *produce.Gate
 	dir     string
+	perTick int // engine.Config.ActionsPerTick
 }
 
 func golden() string {
@@ -309,7 +328,7 @@ func (r *prodRig) connect() {
 			}
 			return json.RawMessage(r.site.plan), r.site.planErr
 		}}
-		r.loop.Produce.Engine = produce.NewLocal(caller, planner, feed, saved, file.Save)
+		r.loop.Produce.Engine = produce.NewLocal(caller, planner, feed, saved, engine.Config{Persist: file.Save, ActionsPerTick: r.perTick})
 	}
 	r.loop.Calls = &remote.Calls{Game: caller, Produce: r.gate.Local, Loot: r.gate.Loot, Allowed: r.gate.Serve, Store: remote.NewFileStore(r.dir), Clock: r.clock,
 		Post: func(_ context.Context, id string, result site.CallResult) error {
@@ -336,7 +355,7 @@ func (r *prodRig) pass(d time.Duration) {
 			next = at
 		}
 		if next.After(end) {
-			r.clock.advance(end.Sub(r.clock.Now()))
+			r.clock.advance(max(0, end.Sub(r.clock.Now()))) // Calls may take time in a test.
 			return
 		}
 		r.clock.advance(max(0, next.Sub(r.clock.Now())))
@@ -617,8 +636,8 @@ func TestLocalEngineCallBudget(t *testing.T) {
 	}{
 		{"two modules, long jobs", 2, time.Hour, true, 0, 120},
 		{"two modules, short jobs, recipes waiting", 2, 10 * second, true, 3, 400},
-		{"twelve modules", 12, 10 * second, true, 0, 450},
-		{"nothing can start, 60 recipes waiting", 12, time.Hour, false, 5, 450},
+		{"twelve modules", 12, 10 * second, true, 0, 600},
+		{"nothing can start, 60 recipes waiting", 12, time.Hour, false, 5, 480},
 	} {
 		r := newProdRig(t, "local", func(r *prodRig) {
 			r.factory.modules, r.factory.takes, r.factory.short = printers(c.modules), c.takes, 1000
@@ -642,8 +661,10 @@ func TestLocalEngineCallBudget(t *testing.T) {
 		if len(r.factory.calls) > c.most {
 			t.Errorf("%s: %d calls, at most %d", c.name, len(r.factory.calls), c.most)
 		}
-		// 9 readings and 4 checks in each, the rest is what 4 actions take.
-		if worst > 60 {
+		// 9 readings and 4 checks in each, the rest is what the actions take: three calls, and
+		// a reading for a few of them. A call takes no time here; in the game it takes about a
+		// second, and there are never two at once, see TestFiveModulesWorkSideBySide.
+		if worst > 90 {
 			t.Errorf("%s: %d calls in a minute", c.name, worst)
 		}
 		if c.startable && c.takes < time.Minute && used["start_job"] < 8 {

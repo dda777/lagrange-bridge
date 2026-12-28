@@ -112,6 +112,8 @@ type fakePilot struct {
 	// inCall runs while the api waits for the game, without any lock.
 	inCall func(command string)
 	lane   sync.Mutex
+	// waiting calls of the engine at the moment, and the most there were.
+	waiting, queued int
 
 	started   map[string]int
 	starts    int
@@ -224,6 +226,8 @@ func (a *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/bridge/engine/call":
+		a.with(func() { p.waiting++; p.queued = max(p.queued, p.waiting) })
+		defer a.with(func() { p.waiting-- })
 		p.lane.Lock()
 		defer p.lane.Unlock()
 		a.call(w, p, body.Command, body.Arguments)

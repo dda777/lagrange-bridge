@@ -452,6 +452,7 @@ func TestJobAndLostStartInOneModuleEndApart(t *testing.T) {
 // A busy reply names our job, and the module vanishes before the job was read.
 func TestLongJobFromABusyReplyIsKeptUntilItCouldHaveFinished(t *testing.T) {
 	r := newRig(t, step7(5))
+	r.Config.ActionsPerTick = 1
 	r.game.add("2")
 	all := r.game.modules
 	r.game.on("list_recipes", hours(2), hours(2))

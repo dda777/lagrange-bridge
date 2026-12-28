@@ -50,6 +50,9 @@ type Fleet struct {
 	// that was sent may take once the program is told to stop.
 	MaxAccounts   int
 	Linger, Grace time.Duration
+	// ActionsPerTick and ActionPause are those of engine.Config, for every account.
+	ActionsPerTick int
+	ActionPause    time.Duration
 
 	stopping context.Context
 	plans    slots

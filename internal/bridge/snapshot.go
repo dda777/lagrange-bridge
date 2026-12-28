@@ -28,7 +28,7 @@ func (l *Loop) heartbeat() *site.Snapshot {
 	return &site.Snapshot{
 		V:      1,
 		At:     l.now().UnixMilli(),
-		Bridge: site.Bridge{Version: truncate(l.Version, maxVersion), Platform: runtime.GOOS + "/" + runtime.GOARCH, Engine: engine, Loot: l.lootFlag(), Only: l.only(), Refine: !l.refineRefused},
+		Bridge: site.Bridge{Version: truncate(l.Version, maxVersion), Platform: runtime.GOOS + "/" + runtime.GOARCH, Engine: engine, Loot: l.lootFlag(), Only: l.only(), Refine: !l.refineRefused, Actions: l.actions()},
 		Game:   "closed",
 		Events: []site.Event{},
 	}
@@ -40,6 +40,15 @@ func (l *Loop) only() []string {
 		return nil
 	}
 	return l.Produce.Gate.Only
+}
+
+// actions is how many of them the engine in this bridge does in a tick, or 0 if there is
+// none or the site has not said that it takes that.
+func (l *Loop) actions() int {
+	if !l.takesActions || l.Produce == nil || !l.Produce.Gate.Local || l.Produce.Engine == nil {
+		return 0
+	}
+	return l.Produce.Engine.Actions()
 }
 
 // shipFrom picks the only four fields of get_ship_state that leave the

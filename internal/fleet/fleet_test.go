@@ -397,6 +397,23 @@ func TestPauseAndResume(t *testing.T) {
 	r.until("more starts", func() bool { return p.starts > starts })
 }
 
+// The queue of the site takes four calls, and drops one that has waited for 20 s: a tick with
+// many actions sends each of them when the last one was answered.
+func TestManyActionsWaitForEachOther(t *testing.T) {
+	r := newRig(t)
+	p := r.api.pilot("acc_1", map[string]int{"7": 60}, "1", "2", "3", "4", "5")
+	r.start(t.TempDir())
+	r.until("the goal", p.reached)
+	r.wantStarted(p)
+	r.api.with(func() {
+		actions, readings := p.calls["start_job"]+p.calls["collect_output"], p.calls["list_industry"]
+		t.Logf("%d actions, %d readings", actions, readings)
+		if p.queued != 1 || p.held > 0 {
+			t.Errorf("%d calls at a time, %d actions refused", p.queued, p.held)
+		}
+	})
+}
+
 // The bridge connects again: the account keeps its goroutine. If it stays away,
 // the goroutine ends, and the state brings the account back.
 func TestBridgeOffline(t *testing.T) {

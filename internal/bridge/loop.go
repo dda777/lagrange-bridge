@@ -148,6 +148,7 @@ type Loop struct {
 	takesContainers bool
 	accepts         accepts
 	takesOnly       bool // the site takes the ids of --only
+	takesActions    bool // the site takes how many actions a tick has
 	// refineRefused: an older site does not take Bridge.Refine. That goes out from the
 	// first snapshot on: a bridge that names it later would count as an old one first.
 	refineRefused bool

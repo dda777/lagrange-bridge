@@ -121,6 +121,7 @@ func TestAttemptsAreCapped(t *testing.T) {
 func TestBusyWithOurJobSettlesTheStart(t *testing.T) {
 	ours := job("50", "7", "running", 5, true)
 	r := newRig(t, step7(5))
+	r.Config.ActionsPerTick = 1
 	r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+ours), then: r.put("1", ours)})
 	r.tick()
 	r.after(TCalm)
@@ -136,6 +137,7 @@ func TestBusyWithOurJobSettlesTheStart(t *testing.T) {
 func TestBusyWithAnotherJobSettlesNothing(t *testing.T) {
 	for _, other := range []string{job("50", "8", "running", 5, true), job("50", "7", "completing", 5, true), job("50", "7", "running", 5, false)} {
 		r := newRig(t, step7(5))
+		r.Config.ActionsPerTick = 1
 		r.game.on("start_job", lost(nil), answer{raw: gameError("busy", `,"job":`+other)})
 		r.tick()
 		r.after(TCalm)

@@ -26,6 +26,7 @@ func TestRefusesToStart(t *testing.T) {
 		"public api":       {"ENGINE_API_URL", "https://lagrange.social/api"},
 		"open health port": {"ENGINE_HEALTH_ADDR", "0.0.0.0:8795"},
 		"no accounts":      {"ENGINE_MAX_ACCOUNTS", "0"},
+		"too many actions": {"ENGINE_ACTIONS_PER_TICK", "17"},
 		"no state folder":  {"ENGINE_STATE_DIR", "/nonexistent/x"},
 	} {
 		env := map[string]string{}
