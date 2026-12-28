@@ -20,6 +20,7 @@ import (
 	"github.com/dda777/lagrange-bridge/internal/allow"
 	"github.com/dda777/lagrange-bridge/internal/gp"
 	"github.com/dda777/lagrange-bridge/internal/nearby"
+	"github.com/dda777/lagrange-bridge/internal/reply"
 	"github.com/dda777/lagrange-bridge/internal/site"
 	"github.com/dda777/lagrange-bridge/internal/wallclock"
 )
@@ -243,6 +244,9 @@ func (c *Calls) Execute(ctx context.Context, next Call) (stalled bool) {
 		return false
 	}
 	err := allow.Check(next.command, next.args, c.on()...)
+	if err == nil && siteReplies[next.command] == nil {
+		err = fmt.Errorf("%w: the site does not get %q", allow.ErrNotAllowed, next.command)
+	}
 	if err == nil && next.badArgs {
 		err = allow.ErrBadArgument
 	}
@@ -280,10 +284,7 @@ func (c *Calls) Execute(ctx context.Context, next Call) (stalled bool) {
 		}
 		return nil
 	})
-	r := resultOf(c.Game.Call(call, next.command, next.args))
-	if next.PicksUp() {
-		r = withoutTexts(next.command, r)
-	}
+	r := reduced(next.command, resultOf(c.Game.Call(call, next.command, next.args)))
 	if r.Kind == site.ResultExpired && c.Record != nil {
 		c.Record(gp.Refusal(ctx, c.Clock.Now(), next.command, next.args, r.Kind+": "+r.Reason))
 	}
@@ -294,13 +295,43 @@ func (c *Calls) Execute(ctx context.Context, next Call) (stalled bool) {
 	return next.Acts() && r.Kind == site.ResultPipe
 }
 
-// withoutTexts reduces what the game said about something in space to codes and
-// numbers: its reply may name other pilots.
-func withoutTexts(command string, r site.CallResult) site.CallResult {
+// siteReplies are the commands the site may ask for, each with what it gets of
+// the reply. The game's replies can name other pilots and their ships, so a
+// command that is not here is not executed for the site.
+var siteReplies = map[string]func(raw []byte) json.RawMessage{
+	"list_industry":  reply.CallIndustry,
+	"list_cargo":     reply.Cargo,
+	"list_recipes":   reply.Recipes,
+	"start_job":      reply.Started,
+	"collect_output": reply.Nothing,
+	"pause_job":      reply.Nothing,
+	"resume_job":     reply.Nothing,
+	"stack_all":      reply.Nothing,
+	"take":           pickUp("take"),
+	"loot":           pickUp("loot"),
+	"list_container": pickUp("list_container"),
+}
+
+func pickUp(command string) func([]byte) json.RawMessage {
+	return func(raw []byte) json.RawMessage { return nearby.Result(command, raw) }
+}
+
+// reduced leaves of what the game said only what the site reads, codes and numbers.
+func reduced(command string, r site.CallResult) site.CallResult {
 	switch r.Kind {
-	case site.ResultOK, site.ResultGame:
-		r.Reason, r.Reply = nearby.Reason(r.Reason), nearby.Result(command, r.Reply)
+	case site.ResultOK:
+		r.Reply = siteReplies[command](r.Reply)
+	case site.ResultGame:
+		// A pick-up has its refusals in the same form as its successes.
+		if (Call{command: command}).PicksUp() {
+			r.Reply = siteReplies[command](r.Reply)
+		} else {
+			r.Reply = reply.Refusal(r.Reply)
+		}
+	default:
+		return r
 	}
+	r.Reason = nearby.Reason(r.Reason)
 	return r
 }
 

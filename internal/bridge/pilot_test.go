@@ -51,7 +51,7 @@ func TestThePilotMayCollectWhateverTheEngineDoes(t *testing.T) {
 					})
 					r.ready(printerA, 90)
 					r.tick()
-					if got := r.byPilot(pilot, "collect_output", outputA); got != `ok {"ok":true}` {
+					if got := r.byPilot(pilot, "collect_output", outputA); got != `ok {}` {
 						t.Error(got)
 					}
 					r.wantActions(1)
@@ -109,7 +109,7 @@ func TestThePilotsCallCanDoNothingElse(t *testing.T) {
 	r := newProdRig(t, "local", func(r *prodRig) { r.gate.Only, r.site.production.State = []string{printerA}, "idle" })
 	r.ready(printerA, 90)
 	r.tick()
-	if got := r.byPilot(pilot, "collect_output", outputA); got != `ok {"ok":true}` {
+	if got := r.byPilot(pilot, "collect_output", outputA); got != `ok {}` {
 		t.Error(got)
 	}
 }
@@ -122,7 +122,9 @@ func TestAFullCargoReachesTheSiteWithItsNumbers(t *testing.T) {
 	r.ready(printerA, 90)
 	r.factory.full = fullReply
 	r.tick()
-	if got := r.byPilot(pilot, "collect_output", outputA); got != "game "+fullReply {
+	// The numbers and the codes, without the text of the game.
+	const sent = `{"code":-32000,"data":{"code":"game_error","detail":{"game_reason":"DigitalChemistryJobError_DestinationFull","game_values":{"free":117.1345300608765,"required":128.0},"reason":"refused"}}}`
+	if got := r.byPilot(pilot, "collect_output", outputA); got != "game "+sent {
 		t.Error(got)
 	}
 	if r.factory.jobs[printerA] == nil {
@@ -182,7 +184,7 @@ func TestTheEngineCopesWithItsJobCollectedByThePilot(t *testing.T) {
 		}
 		r.factory.jobs[printerA].end = r.clock.Now()
 		r.tick() // The site sees the job ready.
-		if got := r.byPilot(pilot, "collect_output", outputA); got != `ok {"ok":true}` {
+		if got := r.byPilot(pilot, "collect_output", outputA); got != `ok {}` {
 			t.Fatal(got)
 		}
 		inCargo = 6
@@ -218,7 +220,7 @@ func TestTheEngineCopesWithAForeignJobCollectedByThePilot(t *testing.T) {
 	if !slices.Contains(r.site.kinds(), "foreign_job") {
 		t.Fatalf("%q", r.site.kinds())
 	}
-	if got := r.byPilot(pilot, "collect_output", outputA); got != `ok {"ok":true}` {
+	if got := r.byPilot(pilot, "collect_output", outputA); got != `ok {}` {
 		t.Fatal(got)
 	}
 	inCargo = 4
