@@ -595,20 +595,22 @@ that is 12 `list_industry`, 4 `list_cargo` and 4 `get_ship_state` a minute. Job
 changes can add more cargo and ship reads within the same 5 second limit.
 
 With `--produce --engine local` the engine reads the modules every 7 seconds, and
-the snapshots use that reading instead of one of their own. I counted the calls
+the snapshots use that reading instead of one of their own, unless the bridge has acted
+in the game since: then it reads the modules once more, so that a snapshot never shows
+the cargo after a start and the modules before it. I counted the calls
 of ten simulated minutes in four cases (`TestLocalEngineCallBudget`), here per
 minute:
 
 | | 2 modules, long jobs | 2 modules, short jobs, recipes waiting | 12 modules, short jobs | 12 modules, nothing can start, 60 recipes waiting |
 | - | - | - | - | - |
-| `list_industry` | 9 | 11 | 13 | 9 |
+| `list_industry` | 9 | 11 | 17 | 9 |
 | `list_cargo` | 1 | 3.5 | 5 | 1 |
 | `get_ship_state` | 1 | 2.5 | 4 | 1 |
 | `list_recipes` | 0 | 4 | 1.5 | 33 |
 | `control status` | 0.1 | 2.5 | 4 | 0.1 |
 | actions | 0.1 | 2.5 | 4 | 0.1 |
-| all, on average | 11 | 26 | 31 | 44 |
-| all, busiest minute | 14 | 29 | 33 | 47 |
+| all, on average | 11 | 26 | 35 | 44 |
+| all, busiest minute | 14 | 29 | 37 | 47 |
 
 The last case is close to the ceiling. The engine asks `list_recipes` at most 4
 times in one of its 7 second steps, however many recipes wait, and they take
