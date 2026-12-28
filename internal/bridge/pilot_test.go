@@ -251,12 +251,12 @@ func TestSpaceOfTheCargo(t *testing.T) {
 		return fmt.Sprintf(`{"container_id":730000000001,"name":"My secret","capacity":%s,"used":%s,"free":%s,"dedicated":%s}`, capacity, used, free, dedicated)
 	}
 	for name, c := range map[string]struct{ containers, want string }{
-		"one":           {bin("10", "4", "6", "false"), `{"items":[],"space":{"capacity":10,"used":4,"free":6,"largest":6}}`},
-		"several":       {bin("349.8", "342.47", "7.33", "false") + "," + bin("349.8", "151.82", "197.98", "false"), `{"items":[],"space":{"capacity":699.6,"used":494.29,"free":205.31,"largest":197.98}}`},
-		"dedicated":     {bin("10", "4", "6", "false") + "," + bin("100", "0", "100", "true"), `{"items":[],"space":{"capacity":10,"used":4,"free":6,"largest":6}}`},
-		"none":          {"", totals},
-		"no number":     {bin("10", "4", "6", "false") + "," + bin("10", "4", "null", "false"), totals},
-		"a text":        {bin("10", "4", `"6"`, "false"), totals},
+		"one":       {bin("10", "4", "6", "false"), `{"items":[],"space":{"capacity":10,"used":4,"free":6,"largest":6}}`},
+		"several":   {bin("349.8", "342.47", "7.33", "false") + "," + bin("349.8", "151.82", "197.98", "false"), `{"items":[],"space":{"capacity":699.6,"used":494.29,"free":205.31,"largest":197.98}}`},
+		"dedicated": {bin("10", "4", "6", "false") + "," + bin("100", "0", "100", "true"), `{"items":[],"space":{"capacity":10,"used":4,"free":6,"largest":6}}`},
+		"none":      {"", totals},
+		"no number": {bin("10", "4", "6", "false") + "," + bin("10", "4", "null", "false"), totals},
+		"a text":    {bin("10", "4", `"6"`, "false"), totals},
 		// The game gives a free room below zero for a container filled past its room.
 		"overfilled":    {bin("10", "14", "-4", "false") + "," + bin("10", "4", "6", "false"), `{"items":[],"space":{"capacity":20,"used":18,"free":6,"largest":6}}`},
 		"used below 0":  {bin("10", "-1", "4", "false"), totals},
