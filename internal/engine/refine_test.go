@@ -183,7 +183,9 @@ func TestRefineStaysInTheModuleWhenTheCargoIsFull(t *testing.T) {
 	r.after(TAct)
 	r.wantKind(CargoFull, 1)
 	r.wantKind(Collected, 0)
+	r.game.cargo = `{"items":[{"type_id":5,"quantity":1}]}` // Something was moved.
 	r.after(TRecheck)
+	r.after(Tick)
 	r.wantKind(Collected, 1)
 	r.wantCalls("start_job", 1)
 }

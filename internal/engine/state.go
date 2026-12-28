@@ -61,6 +61,8 @@ type State struct {
 	// with no WaitingOver yet. WaitingAway: the same for the other ship.
 	Waiting     map[string]bool
 	WaitingAway bool
+	// NoRoom: module id -> the finished job in it that did not fit into the hold.
+	NoRoom map[string]NoRoom
 	// Goal and Resume are the last ones seen in Control.
 	Goal   string
 	Resume uint64
@@ -93,6 +95,7 @@ func (e *Engine) Snapshot() State {
 		Rearm:        len(e.rearmed) > 0,
 		Waiting:      maps.Clone(e.waits),
 		WaitingAway:  e.told,
+		NoRoom:       maps.Clone(e.noRoom),
 		Goal:         e.goal,
 		Resume:       e.resumed,
 	}
@@ -169,6 +172,7 @@ func (e *Engine) Restore(s State) {
 	maps.Copy(e.exhausted, s.Exhausted)
 	maps.Copy(e.rearmed, s.Rearmed)
 	// These stops go on. They are announced again, and closed once.
+	maps.Copy(e.noRoom, s.NoRoom)
 	maps.Copy(e.waits, s.Waiting)
 	maps.Copy(e.again, s.Waiting)
 	e.told, e.toldBefore = s.WaitingAway, s.WaitingAway

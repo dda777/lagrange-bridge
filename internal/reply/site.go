@@ -13,6 +13,8 @@ var (
 	codeForm = regexp.MustCompile(`^[A-Za-z0-9_]{1,80}$`)
 
 	cargoFields = map[string]field{"item_id": gameID, "type_id": gameID, "type_name": gameText, "quantity": gameNumber, "unit": gameText}
+	// The room of a container, without its name and id: a unit is not split between two.
+	roomFields = map[string]field{"capacity": gameNumber, "free": gameNumber, "dedicated": gameBool}
 	// The stacks say by their ids alone which of them a recipe takes.
 	stackFields  = map[string]field{"item_id": gameID}
 	inputFields  = map[string]field{"name": gameText, "per_run": gameNumber, "you_have": gameNumber, "stacks": list(stackFields)}
@@ -97,6 +99,12 @@ func CallIndustry(raw []byte) json.RawMessage {
 // their names are left out.
 func Cargo(raw []byte) json.RawMessage {
 	return only(raw, map[string]field{"items": list(cargoFields)})
+}
+
+// CallCargo answers a call for list_cargo: the stacks, and how much room each container
+// has, by which the engine sees whether a finished job may fit by now.
+func CallCargo(raw []byte) json.RawMessage {
+	return only(raw, map[string]field{"items": list(cargoFields), "containers": list(roomFields)})
 }
 
 // Recipes keeps what the engine reads of a list_recipes reply.

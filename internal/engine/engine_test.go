@@ -350,22 +350,7 @@ func TestStackAllAtMostOncePerTStack(t *testing.T) {
 	}
 }
 
-func TestDestinationFull(t *testing.T) {
-	r := newRig(t, step7(5))
-	r.tick()
-	r.game.finish("1")
-	full := answer{raw: gameError("refused", `,"text":"DestinationFull"`)}
-	r.game.on("collect_output", full, full)
-	r.after(TAct)
-	r.run(TRecheck - 2*Tick)
-	r.wantCalls("collect_output", 1)
-	r.run(3 * Tick)
-	r.wantCalls("collect_output", 2)
-	r.wantKind(CargoFull, 1)
-	r.wantKind(Collected, 0)
-}
-
-// A full hold is not a failure, however long it stays full.
+// A full hold is not a failure, however long it stays full and whatever the pilot tries.
 func TestAFullHoldIsNeverReportedAsErrors(t *testing.T) {
 	r := newRig(t, step7(5))
 	r.tick()
@@ -373,9 +358,12 @@ func TestAFullHoldIsNeverReportedAsErrors(t *testing.T) {
 	full := answer{raw: gameError("refused", `,"text":"DigitalChemistryJobError_DestinationFull"`)}
 	r.game.on("collect_output", full, full, full, full, full, full)
 	r.after(TAct)
-	r.run(4*TRecheck + 10*Tick)
+	for range 5 {
+		r.control.Resume++
+		r.run(2 * TRecheck)
+	}
 	r.wantCalls("collect_output", 6)
-	r.wantKind(CargoFull, 1)
+	r.wantKind(CargoFull, 6) // One for each time the pilot asked.
 	r.wantKind(Errors, 0)
 }
 

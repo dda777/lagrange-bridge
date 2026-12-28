@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,8 @@ type game struct {
 	refuse func(command string, args map[string]json.RawMessage) string
 	calls  []gameCall
 	jobs   int
+	// cargo is the reply to list_cargo; no items if it is empty.
+	cargo string
 }
 
 func gameError(reason, detail string) string {
@@ -105,7 +108,7 @@ func (g *game) simulate(command string, args map[string]json.RawMessage) string 
 		}
 		return `{"modules":[` + strings.Join(rows, ",") + `]}`
 	case "list_cargo":
-		return `{"items":[]}`
+		return cmp.Or(g.cargo, `{"items":[]}`)
 	case "list_recipes":
 		id := string(args["recipe_id"])
 		r, ok := g.recipes[id]

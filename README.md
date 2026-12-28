@@ -174,6 +174,12 @@ Two things stop the engine until you say that it may go on:
 - You boarded another ship. The engine sees other modules than before and does
   nothing in them. `status` calls this another ship.
 
+One more thing waits, but only in its own module: a finished job the hold has no room
+for. The game refuses the collect, the feed says so once, and the bridge leaves the
+output where it is. It tries again when it sees more room in the hold, or when you
+press Continue. It does not keep trying on a timer, because the client freezes for a few
+seconds each time. While such a job waits, the bridge reads the cargo once a minute.
+
 To continue, press Continue on the production page of the site. After a used up
 budget, the runs of that recipe in the next complete plan may be started once
 more. In another ship, the bridge starts to produce there. A new goal in the
@@ -382,8 +388,8 @@ With `--produce` more is sent:
 - for a call the site sends, only the fields it reads of the reply
   ([internal/reply](internal/reply)). `list_industry`: the module and job fields
   listed above. `list_cargo`: every stack with its item id, type, quantity and unit,
-  without containers. `list_recipes`: recipes, amounts and the ids of the stacks
-  they take. `start_job`: the job id and the runs. `collect_output`, `stack_all`,
+  and of each container its capacity and free room, without name, id or contents.
+  `list_recipes`: recipes, amounts and the ids of the stacks they take. `start_job`: the job id and the runs. `collect_output`, `stack_all`,
   `pause_job` and `resume_job`: nothing but the outcome. A refusal: its codes, the
   numbers the game gave and your own job in the module, never its text. The site
   cannot ask for `get_ship_state` or any read command not named here.

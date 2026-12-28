@@ -104,7 +104,7 @@ func TestOtherCommandsAreNotForTheSite(t *testing.T) {
 func TestRepliesKeepWhatIsRead(t *testing.T) {
 	for command, want := range map[string]string{
 		"list_industry":  `{"modules":[{"job":{"job_id":9,"makes":[{"quantity":5,"type_id":2,"type_name":"Lens"}],"recipe":"Lens","recipe_id":1,"runs":5,"runs_done":1,"seconds_left":12.5,"started_by_you":true,"state":"running"},"kind":"printer","module_id":7,"name":"Printer","online":true}]}`,
-		"list_cargo":     `{"items":[{"item_id":11,"quantity":5,"type_id":2,"type_name":"Lens","unit":"units"}]}`,
+		"list_cargo":     `{"containers":[{"capacity":1,"dedicated":false,"free":1}],"items":[{"item_id":11,"quantity":5,"type_id":2,"type_name":"Lens","unit":"units"}]}`,
 		"list_recipes":   `{"recipes":[{"inputs_per_run":[{"name":"Ore","per_run":10,"stacks":[{"item_id":11}],"you_have":40}],"max_runs":5,"name":"Lens","outputs_per_run":[{"name":"Lens","per_run":1,"type_id":2}],"recipe_id":1,"run_seconds":10,"runs_covered":4}]}`,
 		"start_job":      `{"job_id":9,"runs":2}`,
 		"collect_output": `{}`,

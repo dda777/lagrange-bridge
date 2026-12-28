@@ -300,7 +300,7 @@ func (c *Calls) Execute(ctx context.Context, next Call) (stalled bool) {
 // command that is not here is not executed for the site.
 var siteReplies = map[string]func(raw []byte) json.RawMessage{
 	"list_industry":  reply.CallIndustry,
-	"list_cargo":     reply.Cargo,
+	"list_cargo":     reply.CallCargo,
 	"list_recipes":   reply.Recipes,
 	"start_job":      reply.Started,
 	"collect_output": reply.Nothing,
