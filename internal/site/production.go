@@ -118,10 +118,11 @@ func (c *Client) PostDecisions(ctx context.Context, token string, decisions []De
 }
 
 // Plan asks the site what is still to be made. cargo and industry are the
-// game's replies as they are.
+// game's replies as they are. refine says that steps that refine are understood: the
+// site leaves them out for a program that does not say so.
 func (c *Client) Plan(ctx context.Context, token string, cargo, industry json.RawMessage) (json.RawMessage, error) {
 	var plan json.RawMessage
-	_, err := c.postPacked(ctx, "/bridge/plan", token, map[string]json.RawMessage{"cargo": cargo, "industry": industry}, MaxWire, &plan)
+	_, err := c.postPacked(ctx, "/bridge/plan", token, map[string]any{"cargo": cargo, "industry": industry, "refine": true}, MaxWire, &plan)
 	return plan, err
 }
 

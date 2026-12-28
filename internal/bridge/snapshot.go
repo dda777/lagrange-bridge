@@ -28,7 +28,7 @@ func (l *Loop) heartbeat() *site.Snapshot {
 	return &site.Snapshot{
 		V:      1,
 		At:     l.now().UnixMilli(),
-		Bridge: site.Bridge{Version: truncate(l.Version, maxVersion), Platform: runtime.GOOS + "/" + runtime.GOARCH, Engine: engine, Loot: l.lootFlag(), Only: l.only()},
+		Bridge: site.Bridge{Version: truncate(l.Version, maxVersion), Platform: runtime.GOOS + "/" + runtime.GOARCH, Engine: engine, Loot: l.lootFlag(), Only: l.only(), Refine: !l.refineRefused},
 		Game:   "closed",
 		Events: []site.Event{},
 	}

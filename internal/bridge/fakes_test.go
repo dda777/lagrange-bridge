@@ -217,6 +217,8 @@ type fakeSite struct {
 	takesDocked bool
 	// takesOnly: the site knows the ids of --only.
 	takesOnly bool
+	// takesRefine: the site knows Bridge.Refine.
+	takesRefine bool
 	// gzipRefused is reported once; wire replaces the size on the wire.
 	gzipRefused bool
 	wire        func(site.Snapshot) int
@@ -257,7 +259,7 @@ func (s *fakeSite) PostState(ctx context.Context, token string, snap site.Snapsh
 		}
 	}
 	s.posts = append(s.posts, snap)
-	reply := site.Reply{PollMs: s.pollMs, NeedCargo: s.needCargo, CargoSpace: s.takesSpace, CargoContainers: s.takesContainers, Nearby: s.takesNearby, NeedNearby: s.needNearby, Docked: s.takesDocked, Only: s.takesOnly, GzipRefused: s.gzipRefused}
+	reply := site.Reply{PollMs: s.pollMs, NeedCargo: s.needCargo, CargoSpace: s.takesSpace, CargoContainers: s.takesContainers, Nearby: s.takesNearby, NeedNearby: s.needNearby, Docked: s.takesDocked, Only: s.takesOnly, Refine: s.takesRefine, GzipRefused: s.gzipRefused}
 	s.needCargo, s.gzipRefused, s.needNearby = false, false, false
 	return reply, nil
 }

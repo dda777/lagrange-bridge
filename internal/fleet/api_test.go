@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -170,6 +171,10 @@ func (a *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	}
 	if r.URL.Path == "/bridge/engine/accounts" && r.Method == http.MethodGet {
+		if r.URL.Query().Get("refine") != "1" {
+			fail(w, 400, "no_refine")
+			return
+		}
 		a.accounts(w)
 		return
 	}
@@ -199,6 +204,10 @@ func (a *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer p.lane.Unlock()
 		a.call(w, p, body.Command, body.Arguments)
 	case "/bridge/engine/plan":
+		if !bytes.Contains(data, []byte(`"refine":true`)) {
+			fail(w, 400, "no_refine")
+			return
+		}
 		a.plan(w, p, body.Cargo, body.Industry)
 	case "/bridge/engine/decisions":
 		a.with(func() { p.decisions = append(p.decisions, body.Decisions...) })

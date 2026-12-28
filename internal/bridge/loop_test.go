@@ -549,6 +549,7 @@ func TestRefusedCompressionIsNoted(t *testing.T) {
 // refuseCargo makes the site answer 400 to any snapshot with cargo, and counts
 // those.
 func (h *harness) refuseCargo() (refused *int) {
+	h.loop.refineTaken, h.site.takesRefine = true, true // It is no older site.
 	refused = new(int)
 	h.site.refuse = func(s site.Snapshot) error {
 		if s.Cargo == nil {

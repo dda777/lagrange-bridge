@@ -81,6 +81,12 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		}
 		reply, err = l.postState(ctx, token, s)
 	}
+	if status(err) == http.StatusBadRequest && s.Bridge.Refine && (!l.refineTaken || s.Cargo == nil) {
+		// An older site refuses the field, and the rest of the snapshot must not wait. If
+		// the site took it before, the cargo is the likelier cause and goes first.
+		l.refineRefused, l.refineTaken, s.Bridge.Refine = true, false, false
+		reply, err = l.postState(ctx, token, s)
+	}
 	// After a post with the cargo, or without cargo that did not fit, it is not
 	// known what the site has until it says it took this one.
 	if s.Cargo != nil || s.CargoDropped {
@@ -104,6 +110,8 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		}
 		l.answered = asked
 		l.takesSpace, l.takesContainers, l.takesOnly = reply.CargoSpace, reply.CargoContainers, reply.Only
+		l.refineTaken = reply.Refine
+		l.refineRefused = l.refineRefused && !reply.Refine
 		l.heard(reply.Production)
 		l.refusedNoted = false
 		l.poll = min(max(time.Duration(reply.PollMs)*time.Millisecond, minPoll), maxPoll)

@@ -62,6 +62,44 @@ func TestASiteThatRefusesOnlyGetsTheRest(t *testing.T) {
 	}
 }
 
+func TestTheSiteHearsThatRefiningIsUnderstood(t *testing.T) {
+	r := newProdRig(t, site.ModeLocal)
+	r.tick()
+	if s := r.site.last(t); !s.Bridge.Refine {
+		t.Error("not in the first snapshot")
+	}
+}
+
+// An older site refuses the field: the same snapshot goes out without it at once, and
+// the field comes back when the site says that it takes it.
+func TestAnOlderSiteGetsSnapshotsWithoutRefine(t *testing.T) {
+	r := newProdRig(t, site.ModeLocal)
+	refused := 0
+	r.harness.site.refuse = func(s site.Snapshot) error {
+		if s.Bridge.Refine {
+			refused++
+			return &site.APIError{Status: 400}
+		}
+		return nil
+	}
+	r.tick()
+	if s := r.site.last(t); s.Bridge.Refine || refused != 1 || r.harness.site.count() != 1 {
+		t.Fatalf("%+v after %d refusals", s.Bridge, refused)
+	}
+	for range 5 {
+		r.wait()
+	}
+	if refused != 1 || r.harness.site.count() != 6 {
+		t.Errorf("%d refused, %d taken", refused, r.harness.site.count())
+	}
+	r.harness.site.refuse, r.harness.site.takesRefine = nil, true
+	r.wait()
+	r.wait()
+	if !r.site.last(t).Bridge.Refine {
+		t.Error("the site was updated and does not hear of it")
+	}
+}
+
 // The site finds the goal done and switches production off: the engine, which has not
 // heard of it yet, is refused a plan. That is a normal end.
 func TestSwitchedOffByTheSiteIsNoFailure(t *testing.T) {

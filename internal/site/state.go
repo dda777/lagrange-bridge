@@ -56,6 +56,9 @@ type Bridge struct {
 	// Only holds the ids of the only modules this run acts in (--only). It goes out
 	// only to a site that has said it takes it; none means every module.
 	Only []string `json:"only,omitempty"`
+	// Refine: the engine in this program honours the level of a step that refines. The
+	// site gives no such steps to a bridge without it.
+	Refine bool `json:"refine,omitempty"`
 }
 
 // Ship is all that is told about the ship: no position and no ids.
@@ -93,6 +96,8 @@ type Reply struct {
 	Docked bool `json:"docked"`
 	// Only: the site takes Bridge.Only.
 	Only bool `json:"only"`
+	// Refine: the site takes Bridge.Refine.
+	Refine bool `json:"refine"`
 	// Production is what the pilot has set on the site, or nil if the site did
 	// not say or said it in a form that is not understood.
 	Production *Production `json:"-"`

@@ -341,6 +341,8 @@ A snapshot of your production holds:
   the largest first), without names, ids or contents: one unit of a product
   cannot be split between containers. A site gets the sums or the list only if
   it says it takes them;
+- that this version understands refining: the site gives no such work to one that
+  does not say so. An older site refuses this, and gets the snapshot without it;
 - events: a job started, ready, collected, paused or resumed, a module went
   offline, the game opened or closed, a server shutdown. They carry at most a
   module name, a recipe name with its number and a number of runs, or the time of the shutdown
@@ -373,7 +375,7 @@ With `--produce` more is sent:
 - with `--engine local`, a request for a plan. It carries the reply to
   `list_cargo` as the game gave it: every stack with its item id, its container
   and the containers with their names. The site needs the item ids to say which
-  stacks a job should use. It also carries the reply to `list_industry`, with the
+  stacks a job should use. It says that this version understands refining. It also carries the reply to `list_industry`, with the
   materials of running jobs, after the engine has edited it: free modules you
   excluded or left out of `--only` are removed, busy ones among them lose their
   name, and jobs of the bridge that this reading does not show are added;

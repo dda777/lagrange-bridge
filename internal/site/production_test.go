@@ -81,7 +81,7 @@ func TestProductionRequests(t *testing.T) {
 		"/bridge/calls/AAAAAAAAAAAAAAAAAAAAAA/result", `{"reply":{},"kind":"expired"}`)
 	answer = `{"printOrder":[]}`
 	plan, err := c.Plan(ctx, "tok", json.RawMessage(`{"items":[]}`), json.RawMessage(`{"modules":[]}`))
-	check(err, "/bridge/plan", `{"cargo":{"items":[]},"industry":{"modules":[]}}`)
+	check(err, "/bridge/plan", `{"cargo":{"items":[]},"industry":{"modules":[]},"refine":true}`)
 	if string(plan) != answer {
 		t.Errorf("%s", plan)
 	}

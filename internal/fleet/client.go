@@ -191,12 +191,13 @@ type Account struct {
 }
 
 // Accounts lists the pilots who chose the engine on the site, whose bridge is
-// connected and may produce. Rows that cannot be read are left out and counted.
+// connected and may produce. The question says that this engine understands steps that
+// refine: the site shows it before the first plan. Rows that cannot be read are left out and counted.
 func (c *Client) Accounts(ctx context.Context) (accounts []Account, unread int, err error) {
 	var reply struct {
 		Accounts []json.RawMessage `json:"accounts"`
 	}
-	if err := c.send(ctx, listTimeout, http.MethodGet, "/accounts", nil, &reply); err != nil {
+	if err := c.send(ctx, listTimeout, http.MethodGet, "/accounts?refine=1", nil, &reply); err != nil {
 		return nil, 0, err
 	}
 	if reply.Accounts == nil {
@@ -232,7 +233,7 @@ func (c *Client) call(ctx context.Context, account, command string, args map[str
 
 // plan also gives for how long no job may be started from now.
 func (c *Client) plan(ctx context.Context, account string, cargo, industry json.RawMessage) (plan json.RawMessage, hold time.Duration, err error) {
-	err = c.send(ctx, planTimeout, http.MethodPost, "/plan", map[string]any{"accountId": account, "cargo": cargo, "industry": industry}, &plan)
+	err = c.send(ctx, planTimeout, http.MethodPost, "/plan", map[string]any{"accountId": account, "cargo": cargo, "industry": industry, "refine": true}, &plan)
 	if err != nil {
 		return nil, 0, err
 	}
