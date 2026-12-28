@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,8 @@ import (
 // makes it run all of them:
 //
 //	ENGINE_SIM_FULL=1 go test ./internal/engine/ -run Sim
+//
+// ENGINE_SIM_RANDOM=500 adds that many random seeds to every mode.
 
 const (
 	simSeeds  = 12
@@ -331,7 +334,7 @@ func (s *sim) byHand(m *simModule, recipe string, runs int, mine bool) {
 	s.stats.pilotJobs++
 	s.jobs++
 	m.job = &simJob{id: fmt.Sprint(5000 + s.jobs), recipe: recipe, runs: runs, end: s.time.Add(s.between(5, 600)), mine: mine, pilot: true}
-	m.shown = true
+	m.blank, m.shown = 0, true // What was left of the last job's blank readings is not its.
 }
 
 // sameByHand starts what the engine might have started, too.
@@ -350,10 +353,6 @@ func (s *sim) sameByHand(m *simModule) {
 // there was no reading of the module just before, and more often then they lack it.
 func (s *sim) lacks(m *simModule, back bool) bool {
 	j := m.job
-	if j == nil {
-		m.blank = 0
-		return false
-	}
 	p := 0.01
 	if back || !j.read {
 		p = 0.1
@@ -532,7 +531,7 @@ func (s *sim) execute(m *simModule, recipe string, runs int, sent time.Time) str
 	s.jobs++
 	m.job = &simJob{id: fmt.Sprint(5000 + s.jobs), recipe: recipe, runs: runs, end: s.time.Add(s.takes(recipe, runs)), mine: true, sent: sent}
 	m.job.readEnd = m.job.end
-	m.shown = true
+	m.blank, m.shown = 0, true // What was left of the last job's blank readings is not its.
 	s.ran[recipe] += runs
 	if sent.Equal(s.time) { // Not a late one.
 		s.checkPlanned(recipe)
@@ -1303,7 +1302,9 @@ var simFound = map[string][]int64{
 	// A busy reply named a job, and the harness took the reading without it for a free one.
 	"two ships":           {664},
 	"local with restarts": {13, 39, 43, 49, 405},
-	"greedy planner":      {65},
+	// The harness gave a job the blank readings left over from the one before: with its own
+	// that made three in a row. The engine without the start after refused stacks as well.
+	"greedy planner": {65, 737241703156, 175741069120, 202435899287, 198027250404},
 }
 
 func TestSimulation(t *testing.T) {
@@ -1314,6 +1315,7 @@ func TestSimulation(t *testing.T) {
 	if os.Getenv("ENGINE_SIM_FULL") != "" {
 		seeds = simFull
 	}
+	random, _ := strconv.Atoi(os.Getenv("ENGINE_SIM_RANDOM"))
 	for _, mode := range []simMode{
 		{name: "local"},
 		{name: "local with restarts", restarts: true},
@@ -1329,6 +1331,9 @@ func TestSimulation(t *testing.T) {
 			tried := slices.Clone(simFound[mode.name])
 			for seed := range int64(seeds) {
 				tried = append(tried, seed)
+			}
+			for range random {
+				tried = append(tried, rand.Int63n(1<<40))
 			}
 			for _, seed := range tried {
 				s := &sim{t: t, seed: seed, mode: mode, rnd: rand.New(rand.NewSource(seed)), stats: stats,
