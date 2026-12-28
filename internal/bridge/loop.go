@@ -117,6 +117,9 @@ type Loop struct {
 	// answered is what polls was when the last post the site took was begun.
 	answered uint64
 	nextTick time.Time
+	// settled is before when no cycle starts, whoever asks: the client needs the
+	// time after a pick-up or an action that got no answer.
+	settled  time.Time
 	poll     time.Duration
 	lastPost time.Time
 	// lastCycle is when the latest cycle started, whatever came of it.
@@ -309,6 +312,9 @@ func (l *Loop) tick(ctx context.Context) error {
 		if t := last.Add(postGap); !last.IsZero() && t.After(free) {
 			free = t
 		}
+	}
+	if l.settled.After(free) {
+		free = l.settled
 	}
 	if now.Before(free) {
 		l.nextTick = free

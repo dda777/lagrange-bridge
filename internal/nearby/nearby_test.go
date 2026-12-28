@@ -248,3 +248,23 @@ func TestReasons(t *testing.T) {
 		}
 	}
 }
+
+// The replies of loot were never recorded: a field of another type than assumed
+// is left out, and the rest is still told.
+func TestAFieldOfAnotherTypeDoesNotLoseTheOthers(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"taken":{"items":[]},"cargo_full":true,"prompt_id":5}`:              `{"cargo_full":true,"prompt":true}`,
+		`{"taken":3,"items":4,"cargo_full":true,"pending":"no"}`:              `{"cargo_full":true}`,
+		`{"cargo_full":"yes","pending":true,"prompt_id":"7"}`:                 `{"pending":true,"prompt":true}`,
+		`{"data":{"detail":{"reason":5,"game_reason":"Full","prompt_id":1}}}`: `{"prompt":true,"game_reason":"Full"}`,
+		`{"data":"x","cargo_full":true,"reason":["a"],"game_reason":{"a":1}}`: `{"cargo_full":true}`,
+		`[1]`: `{}`,
+	} {
+		if got := string(Result("loot", []byte(raw))); got != want {
+			t.Errorf("%s: %s", raw, got)
+		}
+	}
+	if got := string(Result("list_container", []byte(`{"items":5}`))); got != `{}` {
+		t.Error(got)
+	}
+}

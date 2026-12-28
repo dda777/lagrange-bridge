@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -91,9 +92,10 @@ func (e *Engine) call(ctx context.Context, command string, args map[string]json.
 	return r
 }
 
-// count reports a command that keeps failing. Some refusals are part of the work.
+// count reports a command that keeps failing. Some refusals are part of the work,
+// a full hold among them: it is reported as cargo_full.
 func (e *Engine) count(command string, r result) {
-	if r.outcome == executed || r.outcome == refused && (r.reason == "too_many_runs" || r.reason == "nothing_made" || r.reason == "busy" || r.reason == unknownModule) {
+	if r.outcome == executed || r.outcome == refused && (r.reason == "too_many_runs" || r.reason == "nothing_made" || r.reason == "busy" || r.reason == unknownModule || command == "collect_output" && cargoFull(r.reply)) {
 		e.failures[command] = 0
 		return
 	}
@@ -102,6 +104,9 @@ func (e *Engine) count(command string, r result) {
 		e.alert("errors:"+command, Decision{Kind: Errors, Text: fmt.Sprintf("%s failed %d times in a row: %s", command, n, r.reason)})
 	}
 }
+
+// cargoFull tells whether the game refused a collect for lack of room.
+func cargoFull(reply gp.Reply) bool { return bytes.Contains(reply.Raw, []byte("DestinationFull")) }
 
 // NotBefore returns the time before which a tick can do no action. A caller
 // that wants no delay beyond the pace may tick then as well. It must not tick

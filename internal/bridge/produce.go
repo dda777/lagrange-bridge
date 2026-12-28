@@ -134,10 +134,12 @@ func (l *Loop) execute(ctx context.Context, call remote.Call) {
 		l.cargoRead, l.around.read = time.Time{}, time.Time{}
 		// The harpoon takes up to 3 s to reel an object in.
 		l.nextTick = l.now().Add(settleFor)
+		l.settled = l.nextTick
 	}
 	if stalled {
 		l.stalled = l.now()
 		l.nextTick = l.now().Add(settleFor)
+		l.settled = l.nextTick
 	}
 	if l.Produce != nil {
 		l.Produce.Report()

@@ -47,8 +47,9 @@ type Bridge struct {
 	Version  string `json:"version"`
 	Platform string `json:"platform"`
 	Engine   string `json:"engine"`
-	// Loot: things may be picked up through this bridge (--loot).
-	Loot bool `json:"loot,omitempty"`
+	// Loot: whether things may be picked up through this bridge (--loot). nil
+	// towards a site that has not said that it takes what lies nearby.
+	Loot *bool `json:"loot,omitempty"`
 }
 
 // Ship is all that is told about the ship: no position and no ids.

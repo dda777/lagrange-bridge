@@ -183,37 +183,33 @@ type result struct {
 	LeftOut int    `json:"left_out,omitempty"`
 }
 
+// field reads one field of a reply. One that is missing or of another type than
+// assumed is the zero value, and takes no other field with it.
+func field[T any](in map[string]json.RawMessage, key string) (v T) {
+	if json.Unmarshal(in[key], &v) != nil {
+		var zero T
+		return zero
+	}
+	return v
+}
+
 // Result makes of the game's reply to command what is sent to the site.
 func Result(command string, raw []byte) json.RawMessage {
-	type facts struct {
-		Reason     string          `json:"reason"`
-		GameReason string          `json:"game_reason"`
-		Prompt     json.RawMessage `json:"prompt_id"`
-	}
-	var reply struct {
-		facts
-		Pending   bool               `json:"pending"`
-		CargoFull bool               `json:"cargo_full"`
-		Taken     *[]json.RawMessage `json:"taken"`
-		Items     *[]json.RawMessage `json:"items"`
-		Data      struct {
-			Detail facts `json:"detail"`
-		} `json:"data"`
-	}
+	var reply map[string]json.RawMessage
 	var out result
 	if json.Unmarshal(raw, &reply) == nil {
-		detail := reply.Data.Detail
-		out.Pending, out.CargoFull = reply.Pending, reply.CargoFull
-		out.Prompt = given(reply.Prompt) || given(detail.Prompt) || detail.Reason == "blocked_by_prompt"
-		if gameReasonForm.MatchString(detail.GameReason) {
-			out.GameReason = detail.GameReason
+		detail := field[map[string]json.RawMessage](field[map[string]json.RawMessage](reply, "data"), "detail")
+		out.Pending, out.CargoFull = field[bool](reply, "pending"), field[bool](reply, "cargo_full")
+		out.Prompt = given(reply["prompt_id"]) || given(detail["prompt_id"]) || field[string](detail, "reason") == "blocked_by_prompt"
+		if reason := field[string](detail, "game_reason"); gameReasonForm.MatchString(reason) {
+			out.GameReason = reason
 		}
-		if command == "loot" && reply.Taken != nil {
-			n := len(*reply.Taken)
+		if taken := field[*[]json.RawMessage](reply, "taken"); command == "loot" && taken != nil {
+			n := len(*taken)
 			out.Taken = &n
 		}
-		if command == "list_container" && reply.Items != nil {
-			out.Items, out.LeftOut = content(*reply.Items)
+		if items := field[*[]json.RawMessage](reply, "items"); command == "list_container" && items != nil {
+			out.Items, out.LeftOut = content(*items)
 		}
 	}
 	text, _ := json.Marshal(out)

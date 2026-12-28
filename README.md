@@ -330,8 +330,8 @@ A snapshot of your production holds:
   and the seconds left;
 - the bridge version, your platform (for example `linux/amd64`), whether the
   game is running, and the times of the readings;
-- with `--loot`, that it is on and what lies near your ship, see [What the site gets
-  of it](#what-the-site-gets-of-it).
+- whether `--loot` is on, once the site says it takes that, and with it what lies
+  near your ship, see [What the site gets of it](#what-the-site-gets-of-it).
 
 The cargo totals are sent when they change. In between, a snapshot only says
 that the cargo is the same, with the time it was last read. The totals also go
@@ -539,6 +539,8 @@ With the engine on the site, the calls it sends come on top of the bridge's own
 6 a minute. The site sends one at a time.
 
 With `--loot` two `list_nearby` a minute are added, and one more after each pick-up.
+If that one gets no answer, only it waits, 30, then 60, then 120 seconds, and the
+site shows the list as old. Production and the other readings go on.
 
 While the game is closed, it runs only `ghostprotocol list`, every 15 seconds.
 If the client does not answer, the bridge leaves it alone for 30, then 60, then

@@ -364,6 +364,20 @@ func TestDestinationFull(t *testing.T) {
 	r.wantKind(Collected, 0)
 }
 
+// A full hold is not a failure, however long it stays full.
+func TestAFullHoldIsNeverReportedAsErrors(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.tick()
+	r.game.finish("1")
+	full := answer{raw: gameError("refused", `,"text":"DigitalChemistryJobError_DestinationFull"`)}
+	r.game.on("collect_output", full, full, full, full, full, full)
+	r.after(TAct)
+	r.run(4*TRecheck + 10*Tick)
+	r.wantCalls("collect_output", 6)
+	r.wantKind(CargoFull, 1)
+	r.wantKind(Errors, 0)
+}
+
 func TestPausedReadsOnly(t *testing.T) {
 	r := newRig(t, step7(5))
 	r.stacked = time.Time{}

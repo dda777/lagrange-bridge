@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -37,18 +38,28 @@ func newLootRig(t *testing.T, change ...func(*prodRig)) *prodRig {
 	}}, change...)...)
 }
 
+// told is what s says of --loot, or "" if nothing.
+func told(s site.Snapshot) string {
+	if s.Bridge.Loot == nil {
+		return ""
+	}
+	return strconv.FormatBool(*s.Bridge.Loot)
+}
+
+func on(s site.Snapshot) bool { return told(s) == "true" }
+
 func ballOf(id string) string { return `{"ball_id":"` + id + `"}` }
 
 func TestTheListGoesOutWhenItChanged(t *testing.T) {
 	r := newLootRig(t)
 	r.tick()
-	if s := r.site.last(t); s.Nearby != nil || s.Bridge.Loot || r.factory.count("list_nearby") != 0 {
+	if s := r.site.last(t); s.Nearby != nil || s.Bridge.Loot != nil || r.factory.count("list_nearby") != 0 {
 		t.Fatalf("the site has not said that it takes the list: %+v", s)
 	}
 	r.wait()
 	s := r.site.last(t)
 	var items []nearby.Item
-	if !s.Bridge.Loot || s.Nearby == nil || s.Nearby.Same || json.Unmarshal(s.Nearby.Items, &items) != nil || len(items) != 15 || s.Nearby.At != r.clock.Now().UnixMilli() {
+	if !on(s) || s.Nearby == nil || s.Nearby.Same || json.Unmarshal(s.Nearby.Items, &items) != nil || len(items) != 15 || s.Nearby.At != r.clock.Now().UnixMilli() {
 		t.Fatalf("%+v", s.Nearby)
 	}
 	first := s.Nearby.At
@@ -116,23 +127,23 @@ func TestNoPilotAndNoShipIsSent(t *testing.T) {
 func TestNothingIsReadWithoutTheFlagTheLinkAndTheSite(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(*prodRig)
-		loot   bool // the site hears of the flag
+		loot   string // what the site hears of --loot: "" nothing
 	}{
-		"no flag": {func(r *prodRig) { r.gate.Loot = false }, false},
+		"no flag": {func(r *prodRig) { r.gate.Loot = false }, "false"},
 		"--produce for --loot": {func(r *prodRig) {
 			r.gate.Loot, r.gate.Local = false, true
 			r.gate.Scope = func() ([]string, error) { return []string{"bridge:read", "bridge:produce", "bridge:loot"}, nil }
-		}, false},
+		}, "false"},
 		"a link without the right": {func(r *prodRig) {
 			r.gate.Scope = func() ([]string, error) { return []string{"bridge:read", "bridge:produce"}, nil }
-		}, true},
-		"an older site": {func(r *prodRig) { r.harness.site.takesNearby = false }, false},
+		}, "true"},
+		"an older site": {func(r *prodRig) { r.harness.site.takesNearby = false }, ""},
 	} {
 		r := newLootRig(t, c.change)
 		for range 5 {
 			r.wait()
 		}
-		if s := r.site.last(t); r.factory.count("list_nearby") != 0 || s.Nearby != nil || s.Bridge.Loot != c.loot {
+		if s := r.site.last(t); r.factory.count("list_nearby") != 0 || s.Nearby != nil || told(s) != c.loot {
 			t.Errorf("%s: %+v", name, s)
 		}
 		if got := r.byPilot(pilot, "take", ballOf(chunk)); got != "not_allowed {}" {
@@ -197,7 +208,7 @@ func TestTheListEndsWithTheReading(t *testing.T) {
 		r.wait()
 		r.wait()
 		s := r.site.last(t)
-		if s.Nearby != nil || !s.Bridge.Loot || s.Game != "running" || r.loop.status.Game != "running" || r.loop.backoff != 0 {
+		if s.Nearby != nil || !on(s) || s.Game != "running" || r.loop.status.Game != "running" || r.loop.backoff != 0 {
 			t.Errorf("%s: %+v %s", name, s, r.loop.status.Game)
 		}
 		if got := r.byPilot(pilot, "take", ballOf(chunk)); got != "not_allowed {}" {
@@ -220,7 +231,7 @@ func TestASiteThatRefusesTheListGetsTheRest(t *testing.T) {
 	r.wait()
 	r.wait()
 	r.harness.site.refuse = func(s site.Snapshot) error {
-		if s.Nearby != nil || s.Bridge.Loot {
+		if s.Nearby != nil || s.Bridge.Loot != nil {
 			return &site.APIError{Status: 400}
 		}
 		return nil
@@ -286,5 +297,105 @@ func TestTheReadingsTakeTurnsWithTheOthers(t *testing.T) {
 	r.pass(10 * time.Minute) // The fake game panics on two calls at once.
 	if n := r.factory.count("list_nearby"); n < 18 || n > 20 {
 		t.Error(fmt.Sprint(n, " readings in 10 minutes"))
+	}
+}
+
+// A list_nearby that gets no answer slows that reading only: the engine goes on
+// at its usual rate.
+func TestASilentListNearbyDoesNotStopProduction(t *testing.T) {
+	run := func(silent bool) *prodRig {
+		r := newProdRig(t, "local", func(r *prodRig) {
+			r.gate.Loot = true
+			r.gate.Scope = func() ([]string, error) { return []string{"bridge:read", "bridge:produce", "bridge:loot"}, nil }
+			r.harness.site.takesNearby = true
+			r.factory.nearby = recorded()
+			if silent {
+				r.factory.lose = "list_nearby"
+			}
+			// ghostprotocol gives up after 15 s.
+			r.factory.hold = func(command string) {
+				if silent && command == "list_nearby" {
+					r.clock.advance(15 * second)
+				}
+			}
+		})
+		r.pass(10 * time.Minute)
+		return r
+	}
+	heard, silent := run(false), run(true)
+	if got, want := silent.factory.actions(), heard.factory.actions(); want < 10 || got < want-2 {
+		t.Errorf("%d actions, %d while list_nearby answers", got, want)
+	}
+	// 30, 60 and then every 120 s.
+	if n := silent.factory.count("list_nearby"); n < 3 || n > 8 {
+		t.Errorf("list_nearby asked %d times in 10 minutes", n)
+	}
+	if silent.loop.status.Game != "running" || silent.loop.backoff != 0 {
+		t.Errorf("%s, backoff %v", silent.loop.status.Game, silent.loop.backoff)
+	}
+}
+
+// The list read last stays, with its own time, so the site shows it as old; the
+// reading comes back once the game answers.
+func TestASilentListNearbyKeepsTheOldList(t *testing.T) {
+	r := newLootRig(t)
+	r.wait()
+	r.wait()
+	read := r.site.last(t).Nearby.At
+	r.factory.lose = "list_nearby"
+	for range 12 {
+		r.wait()
+		if s := r.site.last(t); s.Nearby == nil || s.Nearby.At != read || s.Game != "running" {
+			t.Fatalf("%+v", s.Nearby)
+		}
+	}
+	r.factory.lose = ""
+	for range 12 {
+		r.wait()
+	}
+	if s := r.site.last(t); s.Nearby == nil || s.Nearby.At == read {
+		t.Errorf("%+v", s.Nearby)
+	}
+}
+
+// A poll of the site does not cut short the time the harpoon has.
+func TestAPollDoesNotCancelTheWaitAfterAPickUp(t *testing.T) {
+	r := newLootRig(t)
+	r.wait()
+	r.wait()
+	reads := r.factory.count("list_nearby")
+	r.byPilot(pilot, "take", ballOf(chunk))
+	r.clock.advance(300 * time.Millisecond)
+	r.loop.polled()
+	r.tick()
+	if n := r.factory.count("list_nearby"); n != reads {
+		t.Errorf("read %v after the pick-up", 300*time.Millisecond)
+	}
+	if d := r.wait(); d != settleFor-300*time.Millisecond || r.factory.count("list_nearby") != reads+1 {
+		t.Errorf("after %v: %d readings", d, r.factory.count("list_nearby")-reads)
+	}
+}
+
+// A bridge without --loot says that it knows pick-up, and stops saying it to a
+// site that has gone back to a version that refuses the field.
+func TestASiteThatRefusesTheFlagGetsTheRest(t *testing.T) {
+	r := newLootRig(t, func(r *prodRig) { r.gate.Loot = false })
+	r.wait()
+	r.wait()
+	if s := r.site.last(t); told(s) != "false" {
+		t.Fatalf("%q", told(s))
+	}
+	r.harness.site.refuse = func(s site.Snapshot) error {
+		if s.Bridge.Loot != nil {
+			return &site.APIError{Status: 400}
+		}
+		return nil
+	}
+	posts := r.harness.site.count()
+	for range 8 {
+		r.wait()
+	}
+	if n := r.harness.site.count() - posts; n != 7 {
+		t.Errorf("%d snapshots of 8 were taken", n)
 	}
 }
