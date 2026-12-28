@@ -140,6 +140,9 @@ func TestAFullCargoReachesTheSiteWithItsNumbers(t *testing.T) {
 	if n = r.factory.count("collect_output") - n; n != 1 || !slices.Contains(r.site.kinds(), "cargo_full") {
 		t.Errorf("%d tries in 10 minutes, %+v", n, r.site.decisions)
 	}
+	if s := r.loop.Produce.Status().Engine; !strings.HasSuffix(s, "wait for room in the hold: 1") {
+		t.Error(s)
+	}
 }
 
 // goalOf6 makes the site plan 6 runs of one recipe in printer A, less what is in

@@ -177,9 +177,11 @@ Two things stop the engine until you say that it may go on:
 
 One more thing waits, but only in its own module: a finished job the hold has no room
 for. The game refuses the collect, the feed says so once, and the bridge leaves the
-output where it is. It tries again when it sees more room in the hold, or when you
-press Continue. It does not keep trying on a timer, because the client freezes for a few
-seconds each time. While such a job waits, the bridge reads the cargo once a minute.
+output where it is. It collects the output as soon as it sees that you made room. You can
+also press Collect to cargo on that module. While such a job waits, the bridge
+reads the cargo once a minute. The collect itself it tries again only when there is more
+room, and otherwise every 30 minutes, because the client freezes for a few seconds each
+time. If that fails too, the feed says so again.
 
 To continue, press Continue on the production page of the site. After a used up
 budget, the runs of that recipe in the next plan may be started once more. In another ship, the bridge starts to produce there. A new goal in the

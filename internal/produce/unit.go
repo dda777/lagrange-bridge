@@ -2,6 +2,7 @@ package produce
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -159,10 +160,19 @@ func (l *Local) Tick(ctx context.Context) (reading *Reading, silent bool) {
 
 // waiting says what the engine does now that every layer lets it act: in another
 // ship, or with a budget used up, it needs the pilot.
-func (l *Local) waiting() string {
+func (l *Local) waiting() (text string) {
 	state := l.engine.Snapshot()
 	if state.Away {
 		return "waiting for you: the modules changed, this looks like another ship; press continue on the site to produce here"
+	}
+	rooms := 0
+	for _, n := range state.NoRoom {
+		if !n.Again {
+			rooms++
+		}
+	}
+	if rooms > 0 {
+		defer func() { text += fmt.Sprintf("; finished jobs that wait for room in the hold: %d", rooms) }()
 	}
 	var spent []string
 	for id, name := range state.Exhausted {

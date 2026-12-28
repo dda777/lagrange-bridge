@@ -215,7 +215,7 @@ func (e *Engine) outOfRoom(ctx context.Context, m module, reply gp.Reply) {
 			text += fmt.Sprintf(" (%s m3 needed, %s free in all)", cubic(says.Required), cubic(*says.Free))
 		}
 		e.emit(Decision{Kind: CargoFull, Reason: ReasonNoRoom, ModuleID: m.ID, Recipe: m.Job.Recipe, RecipeID: m.Job.RecipeID, Runs: m.Job.Runs,
-			Text: text + ": the output stays in the module until there is more, or until you press continue"})
+			Text: text + ": the output is collected as soon as there is room; the Collect button on the module does it too"})
 	}
 	e.readCargo(ctx)
 }

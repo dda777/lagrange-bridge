@@ -105,6 +105,13 @@ func TestALongWaitTriesOnceMore(t *testing.T) {
 	r.wantCalls("collect_output", 1) // Not without a reading.
 }
 
+func TestTheTextNamesWhatThePilotCanDo(t *testing.T) {
+	d := full(t, 384, bins(10, 340)).wantKind(CargoFull, 1)[0]
+	if text := strings.ToLower(d.Text); !strings.Contains(text, "as soon as there is room") || !strings.Contains(text, "collect") || strings.Contains(text, "continue") || len(d.Text) > 200 {
+		t.Errorf("%s", d.Text)
+	}
+}
+
 // The live case: one unit bigger than any container of the ship, tried every minute.
 func TestAHopelessCollectIsNotRepeated(t *testing.T) {
 	r := full(t, 384, bins(10, 340, 30, 7))
