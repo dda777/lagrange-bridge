@@ -46,6 +46,8 @@ type factory struct {
 	nearby, picked string
 	// dock is the answer to get_dock_status.
 	dock string
+	// cargo, if set, is the answer to list_cargo, and recipes to list_recipes.
+	cargo, recipes string
 	// ships, if set, is the answer to get_ship_state.
 	ships string
 	// shows: jobs are not listed before.
@@ -122,7 +124,14 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 			modules = append(modules, fmt.Sprintf(`{"module_id":%s,"name":"Emergency Printer","kind":"printer","online":true,"job":%s}`, id, text))
 		}
 		return `{"modules":[` + strings.Join(modules, ",") + `]}`
+	case "list_cargo":
+		if f.cargo != "" {
+			return f.cargo
+		}
 	case "list_recipes":
+		if f.recipes != "" {
+			return f.recipes
+		}
 		covered := 1000
 		if recipe, _ := strconv.Atoi(string(args["recipe_id"])); f.short != 0 && recipe >= f.short {
 			covered = 0

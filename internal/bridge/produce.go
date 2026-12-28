@@ -29,6 +29,7 @@ func (l *Loop) prepare() {
 	if l.Produce != nil {
 		l.Produce.Feed.Note = func(text string) { l.note("production", text, "") }
 		l.Produce.Caller.Before = l.keepStatusFresh
+		l.Produce.Caller.Recipes = l.accepts.hear
 		l.Produce.Gate.Stale = l.stale
 	}
 	if l.Calls != nil {

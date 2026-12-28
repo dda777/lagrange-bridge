@@ -35,8 +35,9 @@ The allow list compiled into the program
 ([internal/allow/allow.go](internal/allow/allow.go)) also permits these read
 commands: `list_recipes`, `list_modules`, `list_sections`, `list_storage`,
 `preview_recipe`, `available_commands`. The engine in the bridge uses
-`list_recipes`. Of these the site may ask for `list_recipes` only, while the bridge
-runs with `--produce`.
+`list_recipes`, and so does the bridge after it, see [Load on the
+game](#load-on-the-game). Of these the site may ask for `list_recipes` only, while
+the bridge runs with `--produce`.
 
 The other ways the bridge starts `ghostprotocol`:
 
@@ -352,6 +353,10 @@ A snapshot of your production holds:
   the largest first), without names, ids or contents: one unit of a product
   cannot be split between containers. A site gets the sums or the list only if
   it says it takes them;
+- of the recipes the engine has asked the game about, how much of your cargo the game
+  takes for each input, by type: recipe id, type ids and quantities. A stack can lose the
+  trait a recipe needs, and then the totals say more than you can make. Stack ids and
+  names are not sent, and nothing at all to a site that does not say it takes it;
 - that this version understands refining: the site gives no such work to one that
   does not say so. An older site refuses this, and gets the snapshot without it;
 - events: a job started, ready, collected, paused or resumed, a module went
@@ -615,6 +620,11 @@ minute:
 The last case is close to the ceiling. The engine asks `list_recipes` at most 4
 times in one of its 7 second steps, however many recipes wait, and they take
 turns. It makes at most one action every 15 seconds.
+
+While production is off, the bridge asks `list_recipes` again when your cargo has got
+new stacks for a recipe the engine asked about in this run: once for each change, at most
+8 recipes at one reading of the cargo. That is 8 calls a minute at worst, 32 if the site
+asks for snapshots all the time, and none while the cargo stays as it is.
 
 With the engine on the site, the calls it sends come on top of the bridge's own
 6 a minute. The site sends one at a time.

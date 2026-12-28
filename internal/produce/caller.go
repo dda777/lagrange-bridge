@@ -31,6 +31,8 @@ type Caller struct {
 	Writer *Writer
 	// Before runs before each call; it may be nil.
 	Before func()
+	// Recipes takes each good reply to list_recipes; it may be nil.
+	Recipes func(args map[string]json.RawMessage, raw []byte)
 
 	reading *Reading
 	// acted is when the last action has come back, whoever asked for it and whatever
@@ -88,6 +90,9 @@ func (c *Caller) Call(ctx context.Context, command string, args map[string]json.
 		case gp.OK, gp.Game:
 			c.Gate.lootDenied = false
 		}
+	}
+	if command == "list_recipes" && kind == gp.OK && c.Recipes != nil {
+		c.Recipes(args, reply.Raw)
 	}
 	if command == "list_industry" {
 		c.reading = &Reading{Reply: reply, Err: err, At: c.Clock.Now()}

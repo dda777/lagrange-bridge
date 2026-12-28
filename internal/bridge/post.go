@@ -110,6 +110,7 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		}
 		l.answered = asked
 		l.takesSpace, l.takesContainers, l.takesOnly = reply.CargoSpace, reply.CargoContainers, reply.Only
+		l.accepts.taken = reply.CargoAccepts
 		l.refineTaken = reply.Refine
 		l.refineRefused = l.refineRefused && !reply.Refine
 		l.heard(reply.Production)
