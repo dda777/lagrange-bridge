@@ -1,0 +1,230 @@
+{
+ "summary": "9 jobs on 3 producers, about 1m 2s once materials are in place. Refining: 50 Greenstone, 300 Crude Matter.",
+ "remaining": [
+  {
+   "kind": "refine",
+   "item": "Greenstone",
+   "typeId": 97939,
+   "qty": 50
+  },
+  {
+   "kind": "refine",
+   "item": "Crude Matter",
+   "typeId": 99388,
+   "qty": 300
+  },
+  {
+   "item": "Synthetic Lens Blank",
+   "typeId": 98199,
+   "qty": 1
+  }
+ ],
+ "printOrder": [
+  {
+   "n": 1,
+   "kind": "refine",
+   "input": {
+    "typeId": 97939,
+    "leave": 10
+   },
+   "module": "Emergency Processor #700000000003",
+   "item": "Greenstone",
+   "recipeId": 14,
+   "runs": 25,
+   "maxRunsPerJob": 25,
+   "jobs": 2,
+   "totalRuns": 50,
+   "splitInto": "2 jobs one after another on this module, 25 runs each",
+   "startsAt": {
+    "seconds": 0,
+    "text": "0s"
+   },
+   "takes": {
+    "seconds": 50,
+    "text": "50s"
+   },
+   "after": [],
+   "materials": []
+  },
+  {
+   "n": 2,
+   "kind": "refine",
+   "input": {
+    "typeId": 99388,
+    "leave": 0
+   },
+   "module": "Emergency Printer #700000000001",
+   "item": "Crude Matter",
+   "recipeId": 298,
+   "runs": 2,
+   "maxRunsPerJob": 2,
+   "jobs": 3,
+   "totalRuns": 6,
+   "splitInto": "3 jobs one after another on this module, 2 runs each",
+   "startsAt": {
+    "seconds": 0,
+    "text": "0s"
+   },
+   "takes": {
+    "seconds": 18,
+    "text": "18s"
+   },
+   "after": [],
+   "materials": []
+  },
+  {
+   "n": 3,
+   "kind": "refine",
+   "input": {
+    "typeId": 99388,
+    "leave": 0
+   },
+   "module": "Emergency Printer #700000000002",
+   "item": "Crude Matter",
+   "recipeId": 298,
+   "runs": 2,
+   "maxRunsPerJob": 2,
+   "jobs": 2,
+   "totalRuns": 4,
+   "splitInto": "2 jobs one after another on this module, 2 runs each",
+   "startsAt": {
+    "seconds": 0,
+    "text": "0s"
+   },
+   "takes": {
+    "seconds": 12,
+    "text": "12s"
+   },
+   "after": [],
+   "materials": []
+  },
+  {
+   "n": 4,
+   "module": "Emergency Printer #700000000002",
+   "item": "Optic",
+   "recipeId": 70,
+   "runs": 2,
+   "maxRunsPerJob": 1000,
+   "blockedBy": "missing",
+   "startsAt": {
+    "seconds": 12,
+    "text": "12s"
+   },
+   "takes": {
+    "seconds": 20,
+    "text": "20s"
+   },
+   "after": [],
+   "materials": [
+    {
+     "trait": "Optical Transmission + Mineral Density",
+     "use": null,
+     "see": "missing.materials"
+    }
+   ]
+  },
+  {
+   "n": 5,
+   "module": "Emergency Printer #700000000001",
+   "item": "Synthetic Lens Blank",
+   "recipeId": 54,
+   "runs": 1,
+   "maxRunsPerJob": 5,
+   "blockedBy": "an earlier job that lacks materials",
+   "startsAt": {
+    "seconds": 32,
+    "text": "32s"
+   },
+   "takes": {
+    "seconds": 30,
+    "text": "30s"
+   },
+   "after": [
+    4
+   ],
+   "materials": []
+  }
+ ],
+ "finishesAt": {
+  "seconds": 62,
+  "text": "1m 2s",
+  "at": "2000-01-01T00:00:00.000Z"
+ },
+ "missing": {
+  "materials": [
+   {
+    "need": "Optical Transmission + Mineral Density",
+    "for": [
+     "Optic"
+    ],
+    "take": [
+     {
+      "material": "Olivine",
+      "qty": 960,
+      "unit": "kg",
+      "from": "4 Greenstone"
+     }
+    ],
+    "alternatives": [
+     {
+      "material": "Feldspar",
+      "qty": 960,
+      "unit": "kg",
+      "from": "1 Basalt"
+     },
+     {
+      "material": "Olivine",
+      "qty": 960,
+      "unit": "kg",
+      "from": "1 Inkstone"
+     },
+     {
+      "material": "Olivine",
+      "qty": 960,
+      "unit": "kg",
+      "from": "1 Fieldstone"
+     }
+    ]
+   }
+  ],
+  "ores": [
+   {
+    "item": "Greenstone",
+    "typeId": 97939,
+    "refineRecipeId": 14,
+    "units": 4,
+    "inCargo": 4,
+    "toGather": 0,
+    "toGatherMax": 0,
+    "refineTime": {
+     "seconds": 4,
+     "text": "4s"
+    },
+    "asteroids": [
+     "Mire, C-type (Dominant)",
+     "Scale, G-type (Dominant)",
+     "Char, B-type (Major)",
+     "Grist, P-type (Moderate)",
+     "Murk, T-type (Minor)"
+    ]
+   }
+  ],
+  "quality": "Ore amounts are a range and depend on the ore quality. toGather is the full recipe yield; toGatherMax counts secondary materials at half yield. A poor stack can give even less, down to 0% of one material. The real yield is known only after mining: see outputs[].yield in preview_recipe, then refine and call again with the new cargo.",
+  "noSource": []
+ },
+ "blocked": [],
+ "totals": {
+  "powerOutputMW": 0,
+  "powerUsageMW": 0,
+  "capacitorMJ": 0,
+  "massKg": 422.873
+ },
+ "plannerLink": "https://lagrange.social/production/planner",
+ "notes": [],
+ "data": {
+  "version": "c0-0.0.0",
+  "patch": "0.0.0",
+  "dumped": "2000-01-01"
+ },
+ "goal": "1700000000000"
+}

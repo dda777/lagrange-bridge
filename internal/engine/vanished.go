@@ -95,23 +95,29 @@ func (e *Engine) takes(m module, recipeID string, runs int) time.Duration {
 	return max(0, time.Duration(float64(runs)*c.runSeconds*float64(time.Second)))
 }
 
-// expect keeps a job that was not read yet, as one of ours. takes is 0 if not known.
-func (e *Engine) expect(m module, job observe.Job, takes time.Duration, now time.Time) {
-	c := e.checks[checkKey{m.Name, job.RecipeID}]
-	left := takes
-	if left <= 0 {
-		left = TStuck // For the planner only.
-	}
-	type product struct {
-		Quantity float64         `json:"quantity"`
-		TypeID   json.RawMessage `json:"type_id"`
-		TypeName string          `json:"type_name"`
-	}
+// product is an entry of makes in list_industry, and of outputs in the reply to start_job.
+type product struct {
+	Quantity float64         `json:"quantity"`
+	TypeID   json.RawMessage `json:"type_id"`
+	TypeName string          `json:"type_name"`
+}
+
+// usual is what the recipe of a job makes, if list_recipes has said so.
+func (e *Engine) usual(m module, job observe.Job) []product {
 	makes := []product{}
-	for _, o := range c.outputs {
+	for _, o := range e.checks[checkKey{m.Name, job.RecipeID}].outputs {
 		if len(o.TypeID) > 0 {
 			makes = append(makes, product{o.PerRun * float64(job.Runs), o.TypeID, o.Name})
 		}
+	}
+	return makes
+}
+
+// expect keeps a job that was not read yet, as one of ours. takes is 0 if not known.
+func (e *Engine) expect(m module, job observe.Job, makes []product, takes time.Duration, now time.Time) {
+	left := takes
+	if left <= 0 {
+		left = TStuck // For the planner only.
 	}
 	entry, err := json.Marshal(map[string]any{
 		"module_id": m.raw, "name": m.Name, "online": true,

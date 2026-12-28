@@ -150,6 +150,12 @@ start the bridge without `--only`. A site from before this version is not told.
 | `stack_all` | at most every 10 minutes, to merge split stacks in your cargo; never with `--only` |
 | `pause_job`, `resume_job` | never by the engine in the bridge; the site may send them |
 
+A job may also refine: the queue on the site can say "refine all of this ore" or
+"leave so much of it". Such a job starts with the same command and under the same
+rules. If some of the ore is to stay, the bridge asks the game how much there is
+right before the start and never goes below that. How much comes out depends on
+the ore; the bridge does not promise it.
+
 The engine in the bridge leaves at least 15 seconds between two actions, because
 the client freezes for a moment on each. It does not touch jobs you started by
 hand, nor modules you excluded on the site. The bridge looks at the excluded
@@ -335,6 +341,8 @@ A snapshot of your production holds:
   the largest first), without names, ids or contents: one unit of a product
   cannot be split between containers. A site gets the sums or the list only if
   it says it takes them;
+- that this version understands refining: the site gives no such work to one that
+  does not say so. An older site refuses this, and gets the snapshot without it;
 - events: a job started, ready, collected, paused or resumed, a module went
   offline, the game opened or closed, a server shutdown. They carry at most a
   module name, a recipe name with its number and a number of runs, or the time of the shutdown
@@ -367,7 +375,7 @@ With `--produce` more is sent:
 - with `--engine local`, a request for a plan. It carries the reply to
   `list_cargo` as the game gave it: every stack with its item id, its container
   and the containers with their names. The site needs the item ids to say which
-  stacks a job should use. It also carries the reply to `list_industry`, with the
+  stacks a job should use. It says that this version understands refining. It also carries the reply to `list_industry`, with the
   materials of running jobs, after the engine has edited it: free modules you
   excluded or left out of `--only` are removed, busy ones among them lose their
   name, and jobs of the bridge that this reading does not show are added;

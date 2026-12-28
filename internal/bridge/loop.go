@@ -147,9 +147,13 @@ type Loop struct {
 	cargoListed     []byte
 	takesContainers bool
 	takesOnly       bool // the site takes the ids of --only
-	cargoAt         *int64
-	cargoRead       time.Time
-	ship            *site.Ship
+	// refineRefused: an older site does not take Bridge.Refine. That goes out from the
+	// first snapshot on: a bridge that names it later would count as an old one first.
+	refineRefused bool
+	refineTaken   bool // the last answer said that the site takes it
+	cargoAt       *int64
+	cargoRead     time.Time
+	ship          *site.Ship
 	// cargoRefused is the size of the cargo in a snapshot the site found too
 	// large, or 0.
 	cargoRefused int

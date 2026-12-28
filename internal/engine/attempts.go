@@ -181,6 +181,9 @@ func (e *Engine) take(moduleID, recipeID string, runs int) {
 				n := min(runs, s.left)
 				s.left -= n
 				runs -= n
+				// Such a job takes its input at once, so a plan made after it has the work
+				// off already: only a new one tells what is left.
+				e.replanDue = e.replanDue || s.Refine && n > 0
 			}
 		}
 	}
