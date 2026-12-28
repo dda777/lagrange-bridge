@@ -52,6 +52,7 @@ type accepts struct {
 	recipes map[string]*asked
 	cargo   map[string]stack // the last reading, nil if there is none
 	turns   int
+	rest    rest            // of refresh, while list_recipes gets no answer
 	list    json.RawMessage // for the site, nil if there is nothing to tell
 }
 
@@ -240,7 +241,7 @@ func (a *accepts) with(cargo []byte) []byte {
 // maxAsked of them at one reading of it, which is once a minute as a rule.
 func (l *Loop) refresh(ctx context.Context) outcome {
 	a := &l.accepts
-	if !a.taken || l.Produce == nil || l.Produce.Gate.Control().State == engine.StateRunning {
+	if !a.taken || l.Produce == nil || l.Produce.Gate.Control().State == engine.StateRunning || !a.rest.over(l.now()) {
 		return readOK
 	}
 	var due []*asked
@@ -258,7 +259,11 @@ func (l *Loop) refresh(ctx context.Context) outcome {
 		if ctx.Err() != nil {
 			return readOK
 		}
-		switch gp.Kind(reply, err) {
+		kind := gp.Kind(reply, err)
+		if a.rest.took(kind, l.now()); kind == gp.Pipe {
+			break
+		}
+		switch kind {
 		case gp.OK:
 			a.hear(args, reply.Raw)
 		case gp.Game: // The module is of another ship, it may be.

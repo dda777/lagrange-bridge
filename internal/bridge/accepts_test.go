@@ -201,6 +201,37 @@ func TestNoMoreThanAFewAreAskedForAtOnce(t *testing.T) {
 	}
 }
 
+// Nobody needs these answers in a hurry: a game that does not give them holds up nothing else.
+func TestASilentListRecipesSlowsOnlyItself(t *testing.T) {
+	r := newAcceptsRig(t)
+	r.pass(time.Minute)
+	r.off()
+	r.pass(time.Minute)
+	for i := range 20 {
+		r.loop.accepts.hear(map[string]json.RawMessage{"module_id": json.RawMessage(printerA)}, []byte(strings.Replace(acceptsReply, `"recipe_id":66`, fmt.Sprintf(`"recipe_id":%d`, 100+i), 1)))
+	}
+	r.factory.cargo = strings.Replace(acceptsHold, `"quantity":2,`, `"quantity":4,`, 1)
+	r.factory.lose = "list_recipes"
+	asked, ships := r.factory.count("list_recipes"), r.factory.count("get_ship_state")
+	for range 40 {
+		r.pass(15 * second)
+		if s := r.site.last(t); s.Game != "running" || r.loop.backoff != 0 {
+			t.Fatalf("%s, backoff %v", s.Game, r.loop.backoff)
+		}
+	}
+	if n := r.factory.count("list_recipes") - asked; n < 3 || n > 8 {
+		t.Errorf("asked %d times in 10 minutes", n)
+	}
+	if n := r.factory.count("get_ship_state") - ships; n < 9 {
+		t.Errorf("the ship was read %d times", n)
+	}
+	r.factory.lose = ""
+	r.pass(10 * time.Minute)
+	if got := r.told(); !strings.Contains(got, `"recipe_id":66`) {
+		t.Errorf("%s", got)
+	}
+}
+
 // A site gone back to an older version refuses the cargo with the list, and gets it without.
 func TestASiteThatRefusesTheAcceptsGetsTheCargo(t *testing.T) {
 	r := newAcceptsRig(t)
