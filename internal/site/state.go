@@ -41,6 +41,9 @@ type Nearby struct {
 	At    int64           `json:"at"`
 	Items json.RawMessage `json:"items,omitempty"`
 	Same  bool            `json:"same,omitempty"`
+	// Docked: the ship is docked, so the game refuses every pick-up. nil if that is
+	// not known, and towards a site that has not said that it takes it.
+	Docked *bool `json:"docked,omitempty"`
 }
 
 type Bridge struct {
@@ -84,6 +87,8 @@ type Reply struct {
 	// the list in the next snapshot.
 	Nearby     bool `json:"nearby"`
 	NeedNearby bool `json:"needNearby"`
+	// Docked: the site takes Nearby.Docked.
+	Docked bool `json:"docked"`
 	// Only: the site takes Bridge.Only.
 	Only bool `json:"only"`
 	// Production is what the pilot has set on the site, or nil if the site did

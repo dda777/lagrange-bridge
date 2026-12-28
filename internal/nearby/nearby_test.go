@@ -21,6 +21,16 @@ func recorded(t *testing.T) []byte {
 	return raw
 }
 
+// jetCan is the reply of the live game with a can the pilot had jettisoned.
+func jetCan(t *testing.T) []byte {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/list_nearby_jetcan.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func object(change map[string]any) string {
 	o := map[string]any{
 		"ball_id": "9223372036827610871", "category_id": 25, "category_name": "Asteroid", "distance": 599.6, "group_id": 5146,
@@ -128,6 +138,8 @@ func TestKinds(t *testing.T) {
 		"debris to cut":       {map[string]any{"group_id": 5133, "group_name": "Cuttable Container Debris"}, ""},
 		"wreck":               {map[string]any{"category_id": 2, "group_id": 186, "group_name": "Wreck"}, Wreck},
 		"container":           {map[string]any{"category_id": 11, "group_id": 306, "group_name": "Spawn Container"}, Container},
+		"jettisoned cargo":    {map[string]any{"category_id": 2, "group_id": 12, "group_name": "Cargo Container"}, Container},
+		"a beacon":            {map[string]any{"category_id": 2, "group_id": 885, "group_name": "Cosmic Anomaly"}, ""},
 		"emptied":             {map[string]any{"category_id": 11, "group_id": 306, "emptied": true}, ""},
 		"not known if empty":  {map[string]any{"category_id": 11, "group_id": 306, "emptied": "yes"}, ""},
 		"ship":                {map[string]any{"category_id": 6, "group_id": 5128, "group_name": "Modular"}, ""},
@@ -144,6 +156,29 @@ func TestKinds(t *testing.T) {
 		items := filter(t, object(c.change))
 		if (len(items) == 1) != (c.kind != "") || len(items) == 1 && items[0].Kind != c.kind {
 			t.Errorf("%s: %+v", name, items)
+		}
+	}
+}
+
+// A reply of 28.12.2026: the can of ore the pilot had thrown out was missing from the page.
+func TestAJettisonedCanIsKept(t *testing.T) {
+	items, err := Filter(jetCan(t))
+	if out, _ := json.Marshal(items); err != nil || string(out) != `[{"id":"9223372036823060604","typeId":23,"name":"Cargo Container","kind":"container","distance":30}]` {
+		t.Errorf("%s %v", out, err)
+	}
+	if Command(Container) != "loot" {
+		t.Error(Command(Container))
+	}
+}
+
+func TestDocked(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"approach":null,"docked":true,"docking_mode":false,"gap":null,"magnet":null,"target_id":null,"tilt_degrees":null}`: "true",
+		`{"docked":false,"target_id":"9223372036823112205"}`:                                                                 "false",
+		`{}`: "null", `x`: "null", `[]`: "null", `{"docked":null}`: "null", `{"docked":"Zz Pilot"}`: "null", `{"docked":1}`: "null",
+	} {
+		if got, _ := json.Marshal(Docked([]byte(raw))); string(got) != want {
+			t.Errorf("%s: %s", raw, got)
 		}
 	}
 }
@@ -202,8 +237,8 @@ func TestTheReadingNamesNoShips(t *testing.T) {
 	}
 }
 
-// The game has never answered loot or list_container here: those replies are made
-// up after the description of the commands.
+// The game has never carried out a loot here: that reply is made up after the
+// description of the command. The one of list_container was recorded on 28.12.2026.
 func TestResults(t *testing.T) {
 	game := func(detail string) string {
 		return `{"code":-32000,"data":{"code":"game_error","detail":` + detail + `},"message":"Zz Pilot's box, C:\\Users\\me"}`
@@ -223,8 +258,11 @@ func TestResults(t *testing.T) {
 		"no JSON":           {"take", `x`, `{}`},
 		"content": {"list_container", `{"name":"Zz Named","items":[{"item_id":5,"type_id":96713,"type_name":"Silica","quantity":10.5,"volume":2.25,"is_fuel":false,"owner":"Zz Pilot"},{"type_id":1,"quantity":-1},{"type_id":"x"},7]}`,
 			`{"items":[{"type_id":96713,"type_name":"Silica","quantity":10.5,"volume":2.25},{"type_id":1,"type_name":""}],"left_out":2}`},
+		"content, recorded": {"list_container", `{"ball_id":"9223372036823060604","items":[{"is_fuel":false,"item_id":1000004279403,"quantity":6,"type_id":97939,"type_name":"Greenstone","unit":"units","volume":6.0}]}`,
+			`{"items":[{"type_id":97939,"type_name":"Greenstone","quantity":6,"volume":6}]}`},
 		"empty":              {"list_container", `{"items":[]}`, `{"items":[]}`},
 		"content not listed": {"list_container", `{"stacks":[]}`, `{}`},
+		"content, docked":    {"list_container", game(`{"reason":"docked"}`), `{}`},
 		"content refused":    {"list_container", game(`{"reason":"too_far"}`), `{}`},
 	} {
 		if got := string(Result(c.command, []byte(c.reply))); got != c.want {
@@ -242,7 +280,7 @@ func TestResults(t *testing.T) {
 }
 
 func TestReasons(t *testing.T) {
-	for reason, want := range map[string]string{"too_far": "too_far", "": "", "Zz Pilot": "other", "a b": "other", strings.Repeat("a", 41): "other", "x\n": "other"} {
+	for reason, want := range map[string]string{"too_far": "too_far", "docked": "docked", "": "", "Zz Pilot": "other", "a b": "other", strings.Repeat("a", 41): "other", "x\n": "other"} {
 		if got := Reason(reason); got != want {
 			t.Errorf("%q: %q", reason, got)
 		}

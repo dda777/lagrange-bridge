@@ -26,9 +26,10 @@ change something, all of them about production: `start_job`, `collect_output`,
 your cargo. What has to hold before one of them is sent is described in [Letting
 it run production](#letting-it-run-production).
 
-Started as `lagrange-bridge run --loot`, it can send four commands about things in
-space: `list_nearby` and `list_container` read, `take` and `loot` pick up. `--loot`
-and `--produce` are separate switches. Neither turns on the other's commands.
+Started as `lagrange-bridge run --loot`, it can send five commands for things in
+space: `list_nearby`, `list_container` and `get_dock_status` read, `take` and `loot`
+pick up. `--loot` and `--produce` are separate switches. Neither turns on the other's
+commands.
 
 The allow list compiled into the program
 ([internal/allow/allow.go](internal/allow/allow.go)) also permits these read
@@ -274,8 +275,8 @@ separate `bridge:loot` right of the link on the site.
 Every 30 seconds the bridge asks the game for celestials, entities and asteroids
 within 10 km. Ships are a category of their own, and it does not ask for that one.
 Of the reply it keeps the chunks of ore left by mining (groups named like
-"Carbonaceous Regoliths"), wrecks, and the containers of the group "Spawn
-Container". Whole asteroids, debris you still have to cut, and anything already
+"Carbonaceous Regoliths"), wrecks, and the containers of the groups "Spawn
+Container" and "Cargo Container" (what somebody jettisoned). Whole asteroids, debris you still have to cut, and anything already
 emptied are left out.
 
 For each object five things are sent: its id, the type id, the name of the type, the
@@ -285,6 +286,12 @@ ship. Those are dropped on your computer
 ([internal/nearby/nearby.go](internal/nearby/nearby.go)), and
 [a test](internal/bridge/nearby_test.go) looks for them in everything that is sent.
 At most 100 objects go out, and only when the list has changed.
+
+The game refuses every pick-up while the ship is docked, also when it is docked to
+another ship. `get_ship_state` does not show that, so along with the list the bridge
+asks `get_dock_status` and sends one thing of it: docked or not. Which ship you are
+docked to and the rest of that reply stay on your computer. If there is no answer,
+nothing is sent about it. All this goes only to a site that says it takes it.
 
 Of the game's answer to a click the site gets codes and numbers: whether it went
 through, whether the hold is full, whether the game is asking you something, how many
@@ -305,8 +312,8 @@ stack.
 whether the object fitted. Look at the next list: if the object is still there, check
 the game for a message.
 
-I have not seen the live game answer `loot` or `list_container` yet. The bridge reads
-those answers as the game's own catalogue describes them. If it does not recognise
+I have not seen the live game carry out a `loot` yet. The bridge reads that answer as
+the game's own catalogue describes it. If it does not recognise
 the contents of a container, the site says so.
 
 ## What leaves your computer
@@ -541,9 +548,9 @@ turns. It makes at most one action every 15 seconds.
 With the engine on the site, the calls it sends come on top of the bridge's own
 6 a minute. The site sends one at a time.
 
-With `--loot` two `list_nearby` a minute are added, and one more after each pick-up.
-If that one gets no answer, only it waits, 30, then 60, then 120 seconds, and the
-site shows the list as old. Production and the other readings go on.
+With `--loot` two `list_nearby` and two `get_dock_status` a minute are added, and one
+more of each after a pick-up. If one of them gets no answer, only it waits, 30, then
+60, then 120 seconds. Without `list_nearby` the site shows the list as old. Production and the other readings go on.
 
 While the game is closed, it runs only `ghostprotocol list`, every 15 seconds.
 If the client does not answer, the bridge leaves it alone for 30, then 60, then

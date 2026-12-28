@@ -35,7 +35,7 @@ func lootOff(why string) error { return fmt.Errorf("%w: %s", allow.ErrLootOff, w
 func (g *Gate) mayLoot(ctx context.Context, command, ball string) error {
 	g.CheckLink(0)
 	switch {
-	case !gp.ByPilot(ctx) || command == "list_nearby":
+	case !gp.ByPilot(ctx) || command == "list_nearby" || command == "get_dock_status":
 		return fmt.Errorf("%w: %q asked for by the site", allow.ErrNotAllowed, command)
 	case !g.Loot:
 		return lootOff("start with `lagrange-bridge run --loot`")

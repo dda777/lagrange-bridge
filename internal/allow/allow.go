@@ -18,7 +18,8 @@ const (
 	// Produce changes production; the pilot's --produce turns it on.
 	Produce
 	// Look reads what is in space around the ship, other pilots included, so it
-	// needs --loot although it changes nothing.
+	// needs --loot although it changes nothing. The dock is read with it: only
+	// picking up depends on that.
 	Look
 	// Loot moves things from space into the cargo; --loot turns it on.
 	Loot
@@ -62,6 +63,8 @@ var produceCommands = map[string][]string{
 var lookCommands = map[string][]string{
 	"list_nearby":    {"distance", "category_ids"},
 	"list_container": {"ball_id"},
+	// It names the ship docked to, so the site must not ask for it either.
+	"get_dock_status": nil,
 }
 
 var lootCommands = map[string][]string{

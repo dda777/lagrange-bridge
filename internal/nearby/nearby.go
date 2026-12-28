@@ -86,7 +86,8 @@ func kindOf(category, group int64, groupName string) string {
 		return Ore
 	case category == celestial && group == 186:
 		return Wreck
-	case category == entity && group == 306:
+	// What was thrown out of a hold, and the containers the game puts into space.
+	case category == celestial && group == 12, category == entity && group == 306:
 		return Container
 	}
 	return ""
@@ -139,6 +140,18 @@ func Filter(raw []byte) ([]Item, error) {
 		}
 		items = items[:len(items)*3/4]
 	}
+}
+
+// Docked is whether a get_dock_status reply says that the ship is docked, nil if it
+// does not say. Nothing else of the reply is read: it names the ship docked to.
+func Docked(raw []byte) *bool {
+	var reply struct {
+		Docked *bool `json:"docked"`
+	}
+	if json.Unmarshal(raw, &reply) != nil {
+		return nil
+	}
+	return reply.Docked
 }
 
 func cut(s string) string {

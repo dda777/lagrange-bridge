@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"net/http"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/gp"
@@ -40,6 +41,18 @@ type around struct {
 	// after. It is this reading's own: the others and the engine go on.
 	pause time.Duration
 	after time.Time
+	dock  dock
+}
+
+// dock is what the loop knows of the ship being docked. Its reading has a pause of
+// its own, so that it holds up nothing else.
+type dock struct {
+	// taken: the site has said that it takes this.
+	taken bool
+	// docked is nil if the last reading did not tell.
+	docked *bool
+	pause  time.Duration
+	after  time.Time
 }
 
 // loots tells whether things may be picked up and the site takes the list.
@@ -97,13 +110,39 @@ func (l *Loop) readNearby(ctx context.Context) outcome {
 	}
 	l.around.items, l.around.at = items, l.around.read.UnixMilli()
 	l.Produce.Gate.Nearby(items, l.around.read)
+	l.readDock(ctx)
 	return readOK
+}
+
+// readDock reads whether the ship is docked, along with the list. Whatever goes
+// wrong only leaves that unknown.
+func (l *Loop) readDock(ctx context.Context) {
+	d := &l.around.dock
+	d.docked = nil
+	if !d.taken || l.now().Before(d.after) {
+		return
+	}
+	l.keepStatusFresh()
+	reply, err := l.GP.Call(ctx, "get_dock_status", nil)
+	if ctx.Err() != nil {
+		return
+	}
+	switch gp.Kind(reply, err) {
+	case gp.OK:
+		d.docked = nearby.Docked(reply.Raw)
+	case gp.Pipe:
+		d.pause = min(max(pipeFirst, 2*d.pause), pipeMax)
+		d.after = l.now().Add(d.pause)
+		return
+	}
+	d.pause, d.after = 0, time.Time{}
 }
 
 // forgetNearby drops the list: nothing can be picked up by it any more.
 func (l *Loop) forgetNearby() {
 	l.around.items, l.around.read = nil, time.Time{}
 	l.around.pause, l.around.after = 0, time.Time{}
+	l.around.dock.docked = nil
 	if l.Produce != nil {
 		l.Produce.Gate.Nearby(nil, time.Time{})
 	}
@@ -125,6 +164,9 @@ func (l *Loop) addNearby(s *site.Snapshot) {
 		return
 	}
 	s.Nearby = &site.Nearby{At: l.around.at}
+	if l.around.dock.taken {
+		s.Nearby.Docked = l.around.dock.docked
+	}
 	// Items were made here, so this cannot fail.
 	text, _ := json.Marshal(l.around.items)
 	if s.Nearby.Same = l.around.known && sha256.Sum256(text) == l.around.acked; !s.Nearby.Same {
@@ -143,6 +185,7 @@ func (l *Loop) nearbyPosted(s site.Snapshot, reply *site.Reply) {
 	case !s.Nearby.Same:
 		l.around.acked, l.around.known = sha256.Sum256(s.Nearby.Items), true
 	}
+	l.around.dock.taken = reply.Docked
 	l.around.taken = reply.Nearby && (l.around.refusedAt.IsZero() || l.now().Sub(l.around.refusedAt) >= nearbyRefusedFor)
 }
 
@@ -151,6 +194,12 @@ func (l *Loop) nearbyPosted(s site.Snapshot, reply *site.Reply) {
 func (l *Loop) nearbyRefused(s site.Snapshot, why error) bool {
 	if s.Nearby == nil && s.Bridge.Loot == nil {
 		return false
+	}
+	if s.Nearby != nil && s.Nearby.Docked != nil && status(why) == http.StatusBadRequest {
+		// An older site refuses that field alone. If it was something else, the next
+		// snapshot tells.
+		l.around.dock.taken = false
+		return true
 	}
 	l.around.taken, l.around.known, l.around.refusedAt = false, false, l.now()
 	l.note("site", "refused a snapshot with what lies nearby, sending without it for a while", why.Error())
