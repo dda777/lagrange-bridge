@@ -150,9 +150,12 @@ func withSpace(totals, raw []byte) (spaced, listed []byte) {
 		if c.Dedicated != nil && *c.Dedicated {
 			continue
 		}
-		if c.Dedicated == nil || c.Capacity == nil || c.Used == nil || c.Free == nil || min(*c.Capacity, *c.Used, *c.Free) < 0 {
+		if c.Dedicated == nil || c.Capacity == nil || c.Used == nil || c.Free == nil || min(*c.Capacity, *c.Used) < 0 {
 			return totals, totals
 		}
+		// A container filled past its room has a free room below zero: it takes
+		// nothing, and that says nothing about the others.
+		*c.Free = max(*c.Free, 0)
 		containers = append(containers, containerSpace{liters(*c.Capacity), liters(*c.Free)})
 		s.Capacity, s.Used, s.Free = s.Capacity+*c.Capacity, s.Used+*c.Used, s.Free+*c.Free
 		s.Largest = max(s.Largest, *c.Free)

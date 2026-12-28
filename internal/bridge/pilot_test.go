@@ -257,7 +257,9 @@ func TestSpaceOfTheCargo(t *testing.T) {
 		"none":          {"", totals},
 		"no number":     {bin("10", "4", "6", "false") + "," + bin("10", "4", "null", "false"), totals},
 		"a text":        {bin("10", "4", `"6"`, "false"), totals},
-		"below zero":    {bin("10", "14", "-4", "false"), totals},
+		// The game gives a free room below zero for a container filled past its room.
+		"overfilled":    {bin("10", "14", "-4", "false") + "," + bin("10", "4", "6", "false"), `{"items":[],"space":{"capacity":20,"used":18,"free":6,"largest":6}}`},
+		"used below 0":  {bin("10", "-1", "4", "false"), totals},
 		"for what kind": {bin("10", "4", "6", "null"), totals},
 	} {
 		spaced, listed := withSpace([]byte(totals), []byte(`{"items":[],"containers":[`+c.containers+`]}`))
