@@ -373,6 +373,7 @@ type input struct {
 // draw is what a start has taken from the hold.
 type draw struct {
 	at     time.Time
+	runs   float64
 	inputs []input // have is what it left
 	old    bool    // there was a collect since
 }
@@ -410,9 +411,9 @@ func (e *Engine) spend(key checkKey, runs int) {
 			e.checks[other] = c
 		}
 	}
-	d := draw{at: e.now(), inputs: slices.Clone(mine.inputs)}
+	d := draw{at: e.now(), runs: float64(runs), inputs: slices.Clone(mine.inputs)}
 	for i := range d.inputs {
-		d.inputs[i].have -= d.inputs[i].perRun * float64(runs)
+		d.inputs[i].have -= d.inputs[i].perRun * d.runs
 	}
 	e.drawn = append(e.recentDraws(), d)
 }
@@ -425,8 +426,10 @@ func (e *Engine) recentDraws() []draw {
 
 // leftOf corrects what the game says there is of an input for s by what the last starts
 // have taken of it. A collect since may have brought more; but a level to keep is not to be
-// risked for that.
+// risked for that. For such a step all they took counts as not yet in what the game says: the
+// pilot may have taken some out as well.
 func (e *Engine) leftOf(s *step, said input) input {
+	taken, first := 0.0, said.have
 	for _, d := range e.recentDraws() {
 		if d.old && s.Keep == 0 {
 			continue
@@ -434,10 +437,14 @@ func (e *Engine) leftOf(s *step, said input) input {
 		for _, in := range d.inputs {
 			if in.key == said.key {
 				said.have = max(0, min(said.have, in.have))
+				taken += in.perRun * d.runs
 			} else if s.Keep > 0 && !apart([]input{in}, []input{said}) {
 				said.have = 0 // How much of it that was is not known.
 			}
 		}
+	}
+	if s.Keep > 0 {
+		said.have = min(said.have, max(0, first-taken))
 	}
 	return said
 }

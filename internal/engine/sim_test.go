@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -240,6 +241,7 @@ type sim struct {
 	away                bool
 	moved               bool   // home has changed in this tick
 	awayKey             string // what the pilot had asked for when the engine left home
+	toldGoal            string // the last goal the engine was told: it may come late
 	leftKey             string // the same, as the engine tells its home by the modules
 }
 
@@ -336,7 +338,7 @@ func (s *sim) oreByHand() {
 }
 
 // approval changes when the pilot asks to go on or changes the goal.
-func (s *sim) approval() string { return fmt.Sprint(s.goalID, " ", s.presses) }
+func (s *sim) approval() string { return fmt.Sprint(s.toldGoal, " ", s.presses) }
 
 // arrive follows a reading that has modules, or none.
 func (s *sim) arrive(listed bool) {
@@ -1277,6 +1279,7 @@ func (s *sim) tick() (reached bool) {
 	s.setBack()
 	s.forget()
 	s.standAside()
+	s.toldGoal = cmp.Or(s.control.Goal, s.toldGoal)
 	if !s.engine.away {
 		s.leftKey = s.approval()
 	}
@@ -1651,14 +1654,16 @@ var simFound = map[string][]int64{
 	// module. That of the pilot (local 10, with restarts 13, and most others) shows in the
 	// plan. Where it was the engine's own, its work was started again before the window was
 	// over: local 31, 59, with restarts 49, server 12, 23, with restarts 13, 14, two ships 19.
-	"server":                {547, 2, 137, 12, 23},
-	"server with two ships": {50102, 19},
+	"server": {547, 2, 137, 12, 23},
+	// The last one: the first goal came while the pilot was in the other ship.
+	"server with two ships": {50102, 19, 448782525091},
 	// The last one, and those of refining: the harness took a job for left without a word
 	// although no reading had shown it since its module was back, or allowed.
 	"server with restarts": {32, 13, 14, 130911068813},
-	// The second: a round went on after the game did not know a module it had listed. The last:
-	// the harness missed a press for an engine that was waiting in its own ship.
-	"refining in two ships":     {1028834675653, 726447732640, 1038608561728},
+	// The second: a round went on after the game did not know a module it had listed. The third:
+	// the harness missed a press for an engine that was waiting in its own ship. The last: the
+	// game told late what a start had taken, the pilot took ore out, and too little stayed.
+	"refining in two ships":     {1028834675653, 726447732640, 1038608561728, 822948869386},
 	"refining without restarts": {64251806416},
 	// Idle after a lost start, a reading without a job, and then the pilot's job was
 	// taken: at once, after a restart, or in a module that had been out of sight (405). In

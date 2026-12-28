@@ -229,6 +229,23 @@ func TestAnAnswerFromBeforeAStartDoesNotHoldForTheSameStacks(t *testing.T) {
 	r.wantDone("read ask1 ask1 start1 ask2")
 }
 
+// The pilot takes ore out right after the first start, which the game has not told of yet: what it
+// says is less than the start has left, and still too much.
+func TestTheLevelToKeepHoldsIfThePilotTakesSomeOutMeanwhile(t *testing.T) {
+	r := shopOf(t, 2)
+	r.game.hold = &oreHold{have: map[string]int{"500": 74}, shown: map[string]int{"500": 74}, per: 10, late: true, from: map[string]string{"7": "500"}}
+	for _, s := range r.steps {
+		s.Refine, s.Keep, s.left = true, 12, 1
+	}
+	r.round(func(n int) {
+		if n == 1 {
+			r.game.hold.have["500"] -= 47
+			r.game.hold.shown["500"] -= 47
+		}
+	})
+	r.wantCalls("start_job", 1)
+}
+
 // The second recipe takes any item with a trait, from the same stacks. How much of that the
 // first job took is not known, so nothing that is to leave some of it starts for now.
 func TestTheLevelToKeepIsNotRiskedForAnInputUnderAnotherName(t *testing.T) {
