@@ -7,6 +7,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -106,8 +107,11 @@ type Decision struct {
 	// can differ, RecipeID does not.
 	Recipe   string
 	RecipeID string
-	Runs     int
-	Text     string
+	// Product is what the site calls the work: the item the recipe makes, or the one it
+	// takes apart. It is for the lines shown here, and empty if it is not known.
+	Product string
+	Runs    int
+	Text    string
 	// Reason is for programs, see ReasonBudget, ReasonExcluded and ReasonNoRoom. It is empty for
 	// other decisions.
 	Reason string
@@ -272,6 +276,7 @@ type Engine struct {
 	noStacks     map[string]bool
 	next         string // the module whose turn it is
 	collectAfter map[string]time.Time
+	products     map[string]string    // by recipe id, see Decision.Product
 	noRoom       map[string]NoRoom    // by module: its output did not fit into the hold
 	cargoAsked   time.Time            // when the cargo was last asked for
 	free         map[string]time.Time // has had steps and no job since
@@ -340,6 +345,7 @@ func (e *Engine) init() {
 	e.noStacks = map[string]bool{}
 	e.collectAfter = map[string]time.Time{}
 	e.noRoom = map[string]NoRoom{}
+	e.products = map[string]string{}
 	e.failures = map[string]int{}
 	e.alerted = map[string]time.Time{}
 	e.resetTimers()
@@ -555,9 +561,15 @@ func (e *Engine) finished(modules []module) bool {
 
 func (e *Engine) emit(d Decision) {
 	if e.Emit != nil {
-		d.At, d.Resume = e.now(), e.resumed
+		d.At, d.Resume, d.Product = e.now(), e.resumed, e.products[d.RecipeID]
 		e.Emit(d)
 	}
+}
+
+// Called gives the name for the lines shown to the pilot. recipe is what the game calls
+// the recipe: often another item than the one it makes.
+func (e *Engine) Called(recipeID, recipe string) string {
+	return cmp.Or(e.products[recipeID], recipe)
 }
 
 // alert emits d unless a decision with the same key was emitted within TAlert.
@@ -594,6 +606,8 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 	for _, s := range plan.Steps {
 		if s.Name == "" {
 			s.Name = s.RecipeID
+		} else {
+			e.products[s.RecipeID] = s.Name
 		}
 		if s.Runs < 1 {
 			plan.Incomplete = true

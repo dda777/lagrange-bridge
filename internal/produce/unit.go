@@ -167,7 +167,7 @@ func (l *Local) waiting() string {
 	var spent []string
 	for id, name := range state.Exhausted {
 		if !state.Rearmed[id] {
-			spent = append(spent, name)
+			spent = append(spent, l.engine.Called(id, name))
 		}
 	}
 	if len(spent) > 0 {

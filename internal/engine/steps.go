@@ -443,7 +443,7 @@ func (e *Engine) unknownHere(m module, s *step, now time.Time) {
 	known.unknown++
 	known.rest = now.Add(pause)
 	e.outOfReach(m.ID, now, true)
-	e.alert("unknown:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: s.Name, RecipeID: s.RecipeID, Runs: s.left, Text: fmt.Sprintf("%s: %s is tried again in %d min", unknownText(m.ID), s.Name, int(pause.Minutes()))})
+	e.alert("unknown:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: s.Name, RecipeID: s.RecipeID, Runs: s.left, Text: fmt.Sprintf("%s: %s is tried again in %d min", unknownText(m.ID), e.Called(s.RecipeID, s.Name), int(pause.Minutes()))})
 }
 
 // settleBusy looks at the job the game named when it refused a start as busy: it

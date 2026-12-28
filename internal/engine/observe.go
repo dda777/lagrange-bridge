@@ -150,6 +150,7 @@ func (e *Engine) account(modules []module, now time.Time) {
 		}
 		delete(e.free, m.ID)
 		delete(e.startable, m.ID)
+		e.learnProduct(m)
 		if !e.owns(m) {
 			e.meet(m, now)
 		} else if _, kept := e.jobs[m.ID]; !kept {
@@ -294,7 +295,7 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 func (e *Engine) watchHidden(modules []module) {
 	for _, m := range modules {
 		if e.allowed.bars(m.ID) && e.owns(m) && m.Job.State == jobReady {
-			e.alert("hidden:"+m.ID, Decision{Kind: Stuck, Reason: ReasonExcluded, ModuleID: m.ID, Recipe: m.Job.Recipe, RecipeID: m.Job.RecipeID, Runs: m.Job.Runs, Text: "the job is ready in an excluded module: allow the module or collect it by hand"})
+			e.alert("hidden:"+m.ID, Decision{Kind: Stuck, Reason: ReasonExcluded, ModuleID: m.ID, Recipe: m.Job.Recipe, RecipeID: m.Job.RecipeID, Runs: m.Job.Runs, Text: "a finished job waits in a module the bridge leaves alone: allow the module or collect it by hand"})
 		}
 	}
 }
