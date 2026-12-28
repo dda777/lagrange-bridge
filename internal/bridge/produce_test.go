@@ -38,6 +38,8 @@ type factory struct {
 	// lose has the answers of one command lost after it was carried out, deny has
 	// it refused for lack of a scope.
 	lose, deny string
+	// unpaired, if set, is the answer to every call but those of control.
+	unpaired string
 	// full, if set, is the answer to a collect.
 	full string
 	// nearby is the answer to list_nearby, picked that to a pick-up.
@@ -80,6 +82,9 @@ func (f *factory) Call(_ context.Context, command string, args map[string]json.R
 	defer f.mu.Unlock()
 	text, _ := json.Marshal(args)
 	f.calls, f.args = append(f.calls, command), append(f.args, string(text))
+	if f.unpaired != "" && !strings.HasPrefix(command, "control ") {
+		return gp.Reply{Raw: json.RawMessage(`{"code":"` + f.unpaired + `"}`)}, nil
+	}
 	if command == f.deny {
 		return gp.Reply{Raw: json.RawMessage(`{"code":"scope_denied"}`)}, nil
 	}

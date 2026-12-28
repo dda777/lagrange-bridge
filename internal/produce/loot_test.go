@@ -156,6 +156,18 @@ func TestARefusedPickUpDoesNotStopProduction(t *testing.T) {
 	}
 }
 
+func TestAPickUpWithoutTheScopeIsSaid(t *testing.T) {
+	r := looting()
+	r.try(t, gp.SourcePilot, "take", ball(chunk))
+	if s := r.gate.status(); s.PickUp != "refused by the game, run `lagrange-bridge pair --produce --loot` and click Allow in the game" {
+		t.Error(s.PickUp)
+	}
+	r.gate.Block()
+	if r.try(t, gp.SourcePilot, "take", ball(chunk)) || r.gate.status().PickUp != "off: the game cannot be read" {
+		t.Error(r.gate.status().PickUp)
+	}
+}
+
 func TestStatusOfPickUp(t *testing.T) {
 	r := looting()
 	if s := r.gate.status(); s.PickUp != "on, by your click on the site only" {

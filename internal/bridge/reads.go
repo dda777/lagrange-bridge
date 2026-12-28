@@ -59,8 +59,7 @@ func (l *Loop) classify(ctx context.Context, command string, reply gp.Reply, err
 	case gp.NoClient, gp.NoCharacter:
 		return readClosed
 	case gp.NotPaired, gp.ScopeDenied, gp.ProtocolMismatch:
-		l.gameAfter = l.now().Add(blockedFor)
-		l.unreadable = true
+		l.block()
 		what := advice[kind]
 		if l.Produce != nil {
 			// Pairing without the flags of this run would take rights away.
@@ -78,6 +77,25 @@ func (l *Loop) classify(ctx context.Context, command string, reply gp.Reply, err
 	default:
 		l.setGame("the game refused " + command + ": " + gp.Reason(reply))
 		return readRefused
+	}
+}
+
+// block leaves the game alone for blockedFor. Nothing may act until a cycle has
+// read the game again, and what that cycle reads is all new.
+func (l *Loop) block() {
+	l.gameAfter = l.now().Add(blockedFor)
+	l.unreadable = true
+	l.cargoRead, l.engineRead = time.Time{}, time.Time{}
+	l.forgetNearby()
+	if l.Produce != nil {
+		l.Produce.Gate.Block()
+	}
+}
+
+// unblock lets actions through again: the game has been read.
+func (l *Loop) unblock() {
+	if l.Produce != nil {
+		l.Produce.Gate.Unblock()
 	}
 }
 
@@ -133,12 +151,14 @@ func (l *Loop) collect(ctx context.Context) (*site.Snapshot, time.Duration) {
 		wait = min(closedEvery, l.backOff())
 	case readOK:
 		l.backoff = 0
+		l.unblock()
 		l.setGame("running")
 	case readRefused:
 		// The industry was read and the game answers: try these again in a
 		// minute, not with every cycle.
 		l.cargoRead = now
 		l.backoff = 0
+		l.unblock()
 	}
 	return l.lastReading(), wait
 }

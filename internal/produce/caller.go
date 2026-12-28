@@ -75,6 +75,14 @@ func (c *Caller) Call(ctx context.Context, command string, args map[string]json.
 			c.Gate.proven = true
 		}
 	}
+	if class == allow.Loot {
+		switch kind {
+		case gp.ScopeDenied:
+			c.Gate.lootDenied = true
+		case gp.OK, gp.Game:
+			c.Gate.lootDenied = false
+		}
+	}
 	if command == "list_industry" {
 		c.reading = &Reading{Reply: reply, Err: err, At: c.Clock.Now()}
 	}

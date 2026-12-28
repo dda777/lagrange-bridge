@@ -81,7 +81,7 @@ func (u *Unit) Name() string {
 func (u *Unit) Status() *Status {
 	s := u.Gate.status()
 	s.Last = u.Feed.last
-	if u.Engine != nil && u.Gate.verdict().why == "" && !u.Gate.stray {
+	if u.Engine != nil && u.Gate.verdict().why == "" && !u.Gate.stray && !u.Gate.blocked {
 		s.Engine = u.Engine.waiting()
 	}
 	return &s

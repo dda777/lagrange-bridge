@@ -41,6 +41,8 @@ func (g *Gate) mayLoot(ctx context.Context, command, ball string) error {
 		return lootOff("start with `lagrange-bridge run --loot`")
 	case !g.lootLinked:
 		return lootOff(g.lootLinkWhy())
+	case g.blocked:
+		return lootOff(blockedText)
 	case g.stalled:
 		return lootOff("the stored link took too long to read")
 	case wallclock.Since(g.Clock.Now(), g.nearAt) > nearbyFor:
@@ -84,6 +86,10 @@ func (g *Gate) pickup() string {
 		return "off (`lagrange-bridge run --loot`)"
 	case !g.lootLinked:
 		return "off: " + g.lootLinkWhy()
+	case g.blocked:
+		return "off: " + blockedText
+	case g.lootDenied:
+		return "refused by the game, run `" + g.PairCommand() + "` and click Allow in the game"
 	}
 	return "on, by your click on the site only"
 }
