@@ -87,7 +87,9 @@ type simJob struct {
 	left       time.Duration // while paused
 	// As the last reading showed it, or the start.
 	read, readPaused bool
-	readEnd          time.Time
+	// met: a reading has shown it since its module was back, with the engine allowed there.
+	met     bool
+	readEnd time.Time
 	// told: the engine knows of it from a reading, or from a busy reply, and
 	// must count on it; once: it was told. inPlan: the last plan did. fresh: started
 	// after that plan.
@@ -107,7 +109,6 @@ type simModule struct {
 	blank  int  // so many readings more list it without its job
 	shown  bool // a reading has shown its job since the last blank one
 	starts []simLost
-	aside  bool // the engine was kept out in the last tick
 }
 
 // simLost is a start without an answer.
@@ -373,7 +374,6 @@ func (s *sim) checkClaim(m *simModule) {
 // standAside follows the ticks in which the engine must keep out of modules.
 func (s *sim) standAside() {
 	for _, m := range s.modules {
-		m.aside = s.control.State != StateRunning || s.control.bars(m.id)
 		if s.unread || s.control.State == StateRunning && !s.control.bars(m.id) {
 			continue
 		}
@@ -803,6 +803,9 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 					m.missed = s.time
 				}
 				m.blank, m.shown = 0, true // The next ones are another row.
+				if m.job != nil {
+					m.job.met = false
+				}
 				continue
 			}
 			back := !m.missed.IsZero() || s.gapAt.Equal(s.time)
@@ -812,6 +815,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 				job, m.shown = s.jobJSON(m.job), true
 				m.job.read, m.job.readEnd, m.job.readPaused = true, m.job.end, m.job.paused
 				m.job.told, m.job.once = true, true
+				m.job.met = m.job.met || !s.control.bars(m.id)
 			} else {
 				s.readFree(m)
 			}
@@ -1384,8 +1388,9 @@ func (s *sim) rescue() {
 			continue
 		}
 		// It is the engine's turn: it has not read the module since it came back,
-		// or it has recognized the job and will collect it, or was kept out until now.
-		if !m.missed.IsZero() || m.aside || s.engine.own[m.id] == m.job.id {
+		// or no reading since then has shown the job while it was allowed there, or it has
+		// recognized the job and will collect it.
+		if !m.missed.IsZero() || !m.job.met || s.engine.own[m.id] == m.job.id {
 			continue
 		}
 		if !slices.ContainsFunc(s.feed, func(d Decision) bool { return d.Kind == ForeignJob && d.ModuleID == m.id }) {
@@ -1472,7 +1477,11 @@ var simFound = map[string][]int64{
 	// over: local 31, 59, with restarts 49, server 12, 23, with restarts 13, 14, two ships 19.
 	"server":                {547, 2, 137, 12, 23},
 	"server with two ships": {50102, 19},
-	"server with restarts":  {32, 13, 14},
+	// The last one, and those of refining: the harness took a job for left without a word
+	// although no reading had shown it since its module was back, or allowed.
+	"server with restarts":      {32, 13, 14, 130911068813},
+	"refining in two ships":     {1028834675653},
+	"refining without restarts": {64251806416},
 	// Idle after a lost start, a reading without a job, and then the pilot's job was
 	// taken: at once, after a restart, or in a module that had been out of sight (405). In
 	// 43 readings had shown that the start came to nothing.
