@@ -42,6 +42,8 @@ type factory struct {
 	full string
 	// nearby is the answer to list_nearby, picked that to a pick-up.
 	nearby, picked string
+	// dock is the answer to get_dock_status.
+	dock string
 	// shows: jobs are not listed before.
 	shows time.Time
 	busy  int // calls under way
@@ -146,6 +148,11 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 			panic("ships are asked for")
 		}
 		return f.nearby
+	case "get_dock_status":
+		if len(args) != 0 {
+			panic("get_dock_status takes no arguments")
+		}
+		return f.dock
 	case "take", "loot", "list_container":
 		return f.picked
 	case "control status":
@@ -186,6 +193,8 @@ type prodSite struct {
 	planBy    func(industry string) string
 	decisions []site.Decision
 	results   []string
+	// answers are the results whole, as they are sent.
+	answers []site.CallResult
 }
 
 func (s *prodSite) PostState(ctx context.Context, token string, snap site.Snapshot) (site.Reply, error) {
@@ -287,6 +296,7 @@ func (r *prodRig) connect() {
 			r.site.mu.Lock()
 			defer r.site.mu.Unlock()
 			r.site.results = append(r.site.results, result.Kind+" "+string(result.Reply))
+			r.site.answers = append(r.site.answers, result)
 			return nil
 		}}
 	r.loop.prepare()

@@ -14,8 +14,11 @@ import (
 )
 
 const (
-	chunk = "9223372036827610871"
-	taken = `{"ball_id":"9223372036827610871","issued":true,"pending":false,"type_name":"Lampblack"}`
+	chunk    = "9223372036827610871"
+	jetCan   = "9223372036823060604"
+	docked   = `{"approach":null,"docked":true,"docking_mode":false,"gap":null,"magnet":null,"target_id":null,"tilt_degrees":null}`
+	undocked = `{"approach":null,"docked":false,"docking_mode":false,"gap":null,"magnet":null,"target_id":null,"tilt_degrees":null}`
+	taken    = `{"ball_id":"9223372036827610871","issued":true,"pending":false,"type_name":"Lampblack"}`
 )
 
 // recorded is the reply of the live game from the tests of nearby: pilots, ships
@@ -33,8 +36,8 @@ func newLootRig(t *testing.T, change ...func(*prodRig)) *prodRig {
 	return newProdRig(t, "server", append([]func(*prodRig){func(r *prodRig) {
 		r.gate.Local, r.gate.Loot = false, true
 		r.gate.Scope = func() ([]string, error) { return []string{"bridge:read", "bridge:loot"}, nil }
-		r.harness.site.takesNearby = true
-		r.factory.nearby, r.factory.picked = recorded(), taken
+		r.harness.site.takesNearby, r.harness.site.takesDocked = true, true
+		r.factory.nearby, r.factory.picked, r.factory.dock = recorded(), taken, undocked
 	}}, change...)...)
 }
 
@@ -113,7 +116,7 @@ func TestNoPilotAndNoShipIsSent(t *testing.T) {
 	}
 	r.harness.site.mu.Lock()
 	defer r.harness.site.mu.Unlock()
-	sent, _ := json.Marshal([]any{r.harness.site.posts, r.site.results, r.site.decisions})
+	sent, _ := json.Marshal([]any{r.harness.site.posts, r.site.answers, r.site.decisions})
 	if !strings.Contains(string(sent), "Lampblack") {
 		t.Fatal("the list was not sent")
 	}
@@ -121,6 +124,132 @@ func TestNoPilotAndNoShipIsSent(t *testing.T) {
 		if strings.Contains(string(sent), secret) {
 			t.Errorf("%q is sent", secret)
 		}
+	}
+}
+
+// The same for the can of 28.12.2026 and for the ship this one is docked to.
+func TestNothingOfTheCanAndTheHostIsSent(t *testing.T) {
+	can, err := os.ReadFile("../nearby/testdata/list_nearby_jetcan.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newLootRig(t, func(r *prodRig) {
+		r.factory.nearby = strings.Replace(string(can), `"name": ""`, `"name": "Zz Named"`, 1)
+		r.factory.dock = `{"approach":{"name":"Zz Host"},"docked":true,"docking_mode":true,"gap":7.25,"magnet":"Zz","target_id":"9223372036823112205","tilt_degrees":8.5,"message":"Zz Pilot"}`
+	})
+	r.wait()
+	r.wait()
+	for _, reply := range []string{
+		`{"code":-32000,"data":{"code":"game_error","detail":{"reason":"docked"}},"message":"The ship is docked: undock first (undock)"}`,
+		`{"items":[{"type_id":97946,"type_name":"Lampblack","quantity":5,"volume":1,"owner_name":"Zz Owner"}],"owner_name":"Zz Owner"}`,
+	} {
+		r.factory.picked = reply
+		r.byPilot(pilot, "list_container", ballOf(jetCan))
+		r.byPilot(pilot, "loot", ballOf(jetCan))
+	}
+	if s := r.site.last(t); s.Nearby == nil || s.Nearby.Docked == nil || !*s.Nearby.Docked {
+		t.Fatalf("%+v", s.Nearby)
+	}
+	r.harness.site.mu.Lock()
+	defer r.harness.site.mu.Unlock()
+	sent, _ := json.Marshal([]any{r.harness.site.posts, r.site.answers, r.site.decisions})
+	if !strings.Contains(string(sent), jetCan) || !strings.Contains(string(sent), `"kind":"game","reason":"docked"`) {
+		t.Fatalf("the can or the reason was not sent: %s", sent)
+	}
+	for _, secret := range []string{"Zz", "Zz Owner", "2112000001", "1000004876630", "owner", "9223372036823112205", "target", "docking_mode", "magnet", "7.25", "8.5", "undock"} {
+		if strings.Contains(string(sent), secret) {
+			t.Errorf("%q is sent", secret)
+		}
+	}
+}
+
+// told of the dock: "true", "false" or "null".
+func dockOf(s site.Snapshot) string {
+	if s.Nearby == nil {
+		return "no list"
+	}
+	text, _ := json.Marshal(s.Nearby.Docked)
+	return string(text)
+}
+
+func TestWhetherTheShipIsDocked(t *testing.T) {
+	refusal := `{"data":{"code":"game_error","detail":{"reason":"busy"}}}`
+	r := newLootRig(t)
+	r.wait()
+	for _, c := range [][2]string{{docked, "true"}, {undocked, "false"}, {docked, "true"}, {refusal, "null"}, {docked, "true"}, {`{"docked":"yes"}`, "null"}, {`{"code":"not_paired"}`, "null"}, {docked, "true"}} {
+		r.factory.dock = c[0]
+		r.wait()
+		r.wait()
+		// The list that did not change says it too.
+		if s := r.site.last(t); dockOf(s) != c[1] || s.Game != "running" || r.loop.status.Game != "running" {
+			t.Errorf("%s: %s", c[0], dockOf(s))
+		}
+	}
+	if n, list := r.factory.count("get_dock_status"), r.factory.count("list_nearby"); n != list {
+		t.Errorf("%d readings of the dock, %d of the list", n, list)
+	}
+	if got := r.byPilot(pilot, "get_dock_status", `{}`); got != "not_allowed {}" {
+		t.Error(got)
+	}
+}
+
+func TestTheDockIsNotReadForNobody(t *testing.T) {
+	for name, change := range map[string]func(*prodRig){
+		"no flag":       func(r *prodRig) { r.gate.Loot = false },
+		"an older site": func(r *prodRig) { r.harness.site.takesDocked = false },
+	} {
+		r := newLootRig(t, change)
+		for range 5 {
+			r.wait()
+		}
+		if s := r.site.last(t); r.factory.count("get_dock_status") != 0 || s.Nearby != nil && s.Nearby.Docked != nil {
+			t.Errorf("%s: %+v", name, s.Nearby)
+		}
+	}
+}
+
+// A get_dock_status without an answer slows neither the list nor the engine.
+func TestASilentDockStatusSlowsOnlyItself(t *testing.T) {
+	r := newLootRig(t)
+	r.wait()
+	r.factory.lose = "get_dock_status"
+	for range 40 {
+		r.wait()
+		if s := r.site.last(t); s.Nearby != nil && s.Nearby.Docked != nil {
+			t.Fatal("docked is told without a reading")
+		}
+	}
+	// 10 minutes: the list every 30 s, the dock after 30, 60 and then every 120 s.
+	if list, dock := r.factory.count("list_nearby"), r.factory.count("get_dock_status"); list < 19 || dock < 4 || dock > 8 || r.loop.backoff != 0 || r.loop.around.pause != 0 {
+		t.Errorf("list %d, dock %d", list, dock)
+	}
+	r.factory.lose = ""
+	for range 10 {
+		r.wait()
+	}
+	if s := r.site.last(t); dockOf(s) != "false" {
+		t.Error(dockOf(s))
+	}
+}
+
+// A site gone back to a version without the field loses the field, not the list.
+func TestASiteThatRefusesDockedKeepsTheList(t *testing.T) {
+	r := newLootRig(t)
+	r.wait()
+	r.wait()
+	r.harness.site.takesDocked = false
+	r.harness.site.refuse = func(s site.Snapshot) error {
+		if s.Nearby != nil && s.Nearby.Docked != nil {
+			return &site.APIError{Status: 400}
+		}
+		return nil
+	}
+	posts := r.harness.site.count()
+	for range 5 {
+		r.wait()
+	}
+	if s := r.site.last(t); s.Nearby == nil || r.harness.site.count()-posts != 4 {
+		t.Errorf("%+v, %d snapshots of 5", s.Nearby, r.harness.site.count()-posts)
 	}
 }
 
@@ -199,8 +328,8 @@ func TestAPromptIsLeftToThePilot(t *testing.T) {
 }
 
 func TestTheListEndsWithTheReading(t *testing.T) {
-	docked := `{"code":-32000,"data":{"code":"not_in_space"},"message":"x"}`
-	for name, reply := range map[string]string{"docked": docked, "refused": `{"data":{"code":"game_error","detail":{"reason":"disconnected"}}}`, "no list": `{"things":[]}`} {
+	station := `{"code":-32000,"data":{"code":"not_in_space"},"message":"x"}`
+	for name, reply := range map[string]string{"in a station": station, "refused": `{"data":{"code":"game_error","detail":{"reason":"disconnected"}}}`, "no list": `{"things":[]}`} {
 		r := newLootRig(t)
 		r.wait()
 		r.wait()
@@ -241,7 +370,8 @@ func TestASiteThatRefusesTheListGetsTheRest(t *testing.T) {
 	for range 8 {
 		r.wait()
 	}
-	if n := r.harness.site.count() - posts; n != 8 {
+	// The first is sent again without Docked, the second without the list.
+	if n := r.harness.site.count() - posts; n != 7 {
 		t.Errorf("%d snapshots of 9 were taken", n)
 	}
 	if s := r.site.last(t); s.Industry == nil || s.Cargo == nil && !s.CargoSame {

@@ -1,0 +1,25 @@
+{
+ "count": 1,
+ "distance": 10000.0,
+ "objects": [
+  {
+   "ball_id": "9223372036823060604",
+   "category_id": 2,
+   "category_name": "Celestial",
+   "distance": 20.000004278973535,
+   "group_id": 12,
+   "group_name": "Cargo Container",
+   "item_id": 1000004876630,
+   "name": "",
+   "owner_id": 2112000001,
+   "owner_name": "Zz Owner",
+   "type_id": 23,
+   "type_name": "Cargo Container"
+  }
+ ],
+ "truncated": false,
+ "untrusted": [
+  "/objects/0/name",
+  "/objects/0/owner_name"
+ ]
+}

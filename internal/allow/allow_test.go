@@ -18,7 +18,7 @@ var wantRead = []string{
 var wantProduce = []string{"start_job", "collect_output", "pause_job", "resume_job", "stack_all"}
 
 var (
-	wantLook = []string{"list_nearby", "list_container"}
+	wantLook = []string{"list_nearby", "list_container", "get_dock_status"}
 	wantLoot = []string{"take", "loot"}
 )
 
