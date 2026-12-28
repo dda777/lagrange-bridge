@@ -230,6 +230,7 @@ func TestExcludedModuleWithAnAbsentJobIsNotOffered(t *testing.T) {
 // Another ready job in the module is not ours, whatever we started there.
 func TestAnotherReadyJobIsNotCollected(t *testing.T) {
 	r := newRig(t, step7(5))
+	r.Config.ActionsPerTick = 1
 	r.tick()
 	r.game.finish("1")
 	r.clock.now = r.clock.now.Add(Tick) // Too soon for the next action.

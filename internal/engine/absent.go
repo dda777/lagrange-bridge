@@ -18,7 +18,7 @@ func (e *Engine) absent(moduleID string) bool {
 	if !ok || known.GivenUp {
 		return false
 	}
-	if e.lacking[moduleID]++; e.lacking[moduleID] < e.goneAfter() {
+	if e.countReading(e.lacking, moduleID); e.lacking[moduleID] < e.goneAfter() {
 		return true
 	}
 	e.replanDue = true

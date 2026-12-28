@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"slices"
@@ -35,7 +36,8 @@ const (
 	simGoals  = 2
 	simRuns   = 30    // of every recipe, for every goal
 	simFaulty = 3000  // ticks of a goal with faults; then the game heals
-	simCalls  = 45    // in a minute: 9 ticks, each with a reading, 3 checks and an action
+	simCalls  = 45    // in a minute with one action in a tick: 9 ticks, each with a reading, 3 checks and an action
+	simRounds = 90    // in a minute with rounds, and few calls that take no time at all
 	simHealed = 12000 // ticks by which a goal must be reached then: one module may be all that is left
 )
 
@@ -68,7 +70,12 @@ type simMode struct {
 	greedy   bool // the planner may ask for work already done
 	ships    bool // the pilot has two ships
 	refine   bool // the goal has ore to refine, too
+	busy     bool // ten modules, much ore and little trouble: long rounds
 }
+
+// simActions is Config.ActionsPerTick by seed: most seeds have the default, and every mode
+// has some with the single action of old.
+var simActions = []int64{0, 0, 3, 1, 0, MaxActionsPerTick}
 
 type simJob struct {
 	id, recipe string
@@ -109,6 +116,9 @@ type simModule struct {
 	blank  int  // so many readings more list it without its job
 	shown  bool // a reading has shown its job since the last blank one
 	starts []simLost
+	// acted is when the engine last did something here; shows is when the last reading that
+	// listed the module began.
+	acted, shows time.Time
 }
 
 // simLost is a start without an answer.
@@ -149,6 +159,10 @@ type simStats struct {
 	barredLate, foreignAway, foreignBlanks, corrected, overBlanks, released int
 	refined, refineLost, dug, dropped, droppedAfter, tooLate                int
 	fullHolds, noRoom, roomMade, fullHours, emptied, lateTries              int
+	// Of ticks with more than one action: how many there were, those that ended without what
+	// was left to do, those after a word of the pilot, and the most actions of one.
+	rounds, cut, stopped, longest int
+	lagging                       int // checks that did not know of the last start
 }
 
 type sim struct {
@@ -175,6 +189,15 @@ type sim struct {
 	// looked: the engine was told how much ore there is, and has not started since.
 	looked bool
 	oreAt  time.Time // when the pilot last changed the ore by hand
+	// late ore: list_recipes does not know before oreLate that the last start took oreTaken.
+	oreLate  time.Time
+	oreTaken int
+
+	// The round: its actions, by kind and module, and when it began.
+	round   *round
+	inRound map[string]bool
+	began   time.Time
+	counted time.Time // the last reading that counted for GoneAfter
 
 	want, need map[string]int // of the goal
 	spent      map[string]int // runs of the engine's starts, for the goal
@@ -282,6 +305,10 @@ func (s *sim) use(m *simModule, recipe string, runs int) bool {
 	}
 	cargo[simOre] -= runs * simPerRun
 	s.looked = false
+	s.oreLate, s.oreTaken = time.Time{}, runs*simPerRun
+	if s.rnd.Intn(3) == 0 {
+		s.oreLate = s.time.Add(s.between(1, 12))
+	}
 	return true
 }
 
@@ -344,18 +371,82 @@ func (s *sim) resume() {
 
 // checkRate fails if the engine calls the game too often.
 func (s *sim) checkRate(command string) {
+	if r := s.engine.round; r != nil && r != s.round {
+		s.newRound()
+	}
 	if command == "list_recipes" {
 		s.checks++
 	}
 	s.calls = append(s.calls, s.time)
 	s.calls = slices.DeleteFunc(s.calls, func(at time.Time) bool { return s.time.Sub(at) >= time.Minute })
 	s.stats.callsInAMinute = max(s.stats.callsInAMinute, len(s.calls))
-	if s.checks > s.maxChecks() || len(s.calls) > simCalls {
+	most, inTick := simCalls, s.maxChecks()
+	if s.perTick() != 1 {
+		most, inTick = simRounds, s.maxChecks()+len(s.inRound)
+	}
+	if s.checks > inTick || len(s.calls) > most {
 		s.fatalf("%d checks in a tick and %d calls in a minute", s.checks, len(s.calls))
 	}
 }
 
+func (s *sim) newRound() {
+	s.round, s.inRound, s.began, s.checks = s.engine.round, map[string]bool{}, s.time, 0
+}
+
 func (s *sim) maxChecks() int { return 1 + int(s.seed%3) }
+
+func (s *sim) perTick() int { return int(simActions[s.seed%int64(len(simActions))]) }
+
+// checkPace fails if an action comes too soon, or is one too many for the round, or relies
+// on a reading that is too old for it.
+func (s *sim) checkPace(command, id string) {
+	gap := s.time.Sub(s.acted)
+	if s.perTick() == 1 {
+		if !s.acted.IsZero() && gap < TAct {
+			s.fatalf("%s %v after the last action", command, gap)
+		}
+		return
+	}
+	if !s.acted.IsZero() && gap < DefaultActionPause {
+		s.fatalf("%s %v after the last action", command, gap)
+	}
+	if id == "" {
+		return
+	}
+	limit := 2 * len(s.modules)
+	if n := s.perTick(); n > 0 {
+		limit = n
+	}
+	key := command + " " + id
+	if s.inRound[key] || len(s.inRound) >= min(limit, MaxActionsPerTick) {
+		s.fatalf("%s is one too many after %v", key, s.inRound)
+	}
+	m := s.module(id)
+	if !m.acted.IsZero() && !m.shows.After(m.acted) {
+		s.fatalf("%s relies on a reading from before the last action there", key)
+	}
+	// The checks before a start take some time, and the tick begins with them.
+	if age := s.time.Sub(m.shows); age > readingFor+time.Minute || s.engine.tickAt.Add(-s.offset).Sub(m.shows) > readingFor {
+		s.fatalf("%s relies on a reading that is %v old", key, age)
+	}
+	if s.engine.tickAt.Add(-s.offset).Sub(s.began) > roundFor {
+		s.fatalf("%s in a round that began at %v", key, s.began)
+	}
+	s.inRound[key] = true
+}
+
+// counts tells whether the reading of this tick counts for GoneAfter.
+func (s *sim) counts() bool {
+	if s.perTick() == 1 {
+		return true
+	}
+	now := s.engine.tickAt
+	if now.Before(s.counted) || now.Sub(s.counted) >= Tick {
+		s.counted = now
+		return true
+	}
+	return false
+}
 
 func (s *sim) lose(m *simModule, recipe string, runs int) {
 	m.starts = append(m.starts, simLost{recipe: recipe, runs: runs, sent: s.time, at: s.Now()})
@@ -438,7 +529,10 @@ func (s *sim) recount() {
 
 // readFree counts a reading without a job in m. Those that lack a job the engine knows of
 // say nothing about a lost start, until it takes that job for gone.
-func (s *sim) readFree(m *simModule) {
+func (s *sim) readFree(m *simModule, counts bool) {
+	if !counts {
+		return
+	}
 	if known, ok := s.engine.jobs[m.id]; ok && !known.GivenUp && s.engine.lacking[m.id] < DefaultGoneAfter-1 {
 		return
 	}
@@ -641,7 +735,12 @@ func (s *sim) fatalf(format string, args ...any) {
 }
 
 // chance is true with probability p, but never once the game has healed.
-func (s *sim) chance(p float64) bool { return s.rnd.Float64() < p && s.faulty }
+func (s *sim) chance(p float64) bool {
+	if s.mode.busy {
+		p /= 5
+	}
+	return s.rnd.Float64() < p && s.faulty
+}
 
 func (s *sim) between(low, high int) time.Duration {
 	return time.Duration(low+s.rnd.Intn(high-low)) * time.Second
@@ -743,13 +842,17 @@ func (s *sim) Call(_ context.Context, command string, args map[string]json.RawMe
 	s.checkRate(command)
 	class, _ := allow.ClassOf(command)
 	if class == allow.Produce {
-		if gap := s.time.Sub(s.acted); !s.acted.IsZero() && gap < TAct {
-			s.fatalf("%s %v after the last action", command, gap)
-		}
+		id := string(args["module_id"])
+		s.checkPace(command, id)
 		if s.control.State != StateRunning {
 			s.fatalf("%s while %s", command, s.control.State)
 		}
-		defer func() { s.acted = s.time }()
+		defer func() {
+			s.acted = s.time
+			if id != "" {
+				s.module(id).acted = s.time
+			}
+		}()
 	}
 	if raw, ok := args["module_id"]; ok && class == allow.Produce {
 		if s.control.bars(string(raw)) {
@@ -819,6 +922,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 			s.recount()
 		}
 		s.readAt, s.unread = s.time, false
+		counts := s.counts()
 		var rows []string
 		for _, m := range s.modules {
 			if s.hidden(m) {
@@ -831,6 +935,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 				}
 				continue
 			}
+			m.shows = s.time
 			back := !m.missed.IsZero() || s.gapAt.Equal(s.time)
 			m.missed = time.Time{}
 			job := "null"
@@ -840,7 +945,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 				m.job.told, m.job.once = true, true
 				m.job.met = m.job.met || !s.control.bars(m.id)
 			} else {
-				s.readFree(m)
+				s.readFree(m, counts)
 			}
 			rows = append(rows, fmt.Sprintf(`{"module_id":%s,"name":"Printer","online":%v,"job":%s}`, m.id, !s.chance(0.01), job))
 		}
@@ -872,6 +977,10 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 		}
 		if string(args["recipe_id"]) == simRefine {
 			ore := s.cargo[simOre]
+			if s.time.Before(s.oreLate) {
+				s.stats.lagging++
+				ore += s.oreTaken
+			}
 			s.looked = true
 			return fmt.Sprintf(`{"recipes":[{"recipe_id":20,"name":"R20","kind":"refine","max_runs":%d,"runs_covered":%d,"run_seconds":6.0,
 				"inputs_per_run":[{"name":"Ore","type_id":200,"per_run":%d.0,"you_have":%d.0,"stacks":[]}],
@@ -1126,7 +1235,7 @@ func (s *sim) boot() {
 	s.engine = &Engine{GP: s, Planner: s, Clock: s,
 		Emit:    s.emit,
 		Control: func() Control { return s.control },
-		Config: Config{HoldFor: s.mode.holdFor, MaxChecksPerTick: s.maxChecks(), Persist: func(state State) (err error) {
+		Config: Config{HoldFor: s.mode.holdFor, MaxChecksPerTick: s.maxChecks(), ActionsPerTick: s.perTick(), Persist: func(state State) (err error) {
 			if !s.mode.restarts && s.chance(0.02) {
 				return errDown
 			}
@@ -1155,12 +1264,27 @@ func (s *sim) tick() (reached bool) {
 		}
 	}()
 	s.stats.ticks++
-	s.moved, s.checks = false, 0
+	s.moved = false
+	if s.engine.round == nil {
+		s.newRound()
+	}
+	open, acted := s.engine.round, len(s.inRound)
 	told, starts := len(s.feed), s.stats.starts
 	s.setBack()
 	s.forget()
 	s.standAside()
 	reached, _ = s.engine.Tick(context.Background())
+	if n := len(s.inRound); n == 2 && acted == 1 {
+		s.stats.rounds++
+	} else {
+		s.stats.longest = max(s.stats.longest, n)
+	}
+	if open != nil && s.engine.round == nil && len(s.inRound) == acted {
+		s.stats.cut++
+		if s.control.State != StateRunning || !maps.Equal(open.control.Excluded, s.control.Excluded) || open.control.Goal != s.control.Goal {
+			s.stats.stopped++
+		}
+	}
 	if s.engine.away && s.moved { // A word of the pilot was lost with the program: it waits for another.
 		s.away, s.home, s.awayKey = true, s.oldHome, s.approval()
 	}
@@ -1456,6 +1580,14 @@ func (s *sim) setGoal(id string) {
 	}
 }
 
+// wait is until the next tick, as produce.Local has it.
+func (s *sim) wait() time.Duration {
+	if !s.engine.Eager() {
+		return Tick
+	}
+	return min(max(0, s.engine.NotBefore().Sub(s.Now())), Tick)
+}
+
 func (s *sim) goal(n int) {
 	for _, recipe := range simRecipes {
 		s.want[recipe] += simRuns
@@ -1464,6 +1596,9 @@ func (s *sim) goal(n int) {
 		s.keep = s.rnd.Intn(4) * 12
 		for _, cargo := range s.cargos {
 			cargo[simOre] += simDug + s.rnd.Intn(30)
+			if s.mode.busy {
+				cargo[simOre] += 4 * simDug
+			}
 		}
 	}
 	s.setGoal(fmt.Sprint("goal ", n))
@@ -1474,7 +1609,7 @@ func (s *sim) goal(n int) {
 			s.control = Control{State: StateRunning, Goal: s.goalID, Resume: s.control.Resume}
 			s.resume()
 		}
-		s.pass(Tick)
+		s.pass(s.wait())
 		s.disturb()
 		if !s.faulty {
 			s.rescue()
@@ -1513,8 +1648,9 @@ var simFound = map[string][]int64{
 	"server with two ships": {50102, 19},
 	// The last one, and those of refining: the harness took a job for left without a word
 	// although no reading had shown it since its module was back, or allowed.
-	"server with restarts":      {32, 13, 14, 130911068813},
-	"refining in two ships":     {1028834675653},
+	"server with restarts": {32, 13, 14, 130911068813},
+	// The last one: a round went on after the game did not know a module it had listed.
+	"refining in two ships":     {1028834675653, 726447732640},
 	"refining without restarts": {64251806416},
 	// Idle after a lost start, a reading without a job, and then the pilot's job was
 	// taken: at once, after a restart, or in a module that had been out of sight (405). In
@@ -1550,6 +1686,8 @@ func TestSimulation(t *testing.T) {
 		{name: "refining without restarts", refine: true},
 		{name: "refining on the server", late: 90 * time.Second, holdFor: DefaultUnconfirmedFor, restarts: true, refine: true},
 		{name: "refining in two ships", restarts: true, ships: true, refine: true},
+		{name: "ten modules", restarts: true, refine: true, busy: true},
+		{name: "ten modules on the server", late: 90 * time.Second, holdFor: DefaultUnconfirmedFor, refine: true, busy: true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()
@@ -1571,10 +1709,18 @@ func TestSimulation(t *testing.T) {
 				if mode.ships {
 					s.modules = append(s.modules, &simModule{id: "11", ship: 1}, &simModule{id: "12", ship: 1}, &simModule{id: "13", ship: 1})
 				}
+				if mode.busy {
+					for id := 5; id <= 10; id++ {
+						s.modules = append(s.modules, &simModule{id: fmt.Sprint(id)})
+					}
+				}
 				s.boot()
 				for n := range simGoals {
 					s.goal(n)
 				}
+			}
+			if stats.rounds == 0 || stats.stopped == 0 || stats.longest < 4 {
+				t.Errorf("hardly a tick had more than one action: %+v", *stats)
 			}
 			t.Logf("%d goals: %+v", len(tried)*simGoals, *stats)
 		})

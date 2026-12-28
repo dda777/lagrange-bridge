@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -65,6 +66,34 @@ type game struct {
 	cargo string
 	// needs, if set, is the room every collect asks for and does not find.
 	needs float64
+	// hold, if set, is where the recipes with a single input take it from.
+	hold *oreHold
+}
+
+// oreHold has stacks of ore, and what one run of a recipe takes of which.
+type oreHold struct {
+	have map[string]int    // by ore
+	from map[string]string // recipe -> ore
+	per  int
+	// trait names a recipe whose input is any item with a trait, and not a type.
+	trait string
+	// late: list_recipes does not know of the last starts.
+	late  bool
+	shown map[string]int
+}
+
+func (h *oreHold) recipe(id string, most int) string {
+	ore := h.from[id]
+	n := h.have[ore]
+	if h.late {
+		n = h.shown[ore]
+	}
+	name, typeID := "Ore", ore
+	if id == h.trait {
+		name, typeID = "Any item carrying: Weight", "null"
+	}
+	return fmt.Sprintf(`{"recipes":[{"recipe_id":%s,"name":"R%s","max_runs":%d,"runs_covered":%d,"run_seconds":10.0,"inputs_per_run":[{"name":%q,"type_id":%s,"per_run":%d.0,"you_have":%d.0,"stacks":[{"item_id":7%s}]}]}]}`,
+		id, id, most, n/h.per, name, typeID, h.per, n, ore)
 }
 
 func gameError(reason, detail string) string {
@@ -117,9 +146,19 @@ func (g *game) simulate(command string, args map[string]json.RawMessage) string 
 		if !ok {
 			return gameError("unknown_recipe", "")
 		}
+		if g.hold != nil {
+			return g.hold.recipe(id, r.maxRuns)
+		}
 		return fmt.Sprintf(`{"module_id":%s,"recipes":[{"recipe_id":%s,"name":"R%s","max_runs":%d,"runs_covered":%d,"inputs_per_run":[{"name":"Ore","per_run":10.0,"you_have":%d.0}]}]}`,
 			args["module_id"], id, id, r.maxRuns, r.covered, 10*r.covered)
 	case "start_job":
+		if h := g.hold; h != nil {
+			ore, takes := h.from[string(args["recipe_id"])], h.per*atoi(args["runs"])
+			if h.have[ore] < takes {
+				return gameError("missing_input", "")
+			}
+			h.have[ore] -= takes
+		}
 		g.jobs++
 		id := fmt.Sprint(9000 + g.jobs)
 		g.module(string(args["module_id"])).job = job(id, string(args["recipe_id"]), "running", atoi(args["runs"]), true)
@@ -238,6 +277,11 @@ func jobsIn(industry json.RawMessage) (runs int, free []string) {
 	return runs, free
 }
 
+// The tests run with the pace of the default. Those that are about the time between two
+// actions set the old one, a single action in a tick, and ENGINE_ONE_ACTION=1 sets it
+// for all of them.
+var oneAction = os.Getenv("ENGINE_ONE_ACTION") != ""
+
 // newRig has one free module "1" and recipe 7 with plenty of input. The first
 // stack_all is taken as done, so that it does not take the first action.
 func newRig(t *testing.T, steps ...Step) *rig {
@@ -250,6 +294,9 @@ func newRig(t *testing.T, steps ...Step) *rig {
 		Emit:    func(d Decision) { r.feed = append(r.feed, d) },
 		Control: func() Control { return r.control }}
 	r.stacked = clock.now
+	if oneAction {
+		r.Config.ActionsPerTick = 1
+	}
 	return r
 }
 

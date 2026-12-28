@@ -19,6 +19,9 @@ func (e *Engine) valid(c check, s *step, now time.Time) bool {
 	if s.Keep > 0 && c.covers(s) > 0 && !c.at.Equal(now) {
 		return false
 	}
+	if c.corrected && now.Sub(c.at) >= TAct {
+		return false
+	}
 	return c.cargoVersion == e.cargoVersion && now.Sub(c.at) < TRecheck
 }
 
@@ -38,7 +41,15 @@ func (e *Engine) resting(s *step, now time.Time) bool {
 // gets its turn, in whatever module it is.
 func (e *Engine) grantChecks(modules []module, now time.Time) {
 	clear(e.granted)
-	var due []checkKey
+	due := e.dueChecks(modules, now)
+	for _, key := range due[:min(len(due), e.maxChecksPerTick())] {
+		e.granted[key] = true
+	}
+}
+
+// dueChecks lists the checks that the steps for the modules wait for, those that were
+// asked for longest ago first.
+func (e *Engine) dueChecks(modules []module, now time.Time) (due []checkKey) {
 	for _, s := range e.steps {
 		i := slices.IndexFunc(modules, func(m module) bool { return m.ID == s.ModuleID })
 		if i < 0 || s.left <= 0 || !e.ready(modules[i]) || e.resting(s, now) || e.held(s.RecipeID, now) {
@@ -52,8 +63,10 @@ func (e *Engine) grantChecks(modules []module, now time.Time) {
 			due = append(due, key)
 		}
 	}
-	slices.SortStableFunc(due, func(a, b checkKey) int { return e.checksAsked[a].Compare(e.checksAsked[b]) })
-	for _, key := range due[:min(len(due), e.maxChecksPerTick())] {
-		e.granted[key] = true
-	}
+	e.oldestFirst(due)
+	return due
+}
+
+func (e *Engine) oldestFirst(keys []checkKey) {
+	slices.SortStableFunc(keys, func(a, b checkKey) int { return e.checksAsked[a].Compare(e.checksAsked[b]) })
 }

@@ -321,6 +321,7 @@ func makes(job string) string {
 func TestForeignJobIsTakenOffThePlanBeforeItIsRead(t *testing.T) {
 	hand := makes(long(job("555", "7", "running", 10, true), time.Hour))
 	r := newRig(t, step7(5), on("2", 8))
+	r.Config.ActionsPerTick = 1
 	r.game.add("2")
 	r.game.on("start_job", answer{raw: gameError("busy", `,"job":`+hand)})
 	r.tick()

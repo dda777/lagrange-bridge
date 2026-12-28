@@ -192,7 +192,7 @@ func (e *Engine) missing(modules []module, now time.Time) {
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
 		if !slices.ContainsFunc(modules, func(m module) bool { return m.ID == id }) {
-			e.unlisted[id]++
+			e.countReading(e.unlisted, id)
 			delete(e.lacking, id) // Not in a row any more.
 			e.outOfReach(id, now, false)
 		}

@@ -97,6 +97,7 @@ func TestLostStartIsConfirmedByState(t *testing.T) {
 
 func TestLostStartThatDidNotHappenIsStartedAgain(t *testing.T) {
 	r := newRig(t, step7(5))
+	r.Config.ActionsPerTick = 1
 	r.game.on("start_job", answer{err: gp.ErrTimeout})
 	r.tick()
 	r.after(TCalm)
@@ -144,6 +145,7 @@ func TestNotStartedProcessIsACleanFailure(t *testing.T) {
 
 func TestNotAnInput(t *testing.T) {
 	r := newRig(t, step7(5, "31", "32"))
+	r.Config.ActionsPerTick = 1
 	r.game.on("start_job", answer{raw: gameError("not_an_input", "")})
 	r.tick()
 	began := r.clock.now
@@ -250,6 +252,7 @@ func TestAdoptionIsForTheFirstReadingOnly(t *testing.T) {
 
 func TestActionsKeepTheirDistance(t *testing.T) {
 	r := newRig(t, step7(5))
+	r.Config.ActionsPerTick = 1
 	r.game.modules = append(r.game.modules, &facility{id: "2", name: "Printer", online: true}, &facility{id: "3", name: "Printer", online: true})
 	r.planner.plan.Steps = append(r.planner.plan.Steps, Step{ModuleID: "2", RecipeID: "7", Runs: 1}, Step{ModuleID: "3", RecipeID: "7", Runs: 1})
 	r.tick()
@@ -282,6 +285,7 @@ func TestOneActionPerTick(t *testing.T) {
 
 func TestShortJobsDoNotStarveOtherModules(t *testing.T) {
 	r := newRig(t, step7(500), Step{ModuleID: "2", RecipeID: "7", Runs: 1})
+	r.Config.ActionsPerTick = 1
 	r.game.modules = append(r.game.modules, &facility{id: "2", name: "Printer", online: true})
 	r.tick()
 	r.game.finish("1")

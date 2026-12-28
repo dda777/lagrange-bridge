@@ -124,8 +124,8 @@ func (e *Engine) NotBefore() time.Time {
 	if e.heldUntil.After(at) {
 		at = e.heldUntil
 	}
-	if !e.acted.IsZero() && e.acted.Add(TAct).After(at) {
-		at = e.acted.Add(TAct)
+	if next := e.acted.Add(e.pause()); !e.acted.IsZero() && next.After(at) {
+		at = next
 	}
 	return at
 }
@@ -151,7 +151,7 @@ func (e *Engine) mayAct() bool {
 // may end before the answer. The clock is read last: the computer may have slept
 // since the reading of this tick, and then nothing it showed is certain.
 func (e *Engine) act(ctx context.Context, moduleID, command string, args map[string]json.RawMessage, attempt *Attempt) result {
-	e.idle = true
+	e.idle, e.quick, e.last = true, false, deferred
 	release, ok := e.claim(ctx)
 	if !ok {
 		return result{outcome: deferred}
@@ -178,7 +178,7 @@ func (e *Engine) act(ctx context.Context, moduleID, command string, args map[str
 		return result{outcome: deferred}
 	}
 	r := e.call(ctx, command, args)
-	e.acted = e.now()
+	e.acted, e.last = e.now(), r.outcome
 	if attempt != nil {
 		if r.outcome == notExecuted || r.reason == "busy" {
 			// Busy: whatever job is there, this call has not started it.
