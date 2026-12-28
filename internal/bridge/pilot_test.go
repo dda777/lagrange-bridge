@@ -133,7 +133,7 @@ func TestAFullCargoReachesTheSiteWithItsNumbers(t *testing.T) {
 	// The engine reads the same reply as a full cargo and does not try again.
 	r = newProdRig(t, "local")
 	r.pass(30 * second)
-	r.factory.jobs[printerA].end, r.factory.full, r.site.plan = r.clock.Now(), fullReply, doneFor
+	r.factory.jobs[printerA].end, r.factory.full, r.site.plan = r.clock.Now(), strings.Replace(fullReply, "117.1345300608765", "207.9", 1), doneFor // What the cargo of the tests has.
 	delete(r.factory.jobs, printerB)
 	n := r.factory.count("collect_output")
 	r.pass(10 * time.Minute)

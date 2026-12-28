@@ -94,7 +94,7 @@ const (
 const ReasonExcluded = "excluded"
 
 // ReasonNoRoom, of a CargoFull: the output waits in its module until a reading shows
-// more room in the hold, or the pilot asks to go on, see NoRoom.
+// more room in the hold, the pilot asks to go on, or some time has passed, see NoRoom.
 const ReasonNoRoom = "no_room"
 
 // Decision is one entry of the feed shown to the pilot. Text holds no error
@@ -278,6 +278,7 @@ type Engine struct {
 	collectAfter map[string]time.Time
 	products     map[string]string    // by recipe id, see Decision.Product
 	noRoom       map[string]NoRoom    // by module: its output did not fit into the hold
+	roomShown    float64              // the free room in the last reading of the cargo
 	cargoAsked   time.Time            // when the cargo was last asked for
 	free         map[string]time.Time // has had steps and no job since
 	startable    map[string]time.Time // has had work and input and no job since
@@ -508,6 +509,10 @@ func (e *Engine) turnBack(now time.Time) {
 	limit(&e.acted, now)
 	limit(&e.stacked, now)
 	limit(&e.cargoAsked, now)
+	for id, n := range e.noRoom {
+		limit(&n.At, now)
+		e.noRoom[id] = n
+	}
 	limit(&e.calmUntil, now.Add(TCalmMax))
 	limit(&e.heldUntil, now.Add(e.unconfirmedFor()))
 	for command, until := range e.stoppedUntil {

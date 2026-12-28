@@ -28,26 +28,104 @@ func full(t *testing.T, required float64, cargo string) *rig {
 	r.game.cargo = cargo
 	r.tick()
 	r.game.finish("1")
-	for range 1000 {
-		r.game.on("collect_output", noRoom(required, 100))
-	}
+	r.game.needs = required
 	r.after(TAct)
 	r.wantCalls("collect_output", 1)
 	return r
+}
+
+// emptied is a job refused with 20 m3 free, while the pilot empties the hold before the
+// first reading after that succeeds.
+func emptied(t *testing.T, readings ...answer) *rig {
+	r := newRig(t, step7(5))
+	r.game.cargo = bins(10, 20)
+	r.tick()
+	r.game.finish("1")
+	r.game.on("list_cargo", readings...)
+	refusal := noRoom(128, 20)
+	refusal.then = func() { r.game.cargo = bins(0, 349) }
+	r.game.on("collect_output", refusal)
+	r.after(TAct)
+	r.wantCalls("collect_output", 1)
+	return r
+}
+
+func TestRoomMadeBeforeTheFirstReadingCounts(t *testing.T) {
+	for name, readings := range map[string][]answer{
+		"while the collect was under way": nil,
+		"while the cargo gave no answer":  {{err: gpKilled}, {err: gpKilled}},
+	} {
+		for _, restart := range []bool{false, true} {
+			r := emptied(t, readings...)
+			if restart {
+				r.restart()
+			}
+			r.run(5 * time.Minute)
+			if got := len(r.kinds(Collected)); got != 1 {
+				t.Errorf("%s, restart %v: collected %d times", name, restart, got)
+			}
+		}
+	}
+}
+
+// If the game and its list of the cargo count differently, the difference is not room.
+func TestAnotherWayToCountIsNotRoom(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.game.cargo = bins(10, 200)
+	r.tick()
+	r.game.finish("1")
+	for range 1000 {
+		r.game.on("collect_output", noRoom(384, 100))
+	}
+	r.run(29 * time.Minute)
+	if n := len(r.game.all("collect_output")); n > 1+maxApart {
+		t.Errorf("%d collects", n)
+	}
+	r.wantKind(CargoFull, 1)
+	r.run(5 * time.Hour)
+	if n := len(r.game.all("collect_output")); n > 1+maxApart+10 {
+		t.Errorf("%d collects in 5 hours", n)
+	}
+}
+
+// Whatever keeps the engine from seeing the room, it tries again after a while.
+func TestALongWaitTriesOnceMore(t *testing.T) {
+	r := full(t, 384, bins(10, 340))
+	r.game.needs = 0 // The next one fits, and no reading shows why.
+	r.run(TRoomRetry - time.Minute)
+	r.wantKind(Collected, 0)
+	r.run(3 * time.Minute)
+	r.wantKind(Collected, 1)
+
+	r = full(t, 384, bins(10, 340))
+	for range 1000 {
+		r.game.on("list_cargo", answer{err: errDown})
+	}
+	r.run(2 * time.Hour)
+	r.wantCalls("collect_output", 1) // Not without a reading.
 }
 
 // The live case: one unit bigger than any container of the ship, tried every minute.
 func TestAHopelessCollectIsNotRepeated(t *testing.T) {
 	r := full(t, 384, bins(10, 340, 30, 7))
 	r.run(12 * time.Hour)
-	r.wantCalls("collect_output", 1)
-	d := r.wantKind(CargoFull, 1)[0]
+	// The first one, and the late tries: never sooner than after 30 minutes.
+	calls := r.game.all("collect_output")
+	if len(calls) < 23 || len(calls) > 24 {
+		t.Errorf("%d collects in 12 hours", len(calls))
+	}
+	for i := range calls[1:] {
+		if d := calls[i+1].at.Sub(calls[i].at); d < TRoomRetry {
+			t.Errorf("again after %v", d)
+		}
+	}
+	d := r.wantKind(CargoFull, len(calls))[0]
 	if d.Reason != ReasonNoRoom || d.ModuleID != "1" || d.RecipeID != "7" || !strings.Contains(d.Text, "384") {
 		t.Errorf("%+v", d)
 	}
 	r.wantKind(Stuck, 0) // Not overdue either: it is known why it waits.
 	r.wantKind(Errors, 0)
-	if n := len(r.game.all("list_cargo")); n > 12*60+10 {
+	if n := len(r.game.all("list_cargo")); n > 12*60+30 {
 		t.Errorf("%d readings of the cargo in 12 hours", n)
 	}
 }
@@ -74,10 +152,10 @@ func TestEachChangeOfTheHoldIsWorthOneCollect(t *testing.T) {
 		"the room is not told any more": {384, bins(10, 30), `{"items":[{"type_id":5,"quantity":10}],"containers":[{}]}`, false},
 	} {
 		r := full(t, c.required, c.before)
-		r.run(time.Hour)
+		r.run(5 * time.Minute)
 		r.wantCalls("collect_output", 1)
 		r.game.cargo = c.after
-		r.run(3 * time.Hour)
+		r.run(15 * time.Minute)
 		want := 1
 		if c.again {
 			want = 2
@@ -92,21 +170,20 @@ func TestEachChangeOfTheHoldIsWorthOneCollect(t *testing.T) {
 // Small steps add up: the comparison is with the hold at the refusal.
 func TestRoomThatGrowsSlowlyAddsUp(t *testing.T) {
 	r := full(t, 384, bins(100, 30))
-	for i := range 60 { // 0.04 m3 a minute, as seen live.
+	for i := range 28 { // 0.04 m3 a minute, as seen live.
 		r.game.cargo = bins(100-float64(i), 30+0.04*float64(i+1))
 		r.run(time.Minute)
 	}
-	if n := len(r.game.all("collect_output")); n < 4 || n > 6 {
-		t.Errorf("%d collects while 2.4 m3 came free", n)
+	if n := len(r.game.all("collect_output")); n != 3 {
+		t.Errorf("%d collects while 1.1 m3 came free", n)
 	}
 }
 
 func TestRoomLetsTheCollectThrough(t *testing.T) {
 	r := full(t, 128, bins(10, 100))
-	r.game.script["collect_output"] = nil
-	r.run(time.Hour)
+	r.run(20 * time.Minute)
 	r.wantKind(Collected, 0)
-	r.game.cargo = bins(5, 200)
+	r.game.cargo, r.game.needs = bins(5, 200), 0
 	r.run(TRecheck + 2*Tick)
 	r.wantKind(Collected, 1)
 	if len(r.noRoom) != 0 {
@@ -116,16 +193,16 @@ func TestRoomLetsTheCollectThrough(t *testing.T) {
 
 func TestContinueRetriesACollectAndTellsAnew(t *testing.T) {
 	r := full(t, 384, bins(10, 340))
-	r.run(time.Hour)
+	r.run(10 * time.Minute)
 	r.control.Resume++
-	r.run(time.Hour)
+	r.run(10 * time.Minute)
 	r.wantCalls("collect_output", 2)
 	r.wantKind(CargoFull, 2)
 	// Neither a pause nor another goal is a word about the hold.
 	r.control.State = StatePaused
 	r.run(time.Minute)
 	r.control.State, r.control.Goal = StateRunning, "new"
-	r.run(time.Hour)
+	r.run(10 * time.Minute)
 	r.wantCalls("collect_output", 2)
 }
 
@@ -133,12 +210,12 @@ func TestTheWaitForRoomSurvivesARestart(t *testing.T) {
 	r := full(t, 384, bins(10, 340))
 	for range 5 {
 		r.restart()
-		r.run(20 * time.Minute)
+		r.run(5 * time.Minute)
 	}
 	r.wantCalls("collect_output", 1)
 	r.wantKind(CargoFull, 1)
 	r.game.cargo = bins(5, 349)
-	r.run(time.Hour)
+	r.run(10 * time.Minute)
 	r.wantCalls("collect_output", 2)
 }
 
