@@ -136,7 +136,7 @@ type simStats struct {
 	handMade, claimed, blanks, lostBlanks, lags, pauses, naps, goals        int
 	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
 	barredLate, foreignAway, foreignBlanks, corrected, overBlanks, released int
-	refined, refineLost, dug, dropped, tooLate                              int
+	refined, refineLost, dug, dropped, droppedAfter, tooLate                int
 }
 
 type sim struct {
@@ -159,8 +159,10 @@ type sim struct {
 	late    []simLate
 	jobs    int
 
-	keep  int       // units of ore
-	oreAt time.Time // when the pilot last changed the ore by hand
+	keep int // units of ore
+	// looked: the engine was told how much ore there is, and has not started since.
+	looked bool
+	oreAt  time.Time // when the pilot last changed the ore by hand
 
 	want, need map[string]int // of the goal
 	spent      map[string]int // runs of the engine's starts, for the goal
@@ -218,6 +220,7 @@ func (s *sim) use(m *simModule, recipe string, runs int) bool {
 		return false
 	}
 	cargo[simOre] -= runs * simPerRun
+	s.looked = false
 	return true
 }
 
@@ -228,6 +231,9 @@ func (s *sim) oreByHand() {
 	}
 	n := 1 + s.rnd.Intn(60)
 	switch {
+	case s.looked && s.chance(0.5):
+		s.stats.droppedAfter++
+		n = -max(0, s.cargo[simOre]-s.keep-s.rnd.Intn(simPerRun)) // Not even one run is left.
 	case s.chance(0.02):
 		s.stats.dug++
 	case s.chance(0.03):
@@ -237,7 +243,7 @@ func (s *sim) oreByHand() {
 		return
 	}
 	s.cargo[simOre] += n
-	s.oreAt = s.time
+	s.oreAt, s.looked = s.time, false
 }
 
 // approval changes when the pilot asks to go on or changes the goal.
@@ -796,6 +802,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 		}
 		if string(args["recipe_id"]) == simRefine {
 			ore := s.cargo[simOre]
+			s.looked = true
 			return fmt.Sprintf(`{"recipes":[{"recipe_id":20,"name":"R20","kind":"refine","max_runs":%d,"runs_covered":%d,"run_seconds":6.0,
 				"inputs_per_run":[{"name":"Ore","type_id":200,"per_run":%d.0,"you_have":%d.0,"stacks":[]}],
 				"outputs_per_run":[{"name":"Rock","type_id":201,"per_run":100.0},{"name":"Salt","type_id":202,"per_run":10.0}]}]}`, simBatch, ore/simPerRun, simPerRun, ore), nil
@@ -1446,6 +1453,8 @@ func TestSimulation(t *testing.T) {
 		{name: "server", late: 90 * time.Second, holdFor: DefaultUnconfirmedFor},
 		{name: "server with restarts", late: 90 * time.Second, holdFor: DefaultUnconfirmedFor, restarts: true},
 		{name: "refining", restarts: true, refine: true},
+		// Without restarts the state cannot be saved now and then: a start is put off after its check.
+		{name: "refining without restarts", refine: true},
 		{name: "refining on the server", late: 90 * time.Second, holdFor: DefaultUnconfirmedFor, restarts: true, refine: true},
 		{name: "refining in two ships", restarts: true, ships: true, refine: true},
 	} {

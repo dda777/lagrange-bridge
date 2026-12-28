@@ -17,6 +17,10 @@ const (
 // when the budget of a recipe is used up, the next complete plan may start its runs
 // of that recipe in full once more. An incomplete plan starts jobs as well, so until
 // there is a complete one its recipes get a provisional limit.
+//
+// Refining does not wait for a complete plan: what a queue lacks for printing says
+// nothing about the ore, and may be lacking all the time. Its runs are what the ore in
+// the cargo is good for in either plan.
 func (e *Engine) setBudget() {
 	factor, slack := e.Config.BudgetFactor, e.Config.BudgetSlack
 	if factor <= 0 {
@@ -37,7 +41,7 @@ func (e *Engine) setBudget() {
 	}
 	for id, runs := range planned {
 		old, ok := e.budget[id]
-		more := !e.incomplete && e.rearmed[id]
+		more := e.rearmed[id] && (!e.incomplete || e.refines(id))
 		if ok && !final && !more {
 			continue
 		}
@@ -46,12 +50,18 @@ func (e *Engine) setBudget() {
 		if more {
 			e.budget[id] = max(old, e.budget[id])
 		}
+		delete(e.rearmed, id)
 		e.unspend(id)
 	}
 	e.budgetSet = e.budgetSet || final
 	if !e.incomplete {
 		clear(e.rearmed)
 	}
+}
+
+// refines reports whether the plan in use has the recipe as refining.
+func (e *Engine) refines(recipeID string) bool {
+	return slices.ContainsFunc(e.steps, func(s *step) bool { return s.Refine && s.RecipeID == recipeID })
 }
 
 // unspend is called when the recipe may go on. It ends the stop, if there was one.
@@ -98,10 +108,10 @@ func (e *Engine) allowance(s *step) int {
 
 // reportWaiting says once for each recipe, and again after a restart, that only the
 // pilot can let it go on. A provisional budget, or one that is raised by the next
-// complete plan, does not wait for the pilot.
+// complete plan, does not wait for the pilot, unless it is of refining: see setBudget.
 func (e *Engine) reportWaiting() {
 	for _, id := range slices.Sorted(maps.Keys(e.exhausted)) {
-		if e.budgetSet && !e.rearmed[id] && (!e.waits[id] || e.again[id]) {
+		if (e.budgetSet || e.refines(id)) && !e.rearmed[id] && (!e.waits[id] || e.again[id]) {
 			e.waits[id] = true
 			delete(e.again, id)
 			name := e.exhausted[id]

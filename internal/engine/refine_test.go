@@ -211,3 +211,38 @@ func TestRefineObeysTheRulesOfAPrint(t *testing.T) {
 		t.Errorf("%d runs", got)
 	}
 }
+
+// Printing lacks materials for as long as the queue lasts, so no plan is complete. The
+// budget of the refining ends all the same, the pilot is told, and Continue helps.
+func TestRefineBudgetIsAnnouncedWhenThePlanIsIncomplete(t *testing.T) {
+	r := newRig(t, refine7(4, 0))
+	r.planner.plan.Incomplete, r.planner.plan.Missing = true, []string{"Water"}
+	r.game.recipes["7"] = recipe{covered: 1000, maxRuns: 1}
+	r.produce(time.Hour)
+	if got := r.game.runs(); got != 7 { // 4 * 1.5 + 1
+		t.Fatalf("%d runs", got)
+	}
+	if d := r.wantKind(WaitingPilot, 1)[0]; d.Reason != ReasonBudget || d.RecipeID != "7" {
+		t.Errorf("%+v", d)
+	}
+	r.control.Resume++
+	r.produce(time.Hour)
+	if got := r.game.runs(); got != 14 {
+		t.Errorf("%d runs after Continue", got)
+	}
+	r.wantKind(WaitingOver, 1)
+	r.wantKind(WaitingPilot, 2)
+}
+
+// A step that waits needs no answer of this very tick: only a start does.
+func TestWaitingRefineAsksNoMoreThanAPrint(t *testing.T) {
+	calls := func(keep int) int {
+		r := newRig(t, refine7(4, keep))
+		r.game.recipes["7"] = recipe{covered: 0, maxRuns: 5}
+		r.run(5 * time.Minute)
+		return len(r.game.all("list_recipes"))
+	}
+	if got, want := calls(30), calls(0); got > want {
+		t.Errorf("%d calls, a step that keeps nothing makes %d", got, want)
+	}
+}
