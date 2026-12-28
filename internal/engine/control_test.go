@@ -125,14 +125,15 @@ func TestResumeGrantsOneMorePlan(t *testing.T) {
 	if n := r.game.runs(); n != 9 {
 		t.Fatalf("%d runs", n)
 	}
+	// Something else is lacking by now: the pilot's word counts all the same.
 	r.planner.plan.Incomplete = true
 	r.control.Resume = 1
 	r.produce(time.Hour)
-	if n := r.game.runs(); n != 9 {
+	if n := r.game.runs(); n != 18 {
 		t.Errorf("%d runs by an incomplete plan", n)
 	}
-	r.restart() // The wait for a complete plan goes on.
-	r.planner.plan.Incomplete = false
+	r.restart()
+	r.planner.plan.Incomplete = false // One word is good for one plan, not for this one too.
 	r.produce(time.Hour)
 	if s := r.Snapshot(); r.game.runs() != 18 || s.Budget["7"] != 18 || s.StartedRuns["7"] != 18 {
 		t.Errorf("%d runs, %+v", r.game.runs(), s)

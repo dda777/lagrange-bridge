@@ -53,8 +53,8 @@ type State struct {
 	BudgetSet bool
 	// Exhausted: recipe id -> name, of the recipes with no runs left.
 	Exhausted map[string]string
-	// Rearmed: of them, those for which the pilot has asked to go on, and no
-	// complete plan has come since. Rearm: there are any.
+	// Rearmed: of them, those for which the pilot has asked to go on, and no plan
+	// that has them, or a complete one, has come since. Rearm: there are any.
 	Rearmed map[string]bool
 	Rearm   bool
 	// Waiting: recipe id -> true, of the Exhausted ones announced by a WaitingPilot

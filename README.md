@@ -181,8 +181,7 @@ press Continue. It does not keep trying on a timer, because the client freezes f
 seconds each time. While such a job waits, the bridge reads the cargo once a minute.
 
 To continue, press Continue on the production page of the site. After a used up
-budget, the runs of that recipe in the next complete plan may be started once
-more. In another ship, the bridge starts to produce there. A new goal in the
+budget, the runs of that recipe in the next plan may be started once more. In another ship, the bridge starts to produce there. A new goal in the
 planner does both. When the modules of the old ship are back, the engine goes on
 by itself.
 

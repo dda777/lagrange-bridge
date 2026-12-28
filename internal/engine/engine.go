@@ -140,7 +140,7 @@ type Control struct {
 	Goal string
 	// Resume is a counter: the caller increases it when the pilot asks to go on.
 	// That ends the stops after lost actions, and the waits for room in the hold. If the budget of a recipe is used up
-	// at that moment, the next complete plan may start its runs of that recipe once
+	// at that moment, the next plan that has it may start its runs of that recipe once
 	// more; the other budgets stay. A change of State does neither. A lower value
 	// than before only is what the next increase is counted from.
 	// If the engine waits because every module is another one than before, as in
@@ -247,7 +247,7 @@ type Engine struct {
 	spent     map[string]bool   // reported
 	exhausted map[string]string // the recipes with no runs left, and their names
 	waits     map[string]bool   // of them, those announced by a WaitingPilot
-	rearmed   map[string]bool   // the next complete plan raises their budget
+	rearmed   map[string]bool   // the next plan that has them raises their budget
 	again     map[string]bool   // announced by the last run of the program, and not yet by this one
 
 	// Plan.

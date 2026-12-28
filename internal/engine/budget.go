@@ -13,14 +13,12 @@ const (
 )
 
 // setBudget limits the runs of the recipes of a new plan. The first complete
-// plan of a goal decides, later ones only add recipes. If the pilot asks to go on
-// when the budget of a recipe is used up, the next complete plan may start its runs
-// of that recipe in full once more. An incomplete plan starts jobs as well, so until
-// there is a complete one its recipes get a provisional limit.
+// plan of a goal decides, later ones only add recipes. An incomplete plan starts jobs
+// as well, so until there is a complete one its recipes get a provisional limit.
 //
-// Refining does not wait for a complete plan: what a queue lacks for printing says
-// nothing about the ore, and may be lacking all the time. Its runs are what the ore in
-// the cargo is good for in either plan.
+// If the pilot asks to go on when the budget of a recipe is used up, the next plan with
+// that recipe may start its runs in full once more, whether it is complete or not:
+// a queue that lacks some material may lack it for days.
 func (e *Engine) setBudget() {
 	factor, slack := e.Config.BudgetFactor, e.Config.BudgetSlack
 	if factor <= 0 {
@@ -41,7 +39,7 @@ func (e *Engine) setBudget() {
 	}
 	for id, runs := range planned {
 		old, ok := e.budget[id]
-		more := e.rearmed[id] && (!e.incomplete || e.refines(id))
+		more := e.rearmed[id]
 		if ok && !final && !more {
 			continue
 		}
@@ -57,11 +55,6 @@ func (e *Engine) setBudget() {
 	if !e.incomplete {
 		clear(e.rearmed)
 	}
-}
-
-// refines reports whether the plan in use has the recipe as refining.
-func (e *Engine) refines(recipeID string) bool {
-	return slices.ContainsFunc(e.steps, func(s *step) bool { return s.Refine && s.RecipeID == recipeID })
 }
 
 // unspend is called when the recipe may go on. It ends the stop, if there was one.
@@ -106,12 +99,12 @@ func (e *Engine) allowance(s *step) int {
 	return left
 }
 
-// reportWaiting says once for each recipe, and again after a restart, that only the
-// pilot can let it go on. A provisional budget, or one that is raised by the next
-// complete plan, does not wait for the pilot, unless it is of refining: see setBudget.
+// reportWaiting says once for each recipe, and again after a restart, that it waits for
+// the pilot. A provisional budget does too: the complete plan that would end the stop
+// as well may never come. One that the next plan raises does not.
 func (e *Engine) reportWaiting() {
 	for _, id := range slices.Sorted(maps.Keys(e.exhausted)) {
-		if (e.budgetSet || e.refines(id)) && !e.rearmed[id] && (!e.waits[id] || e.again[id]) {
+		if !e.rearmed[id] && (!e.waits[id] || e.again[id]) {
 			e.waits[id] = true
 			delete(e.again, id)
 			name := e.exhausted[id]
