@@ -248,8 +248,9 @@ A snapshot of your production holds:
 - your cargo as totals per item type: type id, type name, quantity and unit.
   The bridge adds up the stacks of one type across containers;
 - how much room the cargo has, in m³: the capacity, the used and the free room of
-  all containers together, and the free room of the emptiest one. It goes out only
-  to a site that says it takes it;
+  all containers together (those for one kind of item only are left out), and
+  the free room of the emptiest one. It goes out only to a site that says it
+  takes it;
 - events: a job started, ready, collected, paused or resumed, a module went
   offline, the game opened or closed, a server shutdown. They carry at most a
   module name, a recipe name and a number of runs, or the time of the shutdown
