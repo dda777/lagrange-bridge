@@ -240,6 +240,7 @@ type sim struct {
 	away                bool
 	moved               bool   // home has changed in this tick
 	awayKey             string // what the pilot had asked for when the engine left home
+	leftKey             string // the same, as the engine tells its home by the modules
 }
 
 // full tells whether nothing fits into the hold.
@@ -347,6 +348,9 @@ func (s *sim) arrive(listed bool) {
 		s.away = false
 	case !s.away:
 		s.away, s.awayKey = true, s.approval()
+		if s.engine.away { // It waits already: of the old ship other modules were listed than before.
+			s.awayKey = s.leftKey
+		}
 	case listed && s.awayKey != s.approval():
 		s.stats.approved++
 		s.away, s.oldHome, s.home, s.moved = false, s.home, s.ship, true
@@ -1273,6 +1277,9 @@ func (s *sim) tick() (reached bool) {
 	s.setBack()
 	s.forget()
 	s.standAside()
+	if !s.engine.away {
+		s.leftKey = s.approval()
+	}
 	reached, _ = s.engine.Tick(context.Background())
 	if n := len(s.inRound); n == 2 && acted == 1 {
 		s.stats.rounds++
@@ -1649,8 +1656,9 @@ var simFound = map[string][]int64{
 	// The last one, and those of refining: the harness took a job for left without a word
 	// although no reading had shown it since its module was back, or allowed.
 	"server with restarts": {32, 13, 14, 130911068813},
-	// The last one: a round went on after the game did not know a module it had listed.
-	"refining in two ships":     {1028834675653, 726447732640},
+	// The second: a round went on after the game did not know a module it had listed. The last:
+	// the harness missed a press for an engine that was waiting in its own ship.
+	"refining in two ships":     {1028834675653, 726447732640, 1038608561728},
 	"refining without restarts": {64251806416},
 	// Idle after a lost start, a reading without a job, and then the pilot's job was
 	// taken: at once, after a restart, or in a module that had been out of sight (405). In
