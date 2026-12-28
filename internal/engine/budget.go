@@ -58,7 +58,7 @@ func (e *Engine) setBudget() {
 func (e *Engine) unspend(recipeID string) {
 	if e.waits[recipeID] {
 		name := e.exhausted[recipeID]
-		e.emit(Decision{Kind: WaitingOver, Reason: ReasonBudget, Recipe: name, Text: name + " waits for you no more"})
+		e.emit(Decision{Kind: WaitingOver, Reason: ReasonBudget, Recipe: name, RecipeID: recipeID, Text: name + " waits for you no more"})
 	}
 	delete(e.spent, recipeID)
 	delete(e.exhausted, recipeID)
@@ -85,7 +85,7 @@ func (e *Engine) allowance(s *step) int {
 	left := max(0, budget-e.started[s.RecipeID])
 	if left == 0 && !e.spent[s.RecipeID] {
 		e.spent[s.RecipeID] = true
-		e.emit(Decision{Kind: BudgetSpent, ModuleID: s.ModuleID, Recipe: s.Name, Runs: budget, Text: "budget for " + s.Name + " exhausted"})
+		e.emit(Decision{Kind: BudgetSpent, ModuleID: s.ModuleID, Recipe: s.Name, RecipeID: s.RecipeID, Runs: budget, Text: "budget for " + s.Name + " exhausted"})
 	}
 	if left == 0 {
 		if _, known := e.exhausted[s.RecipeID]; !known {
@@ -105,7 +105,7 @@ func (e *Engine) reportWaiting() {
 			e.waits[id] = true
 			delete(e.again, id)
 			name := e.exhausted[id]
-			e.emit(Decision{Kind: WaitingPilot, Reason: ReasonBudget, Recipe: name, Runs: e.budget[id], Text: name + " waits for you to continue: its budget of runs for this goal is used up"})
+			e.emit(Decision{Kind: WaitingPilot, Reason: ReasonBudget, Recipe: name, RecipeID: id, Runs: e.budget[id], Text: name + " waits for you to continue: its budget of runs for this goal is used up"})
 		}
 	}
 }

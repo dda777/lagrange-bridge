@@ -28,10 +28,18 @@ func (l *Loop) heartbeat() *site.Snapshot {
 	return &site.Snapshot{
 		V:      1,
 		At:     l.now().UnixMilli(),
-		Bridge: site.Bridge{Version: truncate(l.Version, maxVersion), Platform: runtime.GOOS + "/" + runtime.GOARCH, Engine: engine, Loot: l.lootFlag()},
+		Bridge: site.Bridge{Version: truncate(l.Version, maxVersion), Platform: runtime.GOOS + "/" + runtime.GOARCH, Engine: engine, Loot: l.lootFlag(), Only: l.only()},
 		Game:   "closed",
 		Events: []site.Event{},
 	}
+}
+
+// only is what the site hears of --only: nothing until it has said that it takes that.
+func (l *Loop) only() []string {
+	if !l.takesOnly || l.Produce == nil || !l.Produce.Gate.Local {
+		return nil
+	}
+	return l.Produce.Gate.Only
 }
 
 // shipFrom picks the only four fields of get_ship_state that leave the

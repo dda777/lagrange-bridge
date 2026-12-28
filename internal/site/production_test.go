@@ -71,8 +71,8 @@ func TestProductionRequests(t *testing.T) {
 		}
 	}
 	answer = `{"ok":true,"stored":1,"skipped":1}`
-	reply, err := c.PostDecisions(ctx, "tok", []Decision{{At: 5, Kind: "started", ModuleID: "7", Recipe: "Lens", Runs: 2, Text: "started"}, {At: 6, Kind: "no_plan", Text: "x"}})
-	check(err, "/bridge/decisions", `{"decisions":[{"at":5,"kind":"started","moduleId":"7","recipe":"Lens","runs":2,"text":"started"},{"at":6,"kind":"no_plan","text":"x"}]}`)
+	reply, err := c.PostDecisions(ctx, "tok", []Decision{{At: 5, Kind: "started", ModuleID: "7", Recipe: "Lens", RecipeID: "349", Runs: 2, Text: "started"}, {At: 6, Kind: "no_plan", Text: "x"}})
+	check(err, "/bridge/decisions", `{"decisions":[{"at":5,"kind":"started","moduleId":"7","recipe":"Lens","recipeId":"349","runs":2,"text":"started"},{"at":6,"kind":"no_plan","text":"x"}]}`)
 	if reply.Stored != 1 || reply.Skipped != 1 {
 		t.Errorf("%+v", reply)
 	}

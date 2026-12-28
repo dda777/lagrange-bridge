@@ -221,7 +221,7 @@ func (e *Engine) disown(moduleID string, job observe.Job, text string) {
 	}
 	e.foreign[moduleID] = job.ID
 	e.replanDue = true
-	e.alert("foreign:"+moduleID, Decision{Kind: ForeignJob, ModuleID: moduleID, Recipe: job.Recipe, Runs: job.Runs, Text: text})
+	e.alert("foreign:"+moduleID, Decision{Kind: ForeignJob, ModuleID: moduleID, Recipe: job.Recipe, RecipeID: job.RecipeID, Runs: job.Runs, Text: text})
 }
 
 // gone handles a job that is no longer in its module.
@@ -246,7 +246,7 @@ func (e *Engine) reportCollected(moduleID string, job seenJob, text string) {
 		return
 	}
 	e.collected[moduleID] = job.ID
-	e.emit(Decision{Kind: Collected, ModuleID: moduleID, Recipe: job.Recipe, Runs: job.Runs, Text: text})
+	e.emit(Decision{Kind: Collected, ModuleID: moduleID, Recipe: job.Recipe, RecipeID: job.RecipeID, Runs: job.Runs, Text: text})
 }
 
 // collect takes the output of a finished job of the engine. It reports whether
@@ -280,7 +280,7 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 	if r.outcome == refused {
 		e.collectAfter[m.ID] = now.Add(TRecheck)
 		if cargoFull(r.reply) {
-			e.alert("cargo_full", Decision{Kind: CargoFull, ModuleID: m.ID, Recipe: m.Job.Recipe, Runs: m.Job.Runs, Text: "the cargo is full, the output stays in the module"})
+			e.alert("cargo_full", Decision{Kind: CargoFull, ModuleID: m.ID, Recipe: m.Job.Recipe, RecipeID: m.Job.RecipeID, Runs: m.Job.Runs, Text: "the cargo is full, the output stays in the module"})
 		}
 	}
 	return false
@@ -290,7 +290,7 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 func (e *Engine) watchHidden(modules []module) {
 	for _, m := range modules {
 		if e.allowed.bars(m.ID) && e.owns(m) && m.Job.State == jobReady {
-			e.alert("hidden:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: m.Job.Recipe, Runs: m.Job.Runs, Text: "the job is ready in an excluded module: allow the module or collect it by hand"})
+			e.alert("hidden:"+m.ID, Decision{Kind: Stuck, Reason: ReasonExcluded, ModuleID: m.ID, Recipe: m.Job.Recipe, RecipeID: m.Job.RecipeID, Runs: m.Job.Runs, Text: "the job is ready in an excluded module: allow the module or collect it by hand"})
 		}
 	}
 }
@@ -308,7 +308,7 @@ func (e *Engine) watch(modules []module, now time.Time) {
 			first = seenJob{Job: *m.Job, at: now, left: m.left}
 			e.watched[m.ID] = first
 		}
-		d := Decision{Kind: Stuck, ModuleID: m.ID, Recipe: m.Job.Recipe, Runs: m.Job.Runs}
+		d := Decision{Kind: Stuck, ModuleID: m.ID, Recipe: m.Job.Recipe, RecipeID: m.Job.RecipeID, Runs: m.Job.Runs}
 		switch over := now.Sub(first.due()); {
 		case m.Job.State == jobPaused:
 			d.Text = "the job is paused"

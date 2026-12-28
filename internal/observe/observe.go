@@ -60,7 +60,7 @@ func Diff(prev, cur []Module, at time.Time) []Event {
 	add := func(kind string, m Module, job *Job) {
 		data := map[string]any{"module": m.Name}
 		if job != nil {
-			data["recipe"], data["runs"] = job.Recipe, job.Runs
+			data["recipe"], data["recipeId"], data["runs"] = job.Recipe, job.RecipeID, job.Runs
 		}
 		events = append(events, Event{At: at, Kind: kind, Data: data})
 	}

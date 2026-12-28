@@ -142,6 +142,7 @@ type Loop struct {
 	// has said that it takes that: an older one refuses the whole snapshot.
 	cargoSpaced []byte
 	takesSpace  bool
+	takesOnly   bool // the site takes the ids of --only
 	cargoAt     *int64
 	cargoRead   time.Time
 	ship        *site.Ship

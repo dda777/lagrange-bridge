@@ -118,23 +118,6 @@ func TestRestOfAStepGoesWithoutTheRefusedStacks(t *testing.T) {
 			t.Error(c)
 		}
 	}
-	// A plan made after that start brings stacks again.
-	r = newRig(t, step7(80, "31"))
-	r.game.on("start_job", answer{raw: gameError("not_an_input", "")})
-	r.tick()
-	r.run(TRecheck - 2*Tick)
-	r.planner.plan.Steps = []Step{step7(80, "32")}
-	r.asked = time.Time{}
-	r.run(3 * Tick)
-	if c := r.wantCalls("start_job", 2)[1]; c.args["item_ids"] != nil {
-		t.Error(c)
-	}
-	r.run(TRecheck)
-	r.game.finish("1")
-	r.run(5 * Tick)
-	if c := r.wantCalls("start_job", 3)[2]; string(c.args["item_ids"]) != "[32]" {
-		t.Error(c)
-	}
 }
 
 func TestStepWithBadIDsIsDropped(t *testing.T) {

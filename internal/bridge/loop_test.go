@@ -166,7 +166,7 @@ func TestJobEventsReadCargoAtOnce(t *testing.T) {
 	if h.game.count("list_cargo") != 2 || h.game.count("get_ship_state") != 2 || !slices.Equal(eventKinds(s), []string{"job_ready"}) {
 		t.Fatalf("calls %v, events %v", h.game.calls, eventKinds(s))
 	}
-	want := map[string]any{"module": "Printer", "recipe": "Lens", "runs": 5}
+	want := map[string]any{"module": "Printer", "recipe": "Lens", "recipeId": "1", "runs": 5}
 	if !maps.Equal(s.Events[0].Data, want) || s.Events[0].At != s.At {
 		t.Errorf("%+v", s.Events[0])
 	}
@@ -795,9 +795,9 @@ func TestGameStreamEvents(t *testing.T) {
 	h.wait()
 	events := h.site.last(t).Events
 	want := []map[string]any{
-		{"module": "Nursery", "recipe": "Shell", "runs": 4.0},
-		{"module": "Printer", "recipe": "Lens", "runs": 4.0},
-		{"module": "Printer", "recipe": "Lens", "runs": 4.0},
+		{"module": "Nursery", "recipe": "Shell", "recipeId": "1", "runs": 4.0},
+		{"module": "Printer", "recipe": "Lens", "recipeId": "2", "runs": 4.0},
+		{"module": "Printer", "recipe": "Lens", "recipeId": "2", "runs": 4.0},
 		{"module": "Printer", "runs": 4.0},
 		{"runs": 4.0},
 		{"at": 1700000100.0, "seconds_left": 60.0},
@@ -1151,7 +1151,7 @@ func TestStreamedJobReachesTheSnapshot(t *testing.T) {
 			want = e.Time
 		}
 		if len(events) != 1 || events[0].Kind != "industry_job_ready" || events[0].At != want.UnixMilli() ||
-			!maps.Equal(events[0].Data, map[string]any{"module": "Printer", "recipe": "Lens", "runs": 25.0}) {
+			!maps.Equal(events[0].Data, map[string]any{"module": "Printer", "recipe": "Lens", "recipeId": "1", "runs": 25.0}) {
 			t.Errorf("%s: %+v", name, events)
 		}
 		h.loop.writeStatus(true)
@@ -1270,7 +1270,7 @@ func TestModuleZeroFallsBackToTheJob(t *testing.T) {
 		{"module_id":7,"name":"Printer","online":true,"job":{"job_id":111111,"recipe":"Lens","recipe_id":1,"state":"running","runs":25}}]}`)
 	h.tick()
 	got := h.loop.jobData([]byte(`{"job_id":111111,"module_id":0,"runs_made":25.0}`))
-	if !maps.Equal(got, map[string]any{"module": "Printer", "recipe": "Lens", "runs": 25.0}) {
+	if !maps.Equal(got, map[string]any{"module": "Printer", "recipe": "Lens", "recipeId": "1", "runs": 25.0}) {
 		t.Errorf("%v", got)
 	}
 }

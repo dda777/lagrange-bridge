@@ -9,9 +9,13 @@ import (
 	"github.com/dda777/lagrange-bridge/internal/observe"
 )
 
+// ErrHalted: production has been paused or switched off since the engine was last told.
+var ErrHalted = errors.New("production does not run any more")
+
 // Planner turns the cargo and the production state into the jobs still to run.
 // Both arguments are the game's replies to list_cargo and list_industry; the
-// modules the pilot excluded are left out of the latter.
+// modules the pilot excluded are left out of the latter. ErrHalted says that nothing
+// is to be planned now, which is no failure.
 type Planner interface {
 	Plan(ctx context.Context, cargo, industry json.RawMessage) (Plan, error)
 }

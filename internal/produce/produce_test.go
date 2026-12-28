@@ -314,17 +314,17 @@ func TestFeed(t *testing.T) {
 	}}
 	flush := func() { f.Flush(context.Background()) }
 	flush()
-	f.Add(engine.Decision{Kind: "started", ModuleID: "7", Recipe: strings.Repeat("я", 300), Runs: 2, Text: strings.Repeat("ю", 300)})
-	f.Add(engine.Decision{Kind: "waiting_pilot", Reason: "away", ModuleID: "x", Runs: -1, Text: "a"})
+	f.Add(engine.Decision{Kind: "started", ModuleID: "7", RecipeID: "349", Recipe: strings.Repeat("я", 300), Runs: 2, Text: strings.Repeat("ю", 300)})
+	f.Add(engine.Decision{Kind: "waiting_pilot", Reason: "away", ModuleID: "x", RecipeID: "x", Runs: -1, Text: "a"})
 	flush()
 	if len(batches) != 1 || len(batches[0]) != 2 {
 		t.Fatalf("%+v", batches)
 	}
 	d := batches[0][0]
-	if d.At != clock.Now().UnixMilli() || d.ModuleID != "7" || d.Runs != 2 || len([]rune(d.Text)) != 200 || len([]rune(d.Recipe)) != 200 {
+	if d.At != clock.Now().UnixMilli() || d.ModuleID != "7" || d.RecipeID != "349" || d.Runs != 2 || len([]rune(d.Text)) != 200 || len([]rune(d.Recipe)) != 200 {
 		t.Errorf("%+v", d)
 	}
-	if d := batches[0][1]; d.ModuleID != "" || d.Reason != "away" || d.Runs != 0 {
+	if d := batches[0][1]; d.ModuleID != "" || d.RecipeID != "" || d.Reason != "away" || d.Runs != 0 {
 		t.Errorf("%+v", d)
 	}
 

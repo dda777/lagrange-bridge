@@ -53,6 +53,9 @@ func (f *Feed) Add(d engine.Decision) {
 	if moduleID.MatchString(d.ModuleID) {
 		out.ModuleID = d.ModuleID
 	}
+	if moduleID.MatchString(d.RecipeID) {
+		out.RecipeID = d.RecipeID
+	}
 	f.queue = append(f.queue, out)
 	if over := len(f.queue) - maxQueued; over > 0 {
 		f.queue = slices.Delete(f.queue, 0, over)

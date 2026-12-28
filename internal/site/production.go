@@ -86,8 +86,10 @@ type Decision struct {
 	Kind     string `json:"kind"`
 	ModuleID string `json:"moduleId,omitempty"`
 	Recipe   string `json:"recipe,omitempty"`
+	RecipeID string `json:"recipeId,omitempty"`
 	Runs     int    `json:"runs,omitempty"`
-	// Reason says what a decision of kind waiting_pilot waits for.
+	// Reason says what a decision of kind waiting_pilot waits for, and that one of
+	// kind stuck is of an excluded module.
 	Reason string `json:"reason,omitempty"`
 	// Resume, of a waiting_pilot only, is the last Production.Resume the engine
 	// had seen: the site drops one that is older than the pilot's last.

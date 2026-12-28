@@ -37,7 +37,7 @@ func check(t *testing.T, prev, cur []Module, want ...string) []Event {
 
 func TestNewJobIsStarted(t *testing.T) {
 	events := check(t, module(nil), module(job("10", "running")), JobStarted)
-	want := Event{At: at, Kind: JobStarted, Data: map[string]any{"module": "Printer", "recipe": "Lens", "runs": 5}}
+	want := Event{At: at, Kind: JobStarted, Data: map[string]any{"module": "Printer", "recipe": "Lens", "recipeId": "7", "runs": 5}}
 	if len(events) == 1 && !reflect.DeepEqual(events[0], want) {
 		t.Errorf("%+v", events[0])
 	}
