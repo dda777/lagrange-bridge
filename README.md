@@ -11,7 +11,8 @@ production](#letting-it-run-production). Started with `run --loot`, it shows wha
 lies near your ship and picks up what you click, see [Picking up from
 space](#picking-up-from-space).
 
-Status: early version, no binary releases yet (install from source).
+Status: early version. If there is a release, the programs are on its page; otherwise
+install from source.
 
 ## What it can do to your game
 
@@ -438,7 +439,7 @@ Either way, next tell the program where `ghostprotocol` is, in `LAGRANGE_GP`.
 
 ### Downloads and how to check them
 
-There is no release yet. Once there is one, its page on GitHub has three files:
+A release has three files on [its page](https://github.com/dda777/lagrange-bridge/releases):
 `lagrange-bridge-linux-amd64`, `lagrange-bridge-windows-amd64.exe` and `SHA256SUMS`.
 Download the program for your system and `SHA256SUMS` into one folder and compare
 before you run anything.
@@ -467,9 +468,9 @@ the file was made from this source. For that you can build it yourself and
 compare. `go version lagrange-bridge-linux-amd64` tells which Go it was built with; with
 the same one, in a clone at the tag of the release:
 
-    scripts/build-release.sh
+    VERSION=v1.2.3 scripts/build-release.sh
 
-It writes the same three files to `build/release`, and the sums have to match.
+Put the tag of the release in place of `v1.2.3`. It writes the same three files to `build/release`, and the sums have to match.
 `lagrange-bridge version` prints the version, the commit and the date of the commit.
 
 ### Linux (Wine or Proton)

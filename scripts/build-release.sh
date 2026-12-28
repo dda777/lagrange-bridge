@@ -28,8 +28,9 @@ package=github.com/dda777/lagrange-bridge/internal/version
 flags="-s -w -buildid= -X $package.Version=$version -X $package.Commit=$commit -X $package.Date=$date"
 
 build() {
-	CGO_ENABLED=0 GOFLAGS='' GOOS=$1 GOARCH=amd64 GOAMD64=v1 \
-		go build -trimpath -buildvcs=false -ldflags "$flags" -o "$out/$2" ./cmd/lagrange-bridge
+	# Not empty: an empty GOFLAGS would let that of `go env -w` through.
+	CGO_ENABLED=0 GOFLAGS=-trimpath GOOS=$1 GOARCH=amd64 GOAMD64=v1 \
+		go build -buildvcs=false -ldflags "$flags" -o "$out/$2" ./cmd/lagrange-bridge
 }
 build linux lagrange-bridge-linux-amd64
 build windows lagrange-bridge-windows-amd64.exe
