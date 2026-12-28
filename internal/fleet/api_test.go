@@ -21,14 +21,38 @@ const testSecret = "0123456789abcdef0123456789abcdef"
 
 // fastClock runs many times faster than the clock of the computer.
 type fastClock struct {
-	began time.Time
 	speed float64
+
+	mu    sync.Mutex
+	at    time.Time // the time it showed at since
+	since time.Time // by the clock of the computer; zero while it stands still
 }
 
-func newFastClock(speed float64) *fastClock { return &fastClock{time.Now(), speed} }
+func newFastClock(speed float64) *fastClock {
+	now := time.Now()
+	return &fastClock{speed: speed, at: now.Round(0), since: now}
+}
 
 func (c *fastClock) Now() time.Time {
-	return c.began.Round(0).Add(time.Duration(float64(time.Since(c.began)) * c.speed))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.since.IsZero() {
+		return c.at
+	}
+	return c.at.Add(time.Duration(float64(time.Since(c.since)) * c.speed))
+}
+
+// stopAt sets the clock to at, where it stands still until goOn. Its timers run on.
+func (c *fastClock) stopAt(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at, c.since = at, time.Time{}
+}
+
+func (c *fastClock) goOn() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.since = time.Now()
 }
 
 type realTimer struct{ *time.Timer }

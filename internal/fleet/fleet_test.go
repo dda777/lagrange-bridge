@@ -215,20 +215,29 @@ func TestKilledDuringAStart(t *testing.T) {
 			// What is on the disk now is all a killed program leaves behind.
 			copyTree(t, dir, kept)
 			s, err := produce.NewStateFile(filepath.Join(kept, "accounts", "acc_1")).Load()
-			if err != nil || len(s.Unconfirmed) != 1 {
+			var sent time.Time
+			for _, list := range s.Unconfirmed {
+				sent = list[0].At
+			}
+			if err != nil || len(s.Unconfirmed) != 1 || sent.IsZero() {
 				t.Fatalf("the start is not on the disk: %+v %v", s, err)
 			}
 			r.stop()
+			// However long the computer took to get here, the api answers and the
+			// program is back at the moment of the start: all of the hold is ahead.
+			r.clock.stopAt(sent)
 			// The api has a hold of its own; without it the engine must hold too.
 			r.api.with(func() { r.api.settle = 0 })
-			again := r.clock.Now()
 			close(release)
+			r.until("the end of the lost call", func() bool { return p.calls["start_job"] == 1 })
+			r.clock.goOn()
 			r.start(kept)
 			r.until("the goal", p.reached)
 			r.pass(4 * time.Minute)
 			r.wantStarted(p)
-			if waited := second.Sub(again); c.fault == lostCall && waited < unconfirmedFor*3/4 {
-				t.Errorf("started again %v after the restart", waited)
+			// The hold counts from the start, not from the restart.
+			if waited := second.Sub(sent); c.fault == lostCall && waited < unconfirmedFor {
+				t.Errorf("started again %v after the lost start, want %v at least", waited, unconfirmedFor)
 			}
 		})
 	}
