@@ -24,12 +24,10 @@ type stepKey struct{ moduleID, recipeID string }
 
 func (s *step) key() stepKey { return stepKey{s.ModuleID, s.RecipeID} }
 
-// memo is what refusals taught about a recipe in a module. It outlives the plan,
-// which would bring the refused stacks back, and ends with a start.
+// memo is what refusals taught about a recipe in a module. It outlives the plan and
+// ends with a start. That the stacks were refused is kept apart, see Engine.noStacks.
 type memo struct {
 	rest    time.Time // not to be started before
-	noItems bool      // let the game pick the stacks
-	bare    bool      // a start without stacks was answered since
 	maxRuns int       // the limit the game named, if it did
 	unknown int       // times in a row the game did not know the listed module
 }
@@ -47,6 +45,9 @@ type check struct {
 	missing      []string
 	outputs      []output
 	runSeconds   float64
+	// takes holds the stacks the game would take for the inputs. nil: it did not list
+	// them for every input.
+	takes map[string]bool
 }
 
 // unknownModule is the game's answer when a module is not there at the moment.
@@ -71,7 +72,7 @@ func (e *Engine) dropUnknown(modules []module, stale bool) {
 
 func (e *Engine) drop(s *step, text string) {
 	e.incomplete = true
-	e.alert("dropped:"+s.ModuleID+":"+s.RecipeID, Decision{Kind: DroppedStep, ModuleID: s.ModuleID, Recipe: s.Name, Runs: s.left, Text: text})
+	e.alert("dropped:"+s.ModuleID+":"+s.RecipeID, Decision{Kind: DroppedStep, ModuleID: s.ModuleID, Recipe: s.Name, RecipeID: s.RecipeID, Runs: s.left, Text: text})
 	s.left = 0
 }
 
@@ -135,7 +136,7 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 			limit = known.maxRuns
 		}
 		if h, held := e.holdOf(s.RecipeID, now); held {
-			e.reportHold(s.RecipeID, Decision{ModuleID: m.ID, Recipe: s.Name, Runs: s.left}, h)
+			e.reportHold(s.RecipeID, Decision{ModuleID: m.ID, Recipe: s.Name, RecipeID: s.RecipeID, Runs: s.left}, h)
 			continue
 		}
 		allowed := e.allowance(s)
@@ -188,7 +189,7 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 	free := since(e.free, m.ID, now)
 	if best != nil {
 		if idle := now.Sub(since(e.startable, m.ID, now)); idle > TIdle {
-			e.alert("idle:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: best.Name, Runs: runs, Text: fmt.Sprintf("the module has been free for %d min although there is work for it", int(idle.Minutes()))})
+			e.alert("idle:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: best.Name, RecipeID: best.RecipeID, Runs: runs, Text: fmt.Sprintf("the module has been free for %d min although there is work for it", int(idle.Minutes()))})
 		}
 		return e.start(ctx, m, best, runs, now)
 	}
@@ -196,7 +197,7 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 		delete(e.startable, m.ID)
 	}
 	for i, s := range waiting {
-		d := Decision{ModuleID: m.ID, Recipe: s.Name, Runs: s.left}
+		d := Decision{ModuleID: m.ID, Recipe: s.Name, RecipeID: s.RecipeID, Runs: s.left}
 		key := m.ID + ":" + s.RecipeID
 		d.Kind, d.Text = WaitingInput, "waiting for input: "+missing[i]
 		e.alert("waiting:"+key, d)
@@ -253,6 +254,10 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 				Name string  `json:"name"`
 				Per  float64 `json:"per_run"`
 				Have float64 `json:"you_have"`
+				// Stacks are those that qualify: not every stack of a type does.
+				Stacks []struct {
+					ID observe.ID `json:"item_id"`
+				} `json:"stacks"`
 			} `json:"inputs_per_run"`
 		} `json:"recipes"`
 	}
@@ -264,7 +269,18 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 			continue
 		}
 		c := check{at: now, cargoVersion: e.cargoVersion, covered: int(recipe.Covered), maxRuns: max(1, int(recipe.MaxRuns)), outputs: recipe.Outputs, runSeconds: recipe.Seconds}
+		if len(recipe.Inputs) > 0 {
+			c.takes = map[string]bool{}
+		}
 		for _, input := range recipe.Inputs {
+			if input.Stacks == nil {
+				c.takes = nil
+			}
+			for _, stack := range input.Stacks {
+				if c.takes != nil {
+					c.takes[string(stack.ID)] = true
+				}
+			}
 			if input.Have < input.Per {
 				c.missing = append(c.missing, input.Name)
 			}
@@ -278,8 +294,30 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 	return check{}, false
 }
 
+// stackRefusals are the reasons with which the game refuses a start because of the
+// stacks it names.
+var stackRefusals = []string{"not_an_input"}
+
+// wrongStacks reports whether the game has refused a start, which then has not
+// happened, for the stacks it named.
+func (r result) wrongStacks(withItems bool) bool {
+	return withItems && r.outcome == refused && slices.Contains(stackRefusals, r.reason)
+}
+
+// namesStacks tells whether a start is to name the stacks of the plan. The planner
+// picks them by type and amount; that a stack of the right type has lost the trait an
+// input asks for shows in the game's list for the recipe only. Not naming them is no
+// worse a start: the game picks the stacks.
+func (e *Engine) namesStacks(m module, s *step) bool {
+	if len(s.ItemIDs) == 0 || e.noStacks[s.RecipeID] {
+		return false
+	}
+	takes := e.checks[checkKey{m.Name, s.RecipeID}].takes
+	return takes == nil || !slices.ContainsFunc(s.ItemIDs, func(id string) bool { return !takes[id] })
+}
+
 // start starts n runs of s. It reports whether the module is to be tried again
-// next, with the limit on runs the game has named.
+// next: with the limit on runs the game has named, or without the stacks it refused.
 func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.Time) bool {
 	known := e.memos[s.key()]
 	if known == nil {
@@ -290,25 +328,20 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		"recipe_id": s.recipeArg(),
 		"runs":      json.RawMessage(strconv.Itoa(n)),
 	}
-	if len(s.ItemIDs) > 0 && !known.noItems {
+	named := e.namesStacks(m, s)
+	if named {
 		args["item_ids"] = s.itemsArg()
 	}
 	if allow.Check("start_job", args, allow.Produce) != nil {
 		e.drop(s, "the plan has an id that is not one, the step is dropped")
 		return false
 	}
-	_, withItems := args["item_ids"]
-	r := e.act(ctx, m.ID, "start_job", args, &Attempt{RecipeID: s.RecipeID, Recipe: s.Name, Runs: n, Takes: e.takes(m, s.RecipeID, n), WithItems: withItems})
+	r := e.act(ctx, m.ID, "start_job", args, &Attempt{RecipeID: s.RecipeID, Recipe: s.Name, Runs: n, Takes: e.takes(m, s.RecipeID, n), WithItems: named})
 	if r.outcome == deferred {
 		return false
 	}
-	if known.noItems {
-		// Only now may a new plan bring stacks back.
-		known.bare = known.bare || r.outcome == executed || r.outcome == refused
-		e.replanDue = true
-	}
 	e.cargoVersion++
-	d := Decision{ModuleID: m.ID, Recipe: s.Name, Runs: n}
+	d := Decision{ModuleID: m.ID, Recipe: s.Name, RecipeID: s.RecipeID, Runs: n}
 	var reply struct {
 		JobID observe.ID `json:"job_id"`
 		Runs  float64    `json:"runs"`
@@ -321,7 +354,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		}
 		s.left -= d.Runs
 		e.started[s.RecipeID] += d.Runs
-		*known = memo{noItems: known.noItems, bare: known.bare}
+		*known = memo{}
 		e.forget(m.ID)
 		e.failOthers(m.ID, e.now())
 		id := string(reply.JobID)
@@ -354,16 +387,16 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		known.maxRuns = limit
 		return true
 	}
-	*known = memo{rest: now.Add(TRecheck), noItems: known.noItems, bare: known.bare}
-	if r.reason == "not_an_input" && withItems {
-		// The plan would name the same stacks again, so a new one is asked for
-		// only after a start without them.
-		known.noItems = true
-	} else {
-		e.replanDue = true
-	}
 	d.Kind, d.Text = RefusedStart, "the game refused to start the job: "+r.reason
 	e.alert("refused:"+m.ID+":"+s.RecipeID+":"+r.reason, d)
+	if r.wrongStacks(named) {
+		// Nothing was started, and the game may pick the stacks itself: the same start
+		// without them is next, and does not rest.
+		e.noStacks[s.RecipeID] = true
+		return true
+	}
+	*known = memo{rest: now.Add(TRecheck)}
+	e.replanDue = true
 	return false
 }
 
@@ -379,7 +412,7 @@ func (e *Engine) unknownHere(m module, s *step, now time.Time) {
 	known.unknown++
 	known.rest = now.Add(pause)
 	e.outOfReach(m.ID, now, true)
-	e.alert("unknown:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: s.Name, Runs: s.left, Text: fmt.Sprintf("%s: %s is tried again in %d min", unknownText(m.ID), s.Name, int(pause.Minutes()))})
+	e.alert("unknown:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: s.Name, RecipeID: s.RecipeID, Runs: s.left, Text: fmt.Sprintf("%s: %s is tried again in %d min", unknownText(m.ID), s.Name, int(pause.Minutes()))})
 }
 
 // settleBusy looks at the job the game named when it refused a start as busy: it

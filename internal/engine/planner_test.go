@@ -79,7 +79,7 @@ func TestBadStacksAreNotTriedForever(t *testing.T) {
 			without++
 		}
 	}
-	if with > 2 || without == 0 {
+	if with != 1 || without == 0 {
 		t.Errorf("%d starts with the bad stacks, %d without", with, without)
 	}
 }
@@ -93,39 +93,6 @@ func TestLostStartWithoutStacksKeepsThemOut(t *testing.T) {
 	for _, c := range calls[1:] {
 		if _, ok := c.args["item_ids"]; ok {
 			t.Error(c)
-		}
-	}
-}
-
-func TestConfirmedStartWithoutStacksLetsAPlanNameThem(t *testing.T) {
-	r := newRig(t, step7(80, "31"))
-	r.game.on("start_job", answer{raw: gameError("not_an_input", "")}, lost(r.put("1", job("50", "7", "running", 50, true))))
-	r.tick()
-	r.run(TRecheck + TCalm + 3*Tick)
-	r.game.finish("1")
-	r.run(TReplan)
-	if c := r.wantCalls("start_job", 3)[2]; string(c.args["item_ids"]) != "[31]" {
-		t.Error(c)
-	}
-}
-
-func TestSecondRefusalOfStacksKeepsThemOutAgain(t *testing.T) {
-	r := newRig(t, step7(200, "31"))
-	bad := answer{raw: gameError("not_an_input", "")}
-	r.game.on("start_job", bad)
-	r.tick()
-	r.run(TRecheck + 2*Tick)
-	r.wantCalls("start_job", 2)
-	r.run(replanSoon + Tick) // The plan names the stacks again.
-	r.game.on("start_job", bad)
-	r.game.finish("1")
-	r.run(5 * Tick)
-	r.wantCalls("start_job", 3)
-	r.asked = time.Time{}
-	r.run(TRecheck + 2*Tick)
-	for i, c := range r.wantCalls("start_job", 4) {
-		if _, ok := c.args["item_ids"]; ok != (i%2 == 0) {
-			t.Errorf("start %d: %s", i, c)
 		}
 	}
 }

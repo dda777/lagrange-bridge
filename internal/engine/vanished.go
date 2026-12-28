@@ -207,7 +207,7 @@ func (e *Engine) outOfReach(moduleID string, now time.Time, listed bool) {
 		if known.foreign {
 			whose = "a job that is not known as ours"
 		}
-		d := Decision{Kind: Stuck, ModuleID: moduleID, Recipe: job.Recipe, Runs: job.Runs}
+		d := Decision{Kind: Stuck, ModuleID: moduleID, Recipe: job.Recipe, RecipeID: job.RecipeID, Runs: job.Runs}
 		switch end := e.jobEnd(known, first); {
 		case enough && (now.After(end) || e.letGo[moduleID] && e.inAnotherShip(moduleID)):
 			kept = false
@@ -239,7 +239,7 @@ func (e *Engine) outOfReach(moduleID string, now time.Time, listed bool) {
 	}
 	over := func(a Attempt) bool { return enough && a.Lost && now.Sub(first) > e.outOfSightFor()+a.Takes }
 	for _, a := range attempts {
-		d := Decision{Kind: Stuck, ModuleID: moduleID, Recipe: a.Recipe, Runs: a.Runs}
+		d := Decision{Kind: Stuck, ModuleID: moduleID, Recipe: a.Recipe, RecipeID: a.RecipeID, Runs: a.Runs}
 		if over(a) {
 			e.gaveUp = true
 			d.Text = fmt.Sprintf("module %s did not come back after a start without an answer: whether the job runs is not known, its work may be started again", moduleID)

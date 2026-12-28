@@ -1,0 +1,93 @@
+package bridge
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/dda777/lagrange-bridge/internal/engine"
+	"github.com/dda777/lagrange-bridge/internal/site"
+)
+
+func TestTheSiteHearsOfOnly(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*prodRig)
+		want   []string
+	}{
+		"--only":             {func(r *prodRig) { r.gate.Only = []string{"700000000002", "7"} }, []string{"700000000002", "7"}},
+		"every module":       {func(*prodRig) {}, nil},
+		"without --produce":  {func(r *prodRig) { r.gate.Only, r.gate.Local = []string{"7"}, false }, nil},
+		"an older site":      {func(r *prodRig) { r.gate.Only, r.harness.site.takesOnly = []string{"7"}, false }, nil},
+		"the bridge serving": {func(r *prodRig) { r.gate.Only, r.gate.Engine = []string{"7"}, site.ModeServer }, []string{"7"}},
+	} {
+		r := newProdRig(t, site.ModeLocal, func(r *prodRig) { r.harness.site.takesOnly = true }, c.change)
+		r.tick()
+		// Not before the site has said that it takes the field.
+		if s := r.site.last(t); s.Bridge.Only != nil {
+			t.Errorf("%s: %q in the first snapshot", name, s.Bridge.Only)
+		}
+		r.wait()
+		s := r.site.last(t)
+		if !slices.Equal(s.Bridge.Only, c.want) {
+			t.Errorf("%s: %q", name, s.Bridge.Only)
+		}
+		if text, _ := json.Marshal(s.Bridge); strings.Contains(string(text), "only") != (c.want != nil) {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+}
+
+// The site has gone back to a version that refuses the field.
+func TestASiteThatRefusesOnlyGetsTheRest(t *testing.T) {
+	r := newProdRig(t, site.ModeLocal, func(r *prodRig) { r.gate.Only, r.harness.site.takesOnly = []string{"7"}, true })
+	r.tick()
+	r.wait()
+	if s := r.site.last(t); s.Bridge.Only == nil {
+		t.Fatal("not sent")
+	}
+	r.harness.site.takesOnly = false
+	r.harness.site.refuse = func(s site.Snapshot) error {
+		if s.Bridge.Only != nil {
+			return &site.APIError{Status: 400}
+		}
+		return nil
+	}
+	posts := r.harness.site.count()
+	for range 8 {
+		r.wait()
+	}
+	if n := r.harness.site.count() - posts; n != 7 {
+		t.Errorf("%d snapshots of 8 were taken", n)
+	}
+}
+
+// The site finds the goal done and switches production off: the engine, which has not
+// heard of it yet, is refused a plan. That is a normal end.
+func TestSwitchedOffByTheSiteIsNoFailure(t *testing.T) {
+	r := newProdRig(t, site.ModeLocal)
+	r.pass(60 * second)
+	plans := func() int { r.site.mu.Lock(); defer r.site.mu.Unlock(); return r.site.plans }
+	before := plans()
+	if before == 0 {
+		t.Fatal("no plan")
+	}
+	r.site.mu.Lock()
+	r.site.planErr = &site.APIError{Status: 409, Code: "not_running"}
+	r.site.plan = ""
+	r.site.mu.Unlock()
+	r.pass(6 * 60 * second)
+	if n := plans() - before; n == 0 {
+		t.Fatal("no plan was asked for")
+	}
+	r.site.set(func(p *site.Production) { p.State = "idle" })
+	r.pass(60 * second)
+	before = plans()
+	r.pass(6 * 60 * second)
+	if plans() != before {
+		t.Error("the engine goes on asking")
+	}
+	if slices.Contains(r.site.kinds(), engine.Errors) {
+		t.Errorf("%q", r.site.kinds())
+	}
+}

@@ -9,6 +9,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -26,7 +27,7 @@ const (
 	// TReplan is the age at which a plan is asked for again.
 	TReplan = 300 * time.Second
 	// TRecheck is how long a check of the input holds while the cargo does not
-	// change, and how long a refused step rests.
+	// change, and how long a refused step rests, see wrongStacks.
 	TRecheck = 60 * time.Second
 	// TUnknownMax is the longest rest of a step whose module the game does not
 	// know. The first one is TRecheck, and each is twice as long as the last.
@@ -87,16 +88,24 @@ const (
 	ReasonAway = "away"
 )
 
+// ReasonExcluded, of a Stuck: a finished job of the engine lies in a module it is
+// told to leave alone. Nothing is wrong.
+const ReasonExcluded = "excluded"
+
 // Decision is one entry of the feed shown to the pilot. Text holds no error
 // texts of the system, which may name local paths.
 type Decision struct {
 	At       time.Time
 	Kind     string
 	ModuleID string
+	// Recipe is a name of the game's: that of the recipe, or of what it makes. The two
+	// can differ, RecipeID does not.
 	Recipe   string
+	RecipeID string
 	Runs     int
 	Text     string
-	// Reason is for programs, see ReasonBudget. It is empty for other kinds.
+	// Reason is for programs, see ReasonBudget and ReasonExcluded. It is empty for
+	// other decisions.
 	Reason string
 	// Resume is the last Control.Resume the engine had seen. A WaitingPilot with
 	// less than the pilot's last one is out of date.
@@ -254,6 +263,9 @@ type Engine struct {
 	granted      map[checkKey]bool      // those this tick may ask for
 	cargoVersion int
 	memos        map[stepKey]*memo
+	// noStacks: by recipe, the game has refused a start for the stacks it named. It is
+	// only about how a start is sent, holds for the goal, and is not part of State.
+	noStacks     map[string]bool
 	next         string // the module whose turn it is
 	collectAfter map[string]time.Time
 	free         map[string]time.Time // has had steps and no job since
@@ -319,6 +331,7 @@ func (e *Engine) init() {
 	e.checksAsked = map[checkKey]time.Time{}
 	e.granted = map[checkKey]bool{}
 	e.memos = map[stepKey]*memo{}
+	e.noStacks = map[string]bool{}
 	e.collectAfter = map[string]time.Time{}
 	e.failures = map[string]int{}
 	e.alerted = map[string]time.Time{}
@@ -339,6 +352,7 @@ func (e *Engine) follow(c Control) {
 	e.resumed = c.Resume // First: the decisions below name it.
 	if c.Goal != "" && c.Goal != e.goal {
 		e.goal = c.Goal
+		clear(e.noStacks)
 		e.dropPlan()
 		e.endStops()
 		e.clearBudget()
@@ -555,23 +569,18 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 		return false
 	}
 	e.asked = now
-	plan, ok := e.askPlanner(ctx, industry)
+	plan, ok, halted := e.askPlanner(ctx, industry)
 	if !ok {
 		// Counted from the answer: a planner that is slow to fail would otherwise
 		// be asked in every tick, and no tick would act.
 		e.replanDue, e.asked = true, e.now()
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && !halted {
 			e.alert("planner", Decision{Kind: Errors, Text: "no new plan, the previous one stays"})
 		}
 		return true
 	}
 	before := e.openSteps()
 	e.steps = nil
-	for _, m := range e.memos {
-		if m.bare {
-			m.noItems, m.bare = false, false
-		}
-	}
 	for _, s := range plan.Steps {
 		if s.Name == "" {
 			s.Name = s.RecipeID
@@ -627,18 +636,19 @@ type openStep struct {
 	left int
 }
 
-func (e *Engine) askPlanner(ctx context.Context, industry json.RawMessage) (Plan, bool) {
+// askPlanner reports in halted that production has been switched off meanwhile.
+func (e *Engine) askPlanner(ctx context.Context, industry json.RawMessage) (plan Plan, ok, halted bool) {
 	cargo := e.call(ctx, "list_cargo", nil)
 	var shape struct {
 		Items []json.RawMessage `json:"items"`
 	}
 	if cargo.outcome != executed || json.Unmarshal(cargo.reply.Raw, &shape) != nil || shape.Items == nil {
-		return Plan{}, false
+		return Plan{}, false, false
 	}
 	industry, err := e.forPlanner(industry)
 	if err != nil {
-		return Plan{}, false
+		return Plan{}, false, false
 	}
-	plan, err := e.Planner.Plan(ctx, cargo.reply.Raw, industry)
-	return plan, err == nil
+	plan, err = e.Planner.Plan(ctx, cargo.reply.Raw, industry)
+	return plan, err == nil, errors.Is(err, ErrHalted)
 }

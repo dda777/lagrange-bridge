@@ -85,6 +85,10 @@ func (e *Engine) call(ctx context.Context, command string, args map[string]json.
 		r.outcome, e.readCalm = notExecuted, 0
 	}
 	e.halted = e.halted || r.outcome == unknown || r.outcome == notExecuted && r.reason != notSent
+	// The start without the stacks is the one that counts.
+	if _, withItems := args["item_ids"]; r.wrongStacks(withItems) {
+		return r
+	}
 	// Lost actions are counted by lost.
 	if class, _ := allow.ClassOf(command); class != allow.Produce || r.outcome != unknown {
 		e.count(command, r)

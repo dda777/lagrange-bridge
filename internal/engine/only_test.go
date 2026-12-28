@@ -34,6 +34,9 @@ func TestOnly(t *testing.T) {
 	if r.planner.calls == plans {
 		t.Error("no plan after the list was changed")
 	}
+	if d := r.kinds(Stuck); len(d) == 1 && (d[0].Reason != ReasonExcluded || d[0].RecipeID != "7") {
+		t.Errorf("%+v", d)
+	}
 	if len(r.kinds(Stuck)) != 1 || !strings.Contains(string(r.planner.industry), `"module_id":2,"name":""`) {
 		t.Errorf("%+v %s", r.kinds(Stuck), r.planner.industry)
 	}

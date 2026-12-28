@@ -50,6 +50,9 @@ type Bridge struct {
 	// Loot: whether things may be picked up through this bridge (--loot). nil
 	// towards a site that has not said that it takes what lies nearby.
 	Loot *bool `json:"loot,omitempty"`
+	// Only holds the ids of the only modules this run acts in (--only). It goes out
+	// only to a site that has said it takes it; none means every module.
+	Only []string `json:"only,omitempty"`
 }
 
 // Ship is all that is told about the ship: no position and no ids.
@@ -81,6 +84,8 @@ type Reply struct {
 	// the list in the next snapshot.
 	Nearby     bool `json:"nearby"`
 	NeedNearby bool `json:"needNearby"`
+	// Only: the site takes Bridge.Only.
+	Only bool `json:"only"`
 	// Production is what the pilot has set on the site, or nil if the site did
 	// not say or said it in a form that is not understood.
 	Production *Production `json:"-"`

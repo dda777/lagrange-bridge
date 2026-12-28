@@ -3,14 +3,11 @@ package produce
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 
 	"github.com/dda777/lagrange-bridge/internal/engine"
 	"github.com/dda777/lagrange-bridge/internal/site"
 )
-
-var errHalted = errors.New("production does not run on the site")
 
 // Planner asks the site for plans. How often is up to the engine.
 type Planner struct {
@@ -21,7 +18,7 @@ type Planner struct {
 
 func (p *Planner) Plan(ctx context.Context, cargo, industry json.RawMessage) (engine.Plan, error) {
 	if p.Gate.verdict().why != "" {
-		return engine.Plan{}, errHalted
+		return engine.Plan{}, engine.ErrHalted
 	}
 	raw, err := p.Ask(ctx, cargo, industry)
 	switch {
@@ -30,7 +27,7 @@ func (p *Planner) Plan(ctx context.Context, cargo, industry json.RawMessage) (en
 		return engine.Plan{Incomplete: true}, nil
 	case site.StatusOf(err) == http.StatusConflict:
 		p.Gate.Halt()
-		return engine.Plan{}, errHalted
+		return engine.Plan{}, engine.ErrHalted
 	case err != nil:
 		return engine.Plan{}, err
 	}

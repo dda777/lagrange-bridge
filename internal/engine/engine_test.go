@@ -150,15 +150,16 @@ func TestNotAnInput(t *testing.T) {
 	if got := string(r.wantCalls("start_job", 1)[0].args["item_ids"]); got != "[31,32]" {
 		t.Error(got)
 	}
-	r.run(TRecheck - Tick)
+	r.after(Tick) // Not sooner than any other action.
 	r.wantCalls("start_job", 1)
 	r.run(2 * Tick)
 	c := r.wantCalls("start_job", 2)[1]
-	if _, ok := c.args["item_ids"]; ok || c.at.Sub(began) < TRecheck {
+	if _, ok := c.args["item_ids"]; ok || c.at.Sub(began) < TAct || string(c.args["runs"]) != "5" {
 		t.Errorf("%v after %v", c, c.at.Sub(began))
 	}
+	// The rest of the plan holds.
 	r.run(replanSoon)
-	if r.planner.calls != 2 {
+	if r.planner.calls != 1 {
 		t.Errorf("%d plans", r.planner.calls)
 	}
 }

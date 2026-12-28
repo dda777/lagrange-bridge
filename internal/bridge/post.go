@@ -103,7 +103,7 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 			l.forgetCargo()
 		}
 		l.answered = asked
-		l.takesSpace = reply.CargoSpace
+		l.takesSpace, l.takesOnly = reply.CargoSpace, reply.Only
 		l.heard(reply.Production)
 		l.refusedNoted = false
 		l.poll = min(max(time.Duration(reply.PollMs)*time.Millisecond, minPoll), maxPoll)
@@ -113,6 +113,10 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		return nil
 	case (errors.Is(err, site.ErrTooLarge) || status(err) == http.StatusBadRequest) && l.nearbyRefused(s, err):
 		// The rest goes out with the next snapshot.
+	case status(err) == http.StatusBadRequest && s.Bridge.Only != nil:
+		// An older site refuses the field. If it was something else, the next snapshot
+		// tells, and a site that takes the field says so again.
+		l.takesOnly = false
 	case errors.Is(err, site.ErrTooLarge):
 		if s.Cargo != nil {
 			l.cargoRefused = len(s.Cargo)

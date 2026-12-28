@@ -135,9 +135,10 @@ commas limit it to those modules.
   ship), the bridge says so in `status`, in the journal and in the terminal, and
   produces nothing.
 
-Use it with `--engine local`. The engine on the site does not know about `--only`:
-it keeps trying the other modules, the bridge refuses each time, and your one
-module waits longer between jobs.
+The site hears of the list and treats the other modules like those you told it to
+leave alone: it shows a lock on them, its own engine does not try them, and a job
+in them does not keep production on once the queue is done. The lock ends when you
+start the bridge without `--only`. A site from before this version is not told.
 
 ### What it does in the game
 
@@ -326,10 +327,12 @@ A snapshot of your production holds:
   takes it;
 - events: a job started, ready, collected, paused or resumed, a module went
   offline, the game opened or closed, a server shutdown. They carry at most a
-  module name, a recipe name and a number of runs, or the time of the shutdown
+  module name, a recipe name with its number and a number of runs, or the time of the shutdown
   and the seconds left;
 - the bridge version, your platform (for example `linux/amd64`), whether the
   game is running, and the times of the readings;
+- with `--produce --only`, the ids of those modules, once the site says it takes
+  them;
 - whether `--loot` is on, once the site says it takes that, and with it what lies
   near your ship, see [What the site gets of it](#what-the-site-gets-of-it).
 
@@ -350,7 +353,7 @@ site asks for a fresh snapshot, says that the link was removed or, with
 With `--produce` more is sent:
 
 - decisions of the engine for the feed on the site: the time, what was done or
-  why not, the module id, the recipe and the number of runs;
+  why not, the module id, the recipe with its number and the number of runs;
 - with `--engine local`, a request for a plan. It carries the reply to
   `list_cargo` as the game gave it: every stack with its item id, its container
   and the containers with their names. The site needs the item ids to say which

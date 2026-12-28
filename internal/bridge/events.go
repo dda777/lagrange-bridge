@@ -204,7 +204,7 @@ func (l *Loop) jobData(payload []byte) map[string]any {
 		m := l.modules[i]
 		data["module"] = m.Name
 		if has(m) {
-			data["recipe"] = m.Job.Recipe
+			data["recipe"], data["recipeId"] = m.Job.Recipe, m.Job.RecipeID
 		}
 	}
 	return data
