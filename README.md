@@ -150,6 +150,12 @@ start the bridge without `--only`. A site from before this version is not told.
 | `stack_all` | at most every 10 minutes, to merge split stacks in your cargo; never with `--only` |
 | `pause_job`, `resume_job` | never by the engine in the bridge; the site may send them |
 
+A job may also refine: the queue on the site can say "refine all of this ore" or
+"leave so much of it". Such a job starts with the same command and under the same
+rules. If some of the ore is to stay, the bridge asks the game how much there is
+right before the start and never goes below that. How much comes out depends on
+the ore; the bridge does not promise it.
+
 The engine in the bridge leaves at least 15 seconds between two actions, because
 the client freezes for a moment on each. It does not touch jobs you started by
 hand, nor modules you excluded on the site. The bridge looks at the excluded

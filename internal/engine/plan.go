@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"regexp"
 
 	"github.com/dda777/lagrange-bridge/internal/observe"
@@ -45,12 +46,19 @@ type Step struct {
 	Name     string
 	// ItemIDs are the cargo stacks to take the input from, if the plan names them.
 	ItemIDs []string
+	// Refine: the recipe takes Name apart instead of making it. The goal is the level of
+	// that input: Keep units of it stay in the cargo, whatever the runs.
+	Refine bool
+	Keep   int
 
 	// The same ids as the plan spelled them. They are used only while they
 	// agree with the text above, so a Step may be built or changed by hand.
 	recipeRaw json.RawMessage
 	itemsRaw  []json.RawMessage
 }
+
+// kindRefine marks a row of the plan that refines.
+const kindRefine = "refine"
 
 var (
 	errPlanShape = errors.New("the reply holds no print order")
@@ -63,6 +71,11 @@ func ParsePlan(raw json.RawMessage) (Plan, error) {
 		Summary    string `json:"summary"`
 		Goal       string `json:"goal"`
 		PrintOrder []struct {
+			// Kind is missing for a print.
+			Kind  string `json:"kind"`
+			Input struct {
+				Leave float64 `json:"leave"`
+			} `json:"input"`
 			Module       string            `json:"module"`
 			Item         string            `json:"item"`
 			RecipeID     json.RawMessage   `json:"recipeId"`
@@ -92,11 +105,14 @@ func ParsePlan(raw json.RawMessage) (Plan, error) {
 	for _, row := range reply.PrintOrder {
 		module := moduleSuffix.FindStringSubmatch(row.Module)
 		recipe, ok := idText(row.RecipeID)
-		if module == nil || !ok || truthy(row.NeedsInstall) {
+		if module == nil || !ok || truthy(row.NeedsInstall) || row.Kind != "" && row.Kind != kindRefine {
 			plan.Skipped++
 			continue
 		}
 		step := Step{ModuleID: module[1], RecipeID: recipe, Runs: int(row.Runs), Name: row.Item, recipeRaw: row.RecipeID}
+		if row.Kind == kindRefine {
+			step.Refine, step.Keep = true, max(0, int(math.Ceil(row.Input.Leave)))
+		}
 		if row.TotalRuns > 0 {
 			step.Runs = int(row.TotalRuns)
 		}

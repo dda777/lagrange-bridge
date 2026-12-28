@@ -41,9 +41,21 @@ const (
 
 var simRecipes = []string{"7", "8", "9"}
 
+// Refining, in the modes that have it. One run of simRefine takes simPerRun units of ore
+// out of the cargo when it starts; the goal is that no more than simKeep of them, and what
+// is short of a run, are left. The pilot digs and drops ore meanwhile.
+const (
+	simRefine  = "20"
+	simOre     = "ore"
+	simPerRun  = 10
+	simBatch   = 2   // runs in a job
+	simDug     = 200 // units, for every goal
+	simOreWait = TReplan + 2*maxGap
+)
+
 // simSeconds is the run time of the recipes. Jobs of the last one may take longer
 // than the engine waits for a module that is out of sight.
-var simSeconds = map[string]int{"7": 20, "8": 100, "9": 900}
+var simSeconds = map[string]int{"7": 20, "8": 100, "9": 900, simRefine: 6}
 
 type simMode struct {
 	name     string
@@ -52,6 +64,7 @@ type simMode struct {
 	restarts bool
 	greedy   bool // the planner may ask for work already done
 	ships    bool // the pilot has two ships
+	refine   bool // the goal has ore to refine, too
 }
 
 type simJob struct {
@@ -123,6 +136,7 @@ type simStats struct {
 	handMade, claimed, blanks, lostBlanks, lags, pauses, naps, goals        int
 	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
 	barredLate, foreignAway, foreignBlanks, corrected, overBlanks, released int
+	refined, refineLost, dug, dropped, tooLate                              int
 }
 
 type sim struct {
@@ -144,6 +158,9 @@ type sim struct {
 	cargo   map[string]int
 	late    []simLate
 	jobs    int
+
+	keep  int       // units of ore
+	oreAt time.Time // when the pilot last changed the ore by hand
 
 	want, need map[string]int // of the goal
 	spent      map[string]int // runs of the engine's starts, for the goal
@@ -174,6 +191,53 @@ type sim struct {
 	away                bool
 	moved               bool   // home has changed in this tick
 	awayKey             string // what the pilot had asked for when the engine left home
+}
+
+// recipes are those of the goal.
+func (s *sim) recipes() []string {
+	if s.mode.refine {
+		return append(slices.Clone(simRecipes), simRefine)
+	}
+	return simRecipes
+}
+
+func (s *sim) most(recipe string) int {
+	if recipe == simRefine {
+		return simBatch
+	}
+	return 5
+}
+
+// use takes the ore of a job out of the cargo of the module's ship, if there is enough.
+func (s *sim) use(m *simModule, recipe string, runs int) bool {
+	cargo := s.cargos[m.ship]
+	if recipe != simRefine {
+		return true
+	}
+	if cargo[simOre] < runs*simPerRun {
+		return false
+	}
+	cargo[simOre] -= runs * simPerRun
+	return true
+}
+
+// oreByHand is the pilot digging ore, or dropping some.
+func (s *sim) oreByHand() {
+	if !s.mode.refine {
+		return
+	}
+	n := 1 + s.rnd.Intn(60)
+	switch {
+	case s.chance(0.02):
+		s.stats.dug++
+	case s.chance(0.03):
+		s.stats.dropped++
+		n = -min(n, s.cargo[simOre])
+	default:
+		return
+	}
+	s.cargo[simOre] += n
+	s.oreAt = s.time
 }
 
 // approval changes when the pilot asks to go on or changes the goal.
@@ -331,6 +395,12 @@ func (s *sim) checkClaims() {
 
 // byHand is the pilot starting a job.
 func (s *sim) byHand(m *simModule, recipe string, runs int, mine bool) {
+	if !s.use(m, recipe, runs) {
+		return
+	}
+	if recipe == simRefine {
+		s.oreAt = s.time
+	}
 	s.stats.pilotJobs++
 	s.jobs++
 	m.job = &simJob{id: fmt.Sprint(5000 + s.jobs), recipe: recipe, runs: runs, end: s.time.Add(s.between(5, 600)), mine: mine, pilot: true}
@@ -439,7 +509,7 @@ func (s *sim) checkPlanned(recipe string) {
 }
 
 func (s *sim) checkLeft() {
-	for _, recipe := range simRecipes {
+	for _, recipe := range s.recipes() {
 		left, learned := 0, s.learned(recipe)
 		for _, step := range s.engine.steps {
 			if step.RecipeID == recipe {
@@ -528,6 +598,12 @@ func (s *sim) takes(recipe string, runs int) time.Duration {
 
 func (s *sim) execute(m *simModule, recipe string, runs int, sent time.Time) string {
 	s.checkHidden(recipe) // The tick of this start may have given up another job.
+	if recipe == simRefine {
+		s.stats.refined++
+		if left := s.cargos[m.ship][simOre]; left < s.keep && (sent.Equal(s.time) || s.oreAt.Before(sent)) {
+			s.fatalf("%d runs refined, %d units of ore are left and not %d", runs, left, s.keep)
+		}
+	}
 	s.jobs++
 	m.job = &simJob{id: fmt.Sprint(5000 + s.jobs), recipe: recipe, runs: runs, end: s.time.Add(s.takes(recipe, runs)), mine: true, sent: sent}
 	m.job.readEnd = m.job.end
@@ -541,7 +617,7 @@ func (s *sim) execute(m *simModule, recipe string, runs int, sent time.Time) str
 	if sent.Before(s.goalAt) { // The engine counts it for the new goal only if it learns of it.
 		s.givenUp[recipe] += runs
 	}
-	if need := s.need[recipe] + s.lost[recipe]; s.spent[recipe] > need && !s.mode.greedy {
+	if need := s.need[recipe] + s.lost[recipe]; s.spent[recipe] > need && !s.mode.greedy && recipe != simRefine {
 		s.fatalf("%d runs of %s started, the goal needed %d and %d for lost work", s.spent[recipe], recipe, s.need[recipe], s.lost[recipe])
 	}
 	return m.job.id
@@ -557,6 +633,10 @@ func (s *sim) pass(d time.Duration) {
 		}
 		s.time = l.at
 		if m := s.module(l.module); m.job == nil {
+			if !s.use(m, l.recipe, l.runs) {
+				s.stats.tooLate++
+				return true
+			}
 			s.stats.lateRun++
 			s.execute(m, l.recipe, l.runs, l.sent)
 			m.job.lost, m.job.late = true, true
@@ -582,6 +662,9 @@ func (s *sim) jobJSON(j *simJob) string {
 		state, left = "paused", ""
 	case !j.end.After(s.time):
 		state = "ready"
+	}
+	if j.recipe == simRefine {
+		return fmt.Sprintf(`{"job_id":%s,"recipe":"R%s","recipe_id":%s,"state":%q,"runs":%d.0,%s"started_by_you":%v,"makes":[{"type_id":201,"quantity":%d.0},{"type_id":202,"quantity":%f}]}`, j.id, j.recipe, j.recipe, state, j.runs, left, j.mine, 100*j.runs, 4.1*float64(j.runs))
 	}
 	return fmt.Sprintf(`{"job_id":%s,"recipe":"R%s","recipe_id":%s,"state":%q,"runs":%d.0,%s"started_by_you":%v,"makes":[{"type_id":%s,"quantity":%d.0}]}`, j.id, j.recipe, j.recipe, state, j.runs, left, j.mine, j.recipe, j.runs)
 }
@@ -700,6 +783,9 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 			}
 			items = append(items, fmt.Sprintf(`{"recipe":%q,"quantity":%d}`, recipe, n))
 		}
+		if s.mode.refine {
+			items = append(items, fmt.Sprintf(`{"recipe":%q,"quantity":%d}`, simOre, s.cargo[simOre]))
+		}
 		return `{"items":[` + strings.Join(items, ",") + `]}`, nil
 	case "list_recipes":
 		if s.chance(0.01) { // The pilot steps in while the engine looks around.
@@ -707,6 +793,12 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 		}
 		if s.chance(0.01) {
 			s.control.Excluded = map[string]bool{string(args["module_id"]): true}
+		}
+		if string(args["recipe_id"]) == simRefine {
+			ore := s.cargo[simOre]
+			return fmt.Sprintf(`{"recipes":[{"recipe_id":20,"name":"R20","kind":"refine","max_runs":%d,"runs_covered":%d,"run_seconds":6.0,
+				"inputs_per_run":[{"name":"Ore","type_id":200,"per_run":%d.0,"you_have":%d.0,"stacks":[]}],
+				"outputs_per_run":[{"name":"Rock","type_id":201,"per_run":100.0},{"name":"Salt","type_id":202,"per_run":10.0}]}]}`, simBatch, ore/simPerRun, simPerRun, ore), nil
 		}
 		covered := 100
 		if s.chance(0.1) {
@@ -751,9 +843,17 @@ func (s *sim) start(id, recipe string, runs int, withItems bool) (string, error)
 		return gameError(reason, detail), nil
 	}
 	switch {
-	case runs < 1 || runs > 5:
+	case runs < 1 || runs > s.most(recipe):
 		s.fatalf("%d runs asked for", runs)
+	case recipe == simRefine && withItems:
+		s.fatalf("a refine that names stacks")
 	case s.chance(0.12):
+		if !s.use(m, recipe, runs) {
+			return refuse("missing_input", "")
+		}
+		if recipe == simRefine {
+			s.stats.refineLost++
+		}
 		s.execute(m, recipe, runs, s.time)
 		m.job.lost = true
 		s.lose(m, recipe, runs)
@@ -788,6 +888,9 @@ func (s *sim) start(id, recipe string, runs int, withItems bool) (string, error)
 		return refuse("too_many_runs", fmt.Sprintf(`,"max_runs":%d`, 1+s.rnd.Intn(runs-1)))
 	case s.chance(0.02):
 		return "", gp.ErrNotStarted
+	}
+	if !s.use(m, recipe, runs) {
+		return refuse("missing_input", "")
 	}
 	return fmt.Sprintf(`{"job_id":%s,"runs":%d.0}`, s.execute(m, recipe, runs, s.time), runs), nil
 }
@@ -846,6 +949,10 @@ func (s *sim) Plan(_ context.Context, cargo, industry json.RawMessage) (Plan, er
 		left[recipe] = s.want[recipe]
 	}
 	for _, i := range have.Items {
+		if i.Recipe == simOre {
+			left[simRefine] = max(0, i.Quantity-s.keep) / simPerRun
+			continue
+		}
 		left[i.Recipe] -= i.Quantity
 	}
 	greedy := s.mode.greedy && s.chance(0.5)
@@ -856,7 +963,7 @@ func (s *sim) Plan(_ context.Context, cargo, industry json.RawMessage) (Plan, er
 	}
 	var known []string
 	for _, m := range modules {
-		if m.Job != nil && !greedy && strings.Contains(string(m.entry), `"type_id":`) {
+		if m.Job != nil && m.Job.RecipeID != simRefine && !greedy && strings.Contains(string(m.entry), `"type_id":`) {
 			left[m.Job.RecipeID] -= m.Job.Runs
 		}
 		if s.engine.allowed.bars(m.ID) && (m.Job == nil || m.Name != "") {
@@ -869,10 +976,14 @@ func (s *sim) Plan(_ context.Context, cargo, industry json.RawMessage) (Plan, er
 	s.checkKnown(modules)
 	s.planned, s.ran = map[string]int{}, map[string]int{}
 	plan := Plan{Incomplete: len(known) == 0 || s.chance(0.1)}
-	for _, recipe := range simRecipes {
+	for _, recipe := range s.recipes() {
 		for runs := left[recipe]; runs > 0 && len(known) > 0; {
 			n := 1 + s.rnd.Intn(runs)
-			plan.Steps = append(plan.Steps, Step{ModuleID: known[s.rnd.Intn(len(known))], RecipeID: recipe, Runs: n, ItemIDs: []string{"720000000001"}})
+			step := Step{ModuleID: known[s.rnd.Intn(len(known))], RecipeID: recipe, Runs: n, ItemIDs: []string{"720000000001"}}
+			if recipe == simRefine {
+				step.ItemIDs, step.Refine, step.Keep = nil, true, s.keep
+			}
+			plan.Steps = append(plan.Steps, step)
 			runs -= n
 			s.planned[recipe] += n
 		}
@@ -973,7 +1084,7 @@ func (s *sim) tick() (reached bool) {
 	s.checkHidden("")
 	s.checkLeft()
 	state := s.engine.Snapshot()
-	for _, recipe := range simRecipes {
+	for _, recipe := range s.recipes() {
 		if known := s.spent[recipe] - s.givenUp[recipe]; known > state.Budget[recipe] {
 			s.fatalf("%d runs of %s started, the budget is %d", known, recipe, state.Budget[recipe])
 		}
@@ -1020,6 +1131,7 @@ func (s *sim) disturb() {
 	if s.chance(0.002) {
 		s.resume()
 	}
+	s.oreByHand()
 	if s.mode.ships && s.ship == s.home && s.chance(0.01) {
 		s.resume()
 	}
@@ -1252,6 +1364,12 @@ func (s *sim) goal(n int) {
 	for _, recipe := range simRecipes {
 		s.want[recipe] += simRuns
 	}
+	if s.mode.refine {
+		s.keep = s.rnd.Intn(4) * 12
+		for _, cargo := range s.cargos {
+			cargo[simOre] += simDug + s.rnd.Intn(30)
+		}
+	}
 	s.setGoal(fmt.Sprint("goal ", n))
 	s.faulty = true
 	for i := range simFaulty + simHealed {
@@ -1275,6 +1393,9 @@ func (s *sim) goal(n int) {
 				if s.cargo[recipe] < s.want[recipe] {
 					s.fatalf("done with %d of %d of %s", s.cargo[recipe], s.want[recipe], recipe)
 				}
+			}
+			if left := s.cargo[simOre]; s.mode.refine && left-s.keep >= simPerRun && s.time.Sub(s.oreAt) > simOreWait {
+				s.fatalf("done with %d units of ore, %d are to stay", left, s.keep)
 			}
 			return
 		}
@@ -1324,6 +1445,9 @@ func TestSimulation(t *testing.T) {
 		{name: "server with two ships", late: 90 * time.Second, holdFor: DefaultUnconfirmedFor, ships: true},
 		{name: "server", late: 90 * time.Second, holdFor: DefaultUnconfirmedFor},
 		{name: "server with restarts", late: 90 * time.Second, holdFor: DefaultUnconfirmedFor, restarts: true},
+		{name: "refining", restarts: true, refine: true},
+		{name: "refining on the server", late: 90 * time.Second, holdFor: DefaultUnconfirmedFor, restarts: true, refine: true},
+		{name: "refining in two ships", restarts: true, ships: true, refine: true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()

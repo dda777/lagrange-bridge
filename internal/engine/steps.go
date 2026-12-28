@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,6 +49,28 @@ type check struct {
 	// takes holds the stacks the game would take for the inputs. nil: it did not list
 	// them for every input.
 	takes map[string]bool
+	// have and perRun are of the input, if the recipe has just one.
+	have, perRun float64
+}
+
+// covers is how many runs of s the cargo is good for. Of a step that is to leave some of
+// its input nothing is started unless the game says how much of it there is.
+func (c check) covers(s *step) int {
+	if s.Keep == 0 {
+		return c.covered
+	}
+	if c.perRun <= 0 {
+		return 0
+	}
+	return max(0, min(c.covered, int(math.Floor((c.have-float64(s.Keep))/c.perRun+1e-9))))
+}
+
+// lack names what keeps s from being started.
+func (c check) lack(s *step) string {
+	if len(c.missing) == 0 && s.Keep > 0 {
+		return fmt.Sprintf("%d units of it are to be left", s.Keep)
+	}
+	return strings.Join(c.missing, ", ")
 }
 
 // unknownModule is the game's answer when a module is not there at the moment.
@@ -144,11 +167,11 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 			continue
 		}
 		key := checkKey{m.Name, s.RecipeID}
-		if c, ok := e.checks[key]; !e.granted[key] && !(ok && e.valid(c, now)) {
+		if c, ok := e.checks[key]; !e.granted[key] && !(ok && e.valid(c, s, now)) {
 			// Not its turn: it keeps waiting, or a start waits for a new answer.
-			if ok && c.covered < 1 {
+			if ok && c.covers(s) < 1 {
 				waiting = append(waiting, s)
-				missing = append(missing, strings.Join(c.missing, ", "))
+				missing = append(missing, c.lack(s))
 			} else {
 				unchecked = true
 			}
@@ -168,10 +191,10 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 		if limit > 0 {
 			want = min(want, limit)
 		}
-		n := min(want, c.covered)
+		n := min(want, c.covers(s))
 		if n < 1 {
 			waiting = append(waiting, s)
-			missing = append(missing, strings.Join(c.missing, ", "))
+			missing = append(missing, c.lack(s))
 			continue
 		}
 		if best == nil || n == want {
@@ -221,7 +244,7 @@ func since(times map[string]time.Time, id string, now time.Time) time.Time {
 // check asks how many runs the cargo covers. ok is false if the game did not say.
 func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (check, bool) {
 	key := checkKey{m.Name, s.RecipeID}
-	if c, ok := e.checks[key]; ok && e.valid(c, now) {
+	if c, ok := e.checks[key]; ok && e.valid(c, s, now) {
 		return c, true
 	}
 	e.checksAsked[key] = now
@@ -285,6 +308,9 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 				c.missing = append(c.missing, input.Name)
 			}
 		}
+		if len(recipe.Inputs) == 1 {
+			c.have, c.perRun = recipe.Inputs[0].Have, recipe.Inputs[0].Per
+		}
 		if recipe.Name != "" {
 			s.Name = recipe.Name
 		}
@@ -343,8 +369,9 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 	e.cargoVersion++
 	d := Decision{ModuleID: m.ID, Recipe: s.Name, RecipeID: s.RecipeID, Runs: n}
 	var reply struct {
-		JobID observe.ID `json:"job_id"`
-		Runs  float64    `json:"runs"`
+		JobID   observe.ID `json:"job_id"`
+		Runs    float64    `json:"runs"`
+		Outputs []product  `json:"outputs"`
 	}
 	switch {
 	case r.outcome == executed && json.Unmarshal(r.reply.Raw, &reply) == nil && reply.JobID != "":
@@ -362,7 +389,11 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		// It counts as running until the next reading says how long it takes.
 		job := observe.Job{ID: id, RecipeID: s.RecipeID, Recipe: s.Name, Runs: d.Runs}
 		e.seen[m.ID] = seenJob{Job: job, at: now, left: TStuck}
-		e.expect(m, job, e.takes(m, s.RecipeID, d.Runs), now)
+		makes := e.usual(m, job)
+		if s.Refine && len(reply.Outputs) > 0 {
+			makes = reply.Outputs // The yield of these stacks: the recipe tells the full one.
+		}
+		e.expect(m, job, makes, e.takes(m, s.RecipeID, d.Runs), now)
 		e.emit(d)
 		e.unsaved = &d
 		return false
@@ -440,7 +471,8 @@ func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 	mine := job.StartedByYou == nil || *job.StartedByYou
 	if a, ok := e.match(m.ID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok && mine {
 		runs := e.confirm(m.ID, a, string(job.ID), job.Recipe, int(job.Runs))
-		e.expect(m, observe.Job{ID: string(job.ID), RecipeID: a.RecipeID, Recipe: job.Recipe, Runs: runs}, a.Takes, now)
+		confirmed := observe.Job{ID: string(job.ID), RecipeID: a.RecipeID, Recipe: job.Recipe, Runs: runs}
+		e.expect(m, confirmed, e.usual(m, confirmed), a.Takes, now)
 		return
 	}
 	theirs := observe.Job{ID: string(job.ID), RecipeID: string(job.RecipeID), Recipe: job.Recipe, Runs: int(job.Runs)}
@@ -449,7 +481,7 @@ func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
 	if takes <= 0 {
 		takes = e.takes(m, theirs.RecipeID, theirs.Runs)
 	}
-	e.expect(m, theirs, takes, now)
+	e.expect(m, theirs, e.usual(m, theirs), takes, now)
 	if known := e.jobs[m.ID]; known.JobID == theirs.ID {
 		known.foreign = true
 		e.jobs[m.ID] = known

@@ -12,8 +12,13 @@ func (e *Engine) maxChecksPerTick() int {
 	return DefaultMaxChecksPerTick
 }
 
-// valid reports whether the answer of list_recipes still holds.
-func (e *Engine) valid(c check, now time.Time) bool {
+// valid reports whether the answer of list_recipes still holds for s. A step that is to
+// leave some of its input needs one of this tick: the pilot may have taken input out, and
+// the game would not refuse to go below the level.
+func (e *Engine) valid(c check, s *step, now time.Time) bool {
+	if s.Keep > 0 && !c.at.Equal(now) {
+		return false
+	}
 	return c.cargoVersion == e.cargoVersion && now.Sub(c.at) < TRecheck
 }
 
@@ -43,7 +48,7 @@ func (e *Engine) grantChecks(modules []module, now time.Time) {
 			continue
 		}
 		key := checkKey{modules[i].Name, s.RecipeID}
-		if c, ok := e.checks[key]; (!ok || !e.valid(c, now)) && !slices.Contains(due, key) {
+		if c, ok := e.checks[key]; (!ok || !e.valid(c, s, now)) && !slices.Contains(due, key) {
 			due = append(due, key)
 		}
 	}
