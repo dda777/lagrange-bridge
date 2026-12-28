@@ -256,6 +256,7 @@ func (l *Loop) readCargoAndShip(ctx context.Context) outcome {
 	if s, ok := shipFrom(ship.Raw); ok {
 		l.ship = s
 	}
+	l.around.place.last = spotFrom(ship.Raw)
 	l.cargoRead = l.now()
 	return readOK
 }

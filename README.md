@@ -304,6 +304,12 @@ asks `get_dock_status` and sends one thing of it: docked or not. Which ship you 
 docked to and the rest of that reply stay on your computer. If there is no answer,
 nothing is sent about it. All this goes only to a site that says it takes it.
 
+A wreck is gone from the next list if you looted it, and also if you warped away. To
+tell the two apart, the bridge asks `get_ship_state` after each list and compares
+where your ship is with where it was. The site gets a number that goes up when the
+ship has moved more than 1.5 km or to another system. The position and the system are
+not sent. This too goes only to a site that says it takes it.
+
 Of the game's answer to a click the site gets codes and numbers: whether it went
 through, whether the hold is full, whether the game is asking you something, how many
 stacks arrived. From `list_container` it gets the type, quantity and volume of each
@@ -574,8 +580,8 @@ turns. It makes at most one action every 15 seconds.
 With the engine on the site, the calls it sends come on top of the bridge's own
 6 a minute. The site sends one at a time.
 
-With `--loot` two `list_nearby` and two `get_dock_status` a minute are added, and one
-more of each after a pick-up. If one of them gets no answer, only it waits, 30, then
+With `--loot` two `list_nearby`, two `get_dock_status` and two `get_ship_state` a minute
+are added, and one more of each after a pick-up. If one of them gets no answer, only it waits, 30, then
 60, then 120 seconds. Without `list_nearby` the site shows the list as old. Production and the other readings go on.
 
 While the game is closed, it runs only `ghostprotocol list`, every 15 seconds.

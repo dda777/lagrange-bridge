@@ -46,6 +46,8 @@ type factory struct {
 	nearby, picked string
 	// dock is the answer to get_dock_status.
 	dock string
+	// ships, if set, is the answer to get_ship_state.
+	ships string
 	// shows: jobs are not listed before.
 	shows time.Time
 	busy  int // calls under way
@@ -158,6 +160,10 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 			panic("get_dock_status takes no arguments")
 		}
 		return f.dock
+	case "get_ship_state":
+		if f.ships != "" {
+			return f.ships
+		}
 	case "take", "loot", "list_container":
 		return f.picked
 	case "control status":

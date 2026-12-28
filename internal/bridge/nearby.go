@@ -42,6 +42,7 @@ type around struct {
 	pause time.Duration
 	after time.Time
 	dock  dock
+	place place
 }
 
 // dock is what the loop knows of the ship being docked. Its reading has a pause of
@@ -51,8 +52,25 @@ type dock struct {
 	taken bool
 	// docked is nil if the last reading did not tell.
 	docked *bool
-	pause  time.Duration
-	after  time.Time
+	rest   rest
+}
+
+// rest is the pause of a reading that got no answer: 30, 60 and then 120 s.
+type rest struct {
+	pause time.Duration
+	after time.Time
+}
+
+func (r *rest) over(now time.Time) bool { return !now.Before(r.after) }
+
+// took takes what came of a reading.
+func (r *rest) took(kind gp.ErrKind, now time.Time) {
+	if kind != gp.Pipe {
+		*r = rest{}
+		return
+	}
+	r.pause = min(max(pipeFirst, 2*r.pause), pipeMax)
+	r.after = now.Add(r.pause)
 }
 
 // loots tells whether things may be picked up and the site takes the list.
@@ -110,6 +128,10 @@ func (l *Loop) readNearby(ctx context.Context) outcome {
 	}
 	l.around.items, l.around.at = items, l.around.read.UnixMilli()
 	l.Produce.Gate.Nearby(items, l.around.read)
+	l.readPlace(ctx)
+	if nearby.Truncated(reply.Raw) {
+		l.around.place.told = nil
+	}
 	l.readDock(ctx)
 	return readOK
 }
@@ -119,7 +141,7 @@ func (l *Loop) readNearby(ctx context.Context) outcome {
 func (l *Loop) readDock(ctx context.Context) {
 	d := &l.around.dock
 	d.docked = nil
-	if !d.taken || l.now().Before(d.after) {
+	if !d.taken || !d.rest.over(l.now()) {
 		return
 	}
 	l.keepStatusFresh()
@@ -127,15 +149,10 @@ func (l *Loop) readDock(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	switch gp.Kind(reply, err) {
-	case gp.OK:
+	kind := gp.Kind(reply, err)
+	if d.rest.took(kind, l.now()); kind == gp.OK {
 		d.docked = nearby.Docked(reply.Raw)
-	case gp.Pipe:
-		d.pause = min(max(pipeFirst, 2*d.pause), pipeMax)
-		d.after = l.now().Add(d.pause)
-		return
 	}
-	d.pause, d.after = 0, time.Time{}
 }
 
 // forgetNearby drops the list: nothing can be picked up by it any more.
@@ -143,6 +160,7 @@ func (l *Loop) forgetNearby() {
 	l.around.items, l.around.read = nil, time.Time{}
 	l.around.pause, l.around.after = 0, time.Time{}
 	l.around.dock.docked = nil
+	l.around.place.leave()
 	if l.Produce != nil {
 		l.Produce.Gate.Nearby(nil, time.Time{})
 	}
@@ -167,6 +185,9 @@ func (l *Loop) addNearby(s *site.Snapshot) {
 	if l.around.dock.taken {
 		s.Nearby.Docked = l.around.dock.docked
 	}
+	if l.around.place.taken {
+		s.Nearby.Place = l.around.place.told
+	}
 	// Items were made here, so this cannot fail.
 	text, _ := json.Marshal(l.around.items)
 	if s.Nearby.Same = l.around.known && sha256.Sum256(text) == l.around.acked; !s.Nearby.Same {
@@ -185,7 +206,7 @@ func (l *Loop) nearbyPosted(s site.Snapshot, reply *site.Reply) {
 	case !s.Nearby.Same:
 		l.around.acked, l.around.known = sha256.Sum256(s.Nearby.Items), true
 	}
-	l.around.dock.taken = reply.Docked
+	l.around.dock.taken, l.around.place.taken = reply.Docked, reply.Place
 	l.around.taken = reply.Nearby && (l.around.refusedAt.IsZero() || l.now().Sub(l.around.refusedAt) >= nearbyRefusedFor)
 }
 
@@ -195,10 +216,10 @@ func (l *Loop) nearbyRefused(s site.Snapshot, why error) bool {
 	if s.Nearby == nil && s.Bridge.Loot == nil {
 		return false
 	}
-	if s.Nearby != nil && s.Nearby.Docked != nil && status(why) == http.StatusBadRequest {
-		// An older site refuses that field alone. If it was something else, the next
+	if s.Nearby != nil && (s.Nearby.Docked != nil || s.Nearby.Place != nil) && status(why) == http.StatusBadRequest {
+		// An older site refuses these fields alone. If it was something else, the next
 		// snapshot tells.
-		l.around.dock.taken = false
+		l.around.dock.taken, l.around.place.taken = false, false
 		return true
 	}
 	l.around.taken, l.around.known, l.around.refusedAt = false, false, l.now()

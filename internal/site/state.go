@@ -44,6 +44,11 @@ type Nearby struct {
 	// Docked: the ship is docked, so the game refuses every pick-up. nil if that is
 	// not known, and towards a site that has not said that it takes it.
 	Docked *bool `json:"docked,omitempty"`
+	// Place is the number of the place the list was read at. Two lists with the same
+	// number were read near each other, so what was within reach in the first and is not
+	// in the second is no longer there. nil if that is not known, or the site has not
+	// said that it takes it.
+	Place *int64 `json:"place,omitempty"`
 }
 
 type Bridge struct {
@@ -94,6 +99,8 @@ type Reply struct {
 	NeedNearby bool `json:"needNearby"`
 	// Docked: the site takes Nearby.Docked.
 	Docked bool `json:"docked"`
+	// Place: the site takes Nearby.Place.
+	Place bool `json:"place"`
 	// Only: the site takes Bridge.Only.
 	Only bool `json:"only"`
 	// Refine: the site takes Bridge.Refine.
