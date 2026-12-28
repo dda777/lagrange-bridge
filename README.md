@@ -375,6 +375,9 @@ A snapshot of your production holds:
   and the seconds left;
 - the bridge version, your platform (for example `linux/amd64`), whether the
   game is running, and the times of the readings;
+- with `--engine local`, how many jobs the engine collects and starts at most after one
+  look at your modules (a number, 16 unless you set `--actions-per-tick`), once the site
+  says it takes that;
 - with `--produce --only`, the ids of those modules, once the site says it takes
   them;
 - whether `--loot` is on, once the site says it takes that, and with it what lies

@@ -59,6 +59,14 @@ type round struct {
 // batches reports whether more than one action may follow from a reading.
 func (e *Engine) batches() bool { return e.Config.ActionsPerTick != 1 }
 
+// MostActions is how many actions may follow from one reading, however many modules there are.
+func (e *Engine) MostActions() int {
+	if n := e.Config.ActionsPerTick; n > 0 {
+		return min(n, MaxActionsPerTick)
+	}
+	return MaxActionsPerTick
+}
+
 // pause is the least time between the last action and the next one.
 func (e *Engine) pause() time.Duration {
 	switch {

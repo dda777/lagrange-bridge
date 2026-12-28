@@ -204,6 +204,9 @@ func (l *Local) waiting() (text string) {
 	return "producing"
 }
 
+// Actions is how many actions the engine does at most after one reading.
+func (l *Local) Actions() int { return l.engine.MostActions() }
+
 // Next is when the engine is to work again.
 func (l *Local) Next() time.Time { return l.next }
 

@@ -64,6 +64,10 @@ type Bridge struct {
 	// Refine: the engine in this program honours the level of a step that refines. The
 	// site gives no such steps to a bridge without it.
 	Refine bool `json:"refine,omitempty"`
+	// Actions is the most jobs the engine in this program collects and starts after one look
+	// at the modules. It goes out only to a site that has said it takes it, and only if the
+	// engine runs here; without it the site counts with 1.
+	Actions int `json:"actions,omitempty"`
 }
 
 // Ship is all that is told about the ship: no position and no ids.
@@ -108,6 +112,8 @@ type Reply struct {
 	Only bool `json:"only"`
 	// Refine: the site takes Bridge.Refine.
 	Refine bool `json:"refine"`
+	// Actions: the site takes Bridge.Actions.
+	Actions bool `json:"actions"`
 	// Production is what the pilot has set on the site, or nil if the site did
 	// not say or said it in a form that is not understood.
 	Production *Production `json:"-"`
