@@ -66,7 +66,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "log":
 		err = showLog(rest, stdout, stderr)
 	case "version":
-		fmt.Fprintln(stdout, version.Version)
+		fmt.Fprintln(stdout, version.String())
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n%s", command, usage)
 		return 1

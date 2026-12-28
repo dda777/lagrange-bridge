@@ -427,7 +427,43 @@ The binary lands in `$(go env GOPATH)/bin`. Or build from a clone:
     cd lagrange-bridge
     go build ./cmd/lagrange-bridge
 
-Then tell the program where `ghostprotocol` is, in `LAGRANGE_GP`.
+Either way, next tell the program where `ghostprotocol` is, in `LAGRANGE_GP`.
+
+### Downloads and how to check them
+
+There is no release yet. Once there is one, its page on GitHub has three files:
+`lagrange-bridge-linux-amd64`, `lagrange-bridge-windows-amd64.exe` and `SHA256SUMS`.
+Download the program for your system and `SHA256SUMS` into one folder and compare
+before you run anything.
+
+On Linux:
+
+    sha256sum --check --ignore-missing SHA256SUMS
+    chmod +x lagrange-bridge-linux-amd64
+
+The first command has to print the name of the file with OK, or that word in the
+language of your system.
+
+On Windows, in PowerShell:
+
+    Get-FileHash .\lagrange-bridge-windows-amd64.exe -Algorithm SHA256
+    Get-Content .\SHA256SUMS
+
+The hash has to be the one in the line with `windows` in it. PowerShell prints capital
+letters and the file has small ones, that makes no difference.
+
+If the sums differ, delete the file and download it again. If they still differ, do not
+run it, and open an issue.
+
+The sum shows that the file is the one from the release page. It does not show that
+the file was made from this source. For that you can build it yourself and
+compare. `go version lagrange-bridge-linux-amd64` tells which Go it was built with; with
+the same one, in a clone at the tag of the release:
+
+    scripts/build-release.sh
+
+It writes the same three files to `build/release`, and the sums have to match.
+`lagrange-bridge version` prints the version, the commit and the date of the commit.
 
 ### Linux (Wine or Proton)
 
@@ -512,7 +548,8 @@ The unit restarts the bridge after 10 seconds, except on exit codes 2 and 3:
   that let the bridge produce, whether it may pick things up, what the engine does, what the site says waits
   for you and the engine's last decision.
 - `lagrange-bridge log [-n 50]` prints the latest lines of the journal.
-- `lagrange-bridge version` prints the version (`dev` for a build from source).
+- `lagrange-bridge version` prints the version, and for a release the commit it was
+  built from with its date. A build from source says `dev`.
 
 The config folder is `~/.config/lagrange-bridge` on Linux and
 `%AppData%\lagrange-bridge` on Windows. `LAGRANGE_BRIDGE_HOME` overrides it. In
@@ -684,6 +721,7 @@ the peak. Your numbers will differ.
     go build ./cmd/lagrange-engine
     go vet ./...
     go test ./...
+    scripts/build-release.sh    # what a release has, see Downloads
 
 The simulation of the engine runs a small part of its cases by default. All of
 them take half a minute or more:
