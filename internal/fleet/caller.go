@@ -212,6 +212,6 @@ func backoff(first, most time.Duration, failures int) time.Duration {
 }
 
 // engineConfig: a call without an outcome may still run for unconfirmedFor.
-func engineConfig(persist func(engine.State) error) engine.Config {
-	return engine.Config{HoldFor: unconfirmedFor, MaxChecksPerTick: engine.DefaultMaxChecksPerTick, Persist: persist}
+func (f *Fleet) engineConfig(persist func(engine.State) error) engine.Config {
+	return engine.Config{HoldFor: unconfirmedFor, MaxChecksPerTick: engine.DefaultMaxChecksPerTick, ActionsPerTick: f.ActionsPerTick, ActionPause: f.ActionPause, Persist: persist}
 }

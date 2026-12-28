@@ -96,13 +96,14 @@ type Local struct {
 	caller *Caller
 	clock  wallclock.Clock
 	next   time.Time
+	acted  time.Time // Caller.Acted after the last Tick
 }
 
 // NewLocal builds the engine around caller. saved is the state of the last run
-// and save stores the next ones.
-func NewLocal(caller *Caller, planner *Planner, feed *Feed, saved engine.State, save func(engine.State) error) *Local {
+// and config.Persist stores the next ones.
+func NewLocal(caller *Caller, planner *Planner, feed *Feed, saved engine.State, config engine.Config) *Local {
 	// HoldFor stays 0: a call has ended when gp returns.
-	return newLocal(caller, planner, feed, saved, engine.Config{Persist: save}, caller.Gate.Control)
+	return newLocal(caller, planner, feed, saved, config, caller.Gate.Control)
 }
 
 // NewServer builds the engine of the site, whose calls a bridge executes. config
@@ -136,7 +137,8 @@ func newLocal(caller *Caller, planner *Planner, feed *Feed, saved engine.State, 
 	return l
 }
 
-// Tick lets the engine work once. It returns the engine's reading of the
+// Tick lets the engine work once: it does at most one action, and Next says when the one
+// after it is due. It returns the engine's reading of the
 // industry, or nil if it made none, and whether some call brought no answer.
 func (l *Local) Tick(ctx context.Context) (reading *Reading, silent bool) {
 	// The link is read before anything is decided, so that a keyring that keeps
@@ -144,9 +146,24 @@ func (l *Local) Tick(ctx context.Context) (reading *Reading, silent bool) {
 	l.gate.fresh()
 	l.gate.CheckLink(0)
 	l.caller.begin()
+	if l.caller.Acted() != l.acted { // The pilot has collected something meanwhile.
+		l.engine.EndRound()
+	}
 	// Its error says no more than the reading does.
 	_, _ = l.engine.Tick(ctx)
+	l.acted = l.caller.Acted()
 	now := l.clock.Now()
+	if l.engine.Eager() {
+		// More is to be done: the caller has its turn in between.
+		l.next = now
+		if at := l.engine.NotBefore(); at.After(now) {
+			l.next = at
+		}
+		if latest := now.Add(engine.Tick); l.next.After(latest) {
+			l.next = latest // Somebody has put off all actions.
+		}
+		return l.caller.reading, l.caller.silent
+	}
 	wait := engine.Tick
 	if l.gate.verdict().state == engine.StatePaused {
 		wait = pausedTick

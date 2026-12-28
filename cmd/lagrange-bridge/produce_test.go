@@ -281,12 +281,18 @@ func TestRunSaysWhyItDoesNotProduce(t *testing.T) {
 func TestRunFlags(t *testing.T) {
 	environment(t, approving)
 	for args, want := range map[string]string{
-		"--engine local":                    "need --produce",
-		"--only 7":                          "need --produce",
-		"--produce --engine both":           "server or local",
-		"--produce --only x":                "--only takes module ids",
-		"--produce --only ":                 "at least one",
-		"--produce --engine local --only 7": "not linked",
+		"--engine local":                                 "need --produce",
+		"--only 7":                                       "need --produce",
+		"--produce --engine both":                        "server or local",
+		"--produce --only x":                             "--only takes module ids",
+		"--produce --only ":                              "at least one",
+		"--produce --engine local --only 7":              "not linked",
+		"--produce --actions-per-tick 1":                 "need --produce --engine local",
+		"--action-pause 2s":                              "need --produce --engine local",
+		"--produce --engine local --actions-per-tick 17": "from 0 to 16",
+		"--produce --engine local --actions-per-tick -1": "from 0 to 16",
+		"--produce --engine local --action-pause 0s":     "from 200ms",
+		"--produce --engine local --actions-per-tick 1 --action-pause 3s": "not linked",
 	} {
 		if code, _, errOut := cli(t, append([]string{"run"}, strings.Split(args, " ")...)...); code == 0 || !strings.Contains(errOut, want) {
 			t.Errorf("%s: %d %s", args, code, errOut)

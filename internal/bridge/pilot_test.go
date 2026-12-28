@@ -377,3 +377,50 @@ func TestTheSpaceGoesOnlyToASiteThatTakesIt(t *testing.T) {
 		t.Errorf("no cargo any more: %+v", s)
 	}
 }
+
+// Between two actions of the engine the pilot collects a job by a click: the engine looks at
+// the game again before its next action. A snapshot has its turn there as well.
+func TestAClickBetweenTwoActionsMakesTheEngineReadAgain(t *testing.T) {
+	r := newProdRig(t, "local", func(r *prodRig) {
+		r.factory.takes = second
+		r.factory.modules = append(r.factory.modules, "700000000004")
+		r.site.plan = planFor(r.factory.modules, true, 0)
+	})
+	for r.factory.count("start_job") == 0 {
+		r.loop.work(t.Context())
+		if r.factory.count("start_job") == 0 {
+			if r.clock.advance(100 * time.Millisecond); !r.clock.Now().Before(r.loop.nextTick) {
+				r.tick()
+			}
+		}
+	}
+	if !r.loop.Produce.Engine.Next().Before(r.clock.Now().Add(2 * second)) {
+		t.Fatal("the engine has nothing more to do")
+	}
+	r.clock.advance(second)
+	r.byPilot(pilot, "collect_output", fmt.Sprintf(`{"module_id":%s}`, printerB))
+	from := len(r.factory.calls)
+	r.loop.work(t.Context())
+	if got := r.factory.calls[from:]; len(got) == 0 || got[0] != "list_industry" {
+		t.Errorf("%q", got)
+	}
+}
+
+// The pilot presses Pause while the engine starts the first of three jobs: the site asks for a
+// snapshot, and the next action waits for the answer to it, which says paused.
+func TestAPauseBetweenTwoActionsHolds(t *testing.T) {
+	r := newProdRig(t, "local", func(r *prodRig) {
+		r.factory.modules = append(r.factory.modules, "700000000004")
+		r.site.plan = planFor(r.factory.modules, true, 0)
+	})
+	r.factory.hold = func(command string) {
+		if command == "start_job" {
+			r.site.set(func(p *site.Production) { p.State = site.StatePaused })
+			r.loop.polls.Add(1)
+		}
+	}
+	r.pass(5 * time.Minute)
+	if n := r.factory.count("start_job"); n != 1 {
+		t.Errorf("%d starts", n)
+	}
+}

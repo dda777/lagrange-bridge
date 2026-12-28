@@ -24,7 +24,7 @@ import (
 const usage = `usage:
   lagrange-bridge pair [--produce] [--loot]
   lagrange-bridge link [--name <name>] [--produce] [--loot] [--force]
-  lagrange-bridge run [--produce [--engine server|local] [--only <module id>,...]] [--loot]
+  lagrange-bridge run [--produce [--engine server|local] [--only <module id>,...] [--actions-per-tick <n>] [--action-pause <time>]] [--loot]
   lagrange-bridge status
   lagrange-bridge log [-n <lines>]
   lagrange-bridge version

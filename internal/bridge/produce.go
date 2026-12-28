@@ -16,10 +16,14 @@ import (
 // Load on the game with the engine in the bridge, a minute: 9 to 12 list_industry
 // by the engine, which the snapshots use too, one list_cargo and one
 // get_ship_state for the snapshot, more after a job has changed, and what the
-// work takes: up to 4 actions 15 s apart, each after a `control status`, a
-// list_recipes per recipe whose input changed, and a list_cargo per plan.
-// TestLocalEngineCallBudget measures it, from 11 calls a minute with two long jobs
-// to 44 with 60 recipes that wait; the README has the table.
+// work takes: actions at least a second apart, each after a `control status`, a
+// list_recipes per recipe whose input changed, one more list_industry for a few of
+// them, and a list_cargo per plan. TestLocalEngineCallBudget measures it if a call takes
+// no time, from 11 calls a minute with two long jobs to 57 with twelve modules and short
+// ones; the README has the table. With the times of the live game it is about 33.
+//
+// The engine returns after each action, so the calls of the site, the pilot's clicks and
+// the snapshots have their turn between any two.
 
 // engineReadingFor is how long the engine's reading stands for the bridge's own.
 const engineReadingFor = 20 * time.Second

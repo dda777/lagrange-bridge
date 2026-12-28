@@ -12,6 +12,7 @@ import (
 
 	"github.com/dda777/lagrange-bridge/internal/auth"
 	"github.com/dda777/lagrange-bridge/internal/bridge"
+	"github.com/dda777/lagrange-bridge/internal/engine"
 	"github.com/dda777/lagrange-bridge/internal/gp"
 	"github.com/dda777/lagrange-bridge/internal/journal"
 	"github.com/dda777/lagrange-bridge/internal/produce"
@@ -23,24 +24,32 @@ import (
 // Replaced by tests.
 var clock wallclock.Clock = wallclock.System{}
 
+// minPause is the shortest --action-pause: the client freezes for a moment on each action.
+const minPause = 200 * time.Millisecond
+
 // runOptions is what the pilot allows this run to do in the game.
 type runOptions struct {
 	produce bool
 	loot    bool
 	engine  string
 	only    []string
+	// actionsPerTick and actionPause: see engine.Config.
+	actionsPerTick int
+	actionPause    time.Duration
 }
 
 func runFlags(args []string, stderr io.Writer) (runOptions, error) {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	produceOn := flags.Bool("produce", false, "allow starting and collecting production jobs in the game")
 	lootOn := flags.Bool("loot", false, "read what lies near the ship and pick up what the pilot clicks on the site")
-	engine := flags.String("engine", site.ModeServer, "where the engine runs: server (on the site) or local (in this bridge)")
+	where := flags.String("engine", site.ModeServer, "where the engine runs: server (on the site) or local (in this bridge)")
 	only := flags.String("only", "", "act only in these modules: ids separated by commas")
+	perTick := flags.Int("actions-per-tick", 0, "with --engine local: how many jobs to collect and start after one look at the modules; 0 is up to two in each module, 1 is one, 15 s apart")
+	pause := flags.Duration("action-pause", engine.DefaultActionPause, "with --engine local: the least time between two of them")
 	if err := noArgs(flags, args, stderr); err != nil {
 		return runOptions{}, err
 	}
-	o := runOptions{produce: *produceOn, loot: *lootOn, engine: *engine}
+	o := runOptions{produce: *produceOn, loot: *lootOn, engine: *where, actionsPerTick: *perTick, actionPause: *pause}
 	if o.engine != site.ModeServer && o.engine != site.ModeLocal {
 		return o, fmt.Errorf("--engine is server or local, not %q", o.engine)
 	}
@@ -50,6 +59,15 @@ func runFlags(args []string, stderr io.Writer) (runOptions, error) {
 	}
 	given := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if (given["actions-per-tick"] || given["action-pause"]) && (!o.produce || o.engine != site.ModeLocal) {
+		return o, errors.New("--actions-per-tick and --action-pause need --produce --engine local")
+	}
+	if o.actionsPerTick < 0 || o.actionsPerTick > engine.MaxActionsPerTick {
+		return o, fmt.Errorf("--actions-per-tick is a number from 0 to %d", engine.MaxActionsPerTick)
+	}
+	if o.actionPause < minPause || o.actionPause > engine.TAct {
+		return o, fmt.Errorf("--action-pause is a time from %v to %v", minPause, engine.TAct)
+	}
 	if !o.produce && (given["engine"] || given["only"]) {
 		return o, errors.New("--engine and --only need --produce")
 	}
@@ -105,7 +123,7 @@ func setUpProduction(loop *bridge.Loop, o runOptions, dir string, exec gp.Exec, 
 		gate.Broken, gate.Detail = produce.BrokenText, err.Error()
 		return nil
 	}
-	loop.Produce.Engine = produce.NewLocal(caller, planner, feed, saved, state.Save)
+	loop.Produce.Engine = produce.NewLocal(caller, planner, feed, saved, engine.Config{Persist: state.Save, ActionsPerTick: o.actionsPerTick, ActionPause: o.actionPause})
 	return nil
 }
 
