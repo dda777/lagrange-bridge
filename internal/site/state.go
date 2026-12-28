@@ -83,6 +83,8 @@ type Reply struct {
 	NeedCargo bool `json:"needCargo"`
 	// CargoSpace: the site takes the room in the cargo along with its totals.
 	CargoSpace bool `json:"cargoSpace"`
+	// CargoContainers: the site takes the room in each container as well.
+	CargoContainers bool `json:"cargoContainers"`
 	// Nearby: the site takes Snapshot.Nearby and Bridge.Loot; NeedNearby asks for
 	// the list in the next snapshot.
 	Nearby     bool `json:"nearby"`

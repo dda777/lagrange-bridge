@@ -18,6 +18,8 @@ const (
 	maxCargoRows = 2000
 	maxTypeName  = 64
 	maxUnit      = 16
+	// maxContainers is how many containers are listed by their size.
+	maxContainers = 32
 	// maxTypeID is the largest whole number the site can hold exactly.
 	maxTypeID = 1<<53 - 1
 )
@@ -116,12 +118,23 @@ type cargoSpace struct {
 	Used     float64 `json:"used"`
 	Free     float64 `json:"free"`
 	Largest  float64 `json:"largest"`
+	// Containers holds the largest containers first. One unit of an item cannot
+	// be split between two of them.
+	Containers []containerSpace `json:"containers,omitempty"`
+}
+
+// containerSpace is all that is told about one container: no name, no id and
+// nothing of what is in it.
+type containerSpace struct {
+	Capacity float64 `json:"capacity"`
+	Free     float64 `json:"free"`
 }
 
 // withSpace adds the room in the cargo to totals, which aggregateCargo made of the
-// same reply. Containers for one kind of item only do not count. If any other
-// cannot be read, the totals stay as they are: half a number would mislead.
-func withSpace(totals, raw []byte) []byte {
+// same reply: spaced has the sums, listed each container too. Containers for one
+// kind of item only do not count. If any other cannot be read, the totals stay as
+// they are: half a number would mislead.
+func withSpace(totals, raw []byte) (spaced, listed []byte) {
 	var reply struct {
 		Containers []struct {
 			Capacity, Used, Free *float64
@@ -129,28 +142,39 @@ func withSpace(totals, raw []byte) []byte {
 		}
 	}
 	if json.Unmarshal(raw, &reply) != nil {
-		return totals
+		return totals, totals
 	}
 	var s cargoSpace
-	count := 0
+	var containers []containerSpace
 	for _, c := range reply.Containers {
 		if c.Dedicated != nil && *c.Dedicated {
 			continue
 		}
 		if c.Dedicated == nil || c.Capacity == nil || c.Used == nil || c.Free == nil || min(*c.Capacity, *c.Used, *c.Free) < 0 {
-			return totals
+			return totals, totals
 		}
-		count++
+		containers = append(containers, containerSpace{liters(*c.Capacity), liters(*c.Free)})
 		s.Capacity, s.Used, s.Free = s.Capacity+*c.Capacity, s.Used+*c.Used, s.Free+*c.Free
 		s.Largest = max(s.Largest, *c.Free)
 	}
-	if count == 0 {
-		return totals
+	if len(containers) == 0 {
+		return totals, totals
 	}
 	// In whole litres: the order of the containers must not show in the sum.
 	for _, v := range []*float64{&s.Capacity, &s.Used, &s.Free, &s.Largest} {
-		*v = math.Round(*v*1000) / 1000
+		*v = liters(*v)
 	}
+	spaced = addSpace(totals, s)
+	slices.SortFunc(containers, func(a, b containerSpace) int {
+		return cmp.Or(cmp.Compare(b.Capacity, a.Capacity), cmp.Compare(b.Free, a.Free))
+	})
+	s.Containers = containers[:min(len(containers), maxContainers)]
+	return spaced, addSpace(totals, s)
+}
+
+func liters(v float64) float64 { return math.Round(v*1000) / 1000 }
+
+func addSpace(totals []byte, s cargoSpace) []byte {
 	var cargo struct {
 		Items json.RawMessage `json:"items"`
 		Space cargoSpace      `json:"space"`
