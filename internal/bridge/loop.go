@@ -142,10 +142,13 @@ type Loop struct {
 	// has said that it takes that: an older one refuses the whole snapshot.
 	cargoSpaced []byte
 	takesSpace  bool
-	takesOnly   bool // the site takes the ids of --only
-	cargoAt     *int64
-	cargoRead   time.Time
-	ship        *site.Ship
+	// cargoListed has each container as well, for a site that takes them.
+	cargoListed     []byte
+	takesContainers bool
+	takesOnly       bool // the site takes the ids of --only
+	cargoAt         *int64
+	cargoRead       time.Time
+	ship            *site.Ship
 	// cargoRefused is the size of the cargo in a snapshot the site found too
 	// large, or 0.
 	cargoRefused int

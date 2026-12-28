@@ -330,8 +330,11 @@ A snapshot of your production holds:
   The bridge adds up the stacks of one type across containers;
 - how much room the cargo has, in m³: the capacity, the used and the free room of
   all containers together (those for one kind of item only are left out), and
-  the free room of the emptiest one. It goes out only to a site that says it
-  takes it;
+  the free room of the emptiest one. To a site that says it takes them it also
+  sends the capacity and the free room of each of those containers (at most 32,
+  the largest first), without names, ids or contents: one unit of a product
+  cannot be split between containers. A site gets the sums or the list only if
+  it says it takes them;
 - events: a job started, ready, collected, paused or resumed, a module went
   offline, the game opened or closed, a server shutdown. They carry at most a
   module name, a recipe name with its number and a number of runs, or the time of the shutdown
@@ -385,7 +388,7 @@ Folders, your user name and your hostname are not sent.
 
 Never sent by the bridge on its own: the ship's position, its solar system, its
 ids, the local journal. Without `--produce` nothing but the totals of `list_cargo`
-and the room in the cargo is sent: no item ids, no container ids or names, no
+and the room in the cargo, in all and per container, is sent: no item ids, no container ids or names, no
 volumes of single stacks. The code that makes them is
 [internal/bridge/cargo.go](internal/bridge/cargo.go).
 

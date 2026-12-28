@@ -251,17 +251,89 @@ func TestSpaceOfTheCargo(t *testing.T) {
 		return fmt.Sprintf(`{"container_id":730000000001,"name":"My secret","capacity":%s,"used":%s,"free":%s,"dedicated":%s}`, capacity, used, free, dedicated)
 	}
 	for name, c := range map[string]struct{ containers, want string }{
-		"one":           {bin("10", "4", "6", "false"), `{"items":[],"space":{"capacity":10,"used":4,"free":6,"largest":6}}`},
-		"several":       {bin("349.8", "342.47", "7.33", "false") + "," + bin("349.8", "151.82", "197.98", "false"), `{"items":[],"space":{"capacity":699.6,"used":494.29,"free":205.31,"largest":197.98}}`},
-		"dedicated":     {bin("10", "4", "6", "false") + "," + bin("100", "0", "100", "true"), `{"items":[],"space":{"capacity":10,"used":4,"free":6,"largest":6}}`},
-		"none":          {"", totals},
-		"no number":     {bin("10", "4", "6", "false") + "," + bin("10", "4", "null", "false"), totals},
-		"a text":        {bin("10", "4", `"6"`, "false"), totals},
-		"below zero":    {bin("10", "14", "-4", "false"), totals},
+		"one":       {bin("10", "4", "6", "false"), `{"items":[],"space":{"capacity":10,"used":4,"free":6,"largest":6}}`},
+		"several":   {bin("349.8", "342.47", "7.33", "false") + "," + bin("349.8", "151.82", "197.98", "false"), `{"items":[],"space":{"capacity":699.6,"used":494.29,"free":205.31,"largest":197.98}}`},
+		"dedicated": {bin("10", "4", "6", "false") + "," + bin("100", "0", "100", "true"), `{"items":[],"space":{"capacity":10,"used":4,"free":6,"largest":6}}`},
+		"none":      {"", totals},
+		"no number": {bin("10", "4", "6", "false") + "," + bin("10", "4", "null", "false"), totals},
+		"a text":    {bin("10", "4", `"6"`, "false"), totals},
+		// The game gives a free room below zero for a container filled past its room.
+		"overfilled":    {bin("10", "14", "-4", "false") + "," + bin("10", "4", "6", "false"), `{"items":[],"space":{"capacity":20,"used":18,"free":6,"largest":6}}`},
+		"used below 0":  {bin("10", "-1", "4", "false"), totals},
 		"for what kind": {bin("10", "4", "6", "null"), totals},
 	} {
-		if got := string(withSpace([]byte(totals), []byte(`{"items":[],"containers":[`+c.containers+`]}`))); got != c.want {
+		spaced, listed := withSpace([]byte(totals), []byte(`{"items":[],"containers":[`+c.containers+`]}`))
+		if got := string(spaced); got != c.want {
 			t.Errorf("%s: %s", name, got)
+		}
+		if strings.Contains(string(listed), "My secret") || strings.Contains(string(listed), "730000000001") {
+			t.Errorf("%s: %s", name, listed)
+		}
+	}
+}
+
+// One unit of an item cannot be split between containers: the site has to know
+// the size and the free room of each, and nothing else about it.
+func TestEachContainerIsListedByItsTwoNumbers(t *testing.T) {
+	bin := func(capacity, free float64, dedicated bool) string {
+		return fmt.Sprintf(`{"container_id":730000000001,"name":"Zz Hold","capacity":%v,"used":%v,"free":%v,"dedicated":%t}`, capacity, capacity-free, free, dedicated)
+	}
+	listed := func(containers ...string) string {
+		_, got := withSpace([]byte(`{"items":[]}`), []byte(`{"items":[],"containers":[`+strings.Join(containers, ",")+`]}`))
+		return string(got)
+	}
+	got := listed(bin(67, 1.0004, false), bin(349.8, 7.33, false), bin(900, 900, true), bin(349.8, 311.8, false), bin(67, 67, false))
+	want := `{"items":[],"space":{"capacity":833.6,"used":446.47,"free":387.13,"largest":311.8,` +
+		`"containers":[{"capacity":349.8,"free":311.8},{"capacity":349.8,"free":7.33},{"capacity":67,"free":67},{"capacity":67,"free":1}]}}`
+	if got != want {
+		t.Errorf("%s", got)
+	}
+	var many []string
+	for i := range maxContainers + 3 {
+		many = append(many, bin(float64(10+i), 1, false))
+	}
+	var cargo struct{ Space cargoSpace }
+	if err := json.Unmarshal([]byte(listed(many...)), &cargo); err != nil {
+		t.Fatal(err)
+	}
+	if c := cargo.Space.Containers; len(c) != maxContainers || c[0].Capacity != float64(10+maxContainers+2) {
+		t.Errorf("%+v", c)
+	}
+}
+
+// A site that does not know the field would refuse the whole snapshot.
+func TestTheContainersGoOnlyToASiteThatTakesThem(t *testing.T) {
+	h := newHarness(t)
+	h.game.replies["list_cargo"] = `{"items":[],"containers":[` +
+		`{"container_id":730000000001,"name":"Zz Hold","capacity":349.8,"used":38,"free":311.8,"dedicated":false},` +
+		`{"container_id":730000000002,"name":"Zz Spare","capacity":67,"used":60,"free":7,"dedicated":false}]}`
+	h.site.takesSpace = true
+	h.tick()
+	for range 3 {
+		h.wait()
+	}
+	if s := h.site.last(t); strings.Contains(string(s.Cargo), "containers") {
+		t.Fatalf("%s", s.Cargo)
+	}
+	h.site.takesContainers = true
+	for range 2 {
+		h.wait()
+	}
+	h.loop.forgetCargo()
+	h.wait()
+	want := `{"items":[],"space":{"capacity":416.8,"used":98,"free":318.8,"largest":311.8,"containers":[{"capacity":349.8,"free":311.8},{"capacity":67,"free":7}]}}`
+	if s := h.site.last(t); string(s.Cargo) != want {
+		t.Fatalf("%s", s.Cargo)
+	}
+	for _, s := range h.site.posts {
+		body, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{"Zz", "730000000001", "730000000002", "container_id", "dedicated"} {
+			if strings.Contains(string(body), secret) {
+				t.Errorf("%q is sent: %s", secret, body)
+			}
 		}
 	}
 }

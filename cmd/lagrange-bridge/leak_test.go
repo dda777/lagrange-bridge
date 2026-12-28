@@ -89,7 +89,7 @@ func TestNothingAboutThisComputerIsSent(t *testing.T) {
 					// Good for so short a time that run asks for the next ones.
 					io.WriteString(w, `{"access_token":"lgo_a","refresh_token":"lgor_a","token_type":"Bearer","expires_in":61,"scope":"bridge:read bridge:produce"}`)
 				case r.URL.Path == "/bridge/state":
-					fmt.Fprintf(w, `{"ok":true,"pollMs":15000,"production":{"state":"running","mode":%q,"excluded":[],"resume":0,"goal":"17","holdStartsMs":0}}`, mode)
+					fmt.Fprintf(w, `{"ok":true,"pollMs":15000,"cargoSpace":true,"cargoContainers":true,"production":{"state":"running","mode":%q,"excluded":[],"resume":0,"goal":"17","holdStartsMs":0}}`, mode)
 					select {
 					case posted <- struct{}{}:
 					default:
@@ -166,6 +166,11 @@ func TestNothingAboutThisComputerIsSent(t *testing.T) {
 						if len(secret) > 3 && (strings.Contains(request, secret) || strings.Contains(request, strings.Trim(string(quoted), `"`))) {
 							t.Errorf("%s tells %q: %.600s", path, secret, request)
 						}
+					}
+					// A pilot names his containers. Only a request for a plan carries
+					// list_cargo as the game gave it, see the README.
+					if path != "/bridge/plan" && strings.Contains(request, "Cargo Bin") {
+						t.Errorf("%s tells a container name: %.600s", path, request)
 					}
 				}
 			}
