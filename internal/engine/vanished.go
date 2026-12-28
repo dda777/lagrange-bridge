@@ -107,7 +107,7 @@ func (e *Engine) capForeign() {
 
 // takes returns how long a job runs, or 0 if list_recipes has not said.
 func (e *Engine) takes(m module, recipeID string, runs int) time.Duration {
-	c := e.checks[checkKey{m.Name, recipeID}]
+	c := e.lastAnswer(m, recipeID)
 	return max(0, time.Duration(float64(runs)*c.runSeconds*float64(time.Second)))
 }
 
@@ -121,7 +121,7 @@ type product struct {
 // usual is what the recipe of a job makes, if list_recipes has said so.
 func (e *Engine) usual(m module, job observe.Job) []product {
 	makes := []product{}
-	for _, o := range e.checks[checkKey{m.Name, job.RecipeID}].outputs {
+	for _, o := range e.lastAnswer(m, job.RecipeID).outputs {
 		if len(o.TypeID) > 0 {
 			makes = append(makes, product{o.PerRun * float64(job.Runs), o.TypeID, o.Name})
 		}

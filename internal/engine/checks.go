@@ -47,6 +47,48 @@ func (e *Engine) grantChecks(modules []module, now time.Time) {
 	}
 }
 
+// keyOf is the key of the checks of a recipe in m.
+func (e *Engine) keyOf(m module, recipeID string) checkKey {
+	if e.batches() {
+		return checkKey{m.ID, recipeID}
+	}
+	return checkKey{m.Name, recipeID}
+}
+
+// answer returns what is known of the input of s: the answer for m, or, if that does not hold
+// any more, one that holds for another module of the same name. Those run the same recipes
+// from the same cargo, so the game would say the same again.
+func (e *Engine) answer(m module, s *step, now time.Time) (c check, ok bool) {
+	c, ok = e.checks[e.keyOf(m, s.RecipeID)]
+	if ok && e.valid(c, s, now) {
+		return c, true
+	}
+	if other, found := e.sameName(m, s.RecipeID, func(c check) bool { return e.valid(c, s, now) }); found {
+		return other, true
+	}
+	return c, ok
+}
+
+// lastAnswer is for what does not change with the cargo: the time of a run and its outputs.
+func (e *Engine) lastAnswer(m module, recipeID string) check {
+	if c, ok := e.checks[e.keyOf(m, recipeID)]; ok {
+		return c
+	}
+	c, _ := e.sameName(m, recipeID, func(check) bool { return true })
+	return c
+}
+
+// sameName returns the latest answer for a module of the name of m that fits.
+func (e *Engine) sameName(m module, recipeID string, fits func(check) bool) (best check, found bool) {
+	var from string
+	for key, c := range e.checks {
+		if key.recipeID == recipeID && c.name == m.Name && fits(c) && (!found || c.at.After(best.at) || c.at.Equal(best.at) && key.module < from) {
+			best, from, found = c, key.module, true
+		}
+	}
+	return best, found
+}
+
 // dueChecks lists the checks that the steps for the modules wait for, those that were
 // asked for longest ago first.
 func (e *Engine) dueChecks(modules []module, now time.Time) (due []checkKey) {
@@ -58,8 +100,8 @@ func (e *Engine) dueChecks(modules []module, now time.Time) (due []checkKey) {
 		if budget, ok := e.budget[s.RecipeID]; !ok || budget <= e.started[s.RecipeID] {
 			continue
 		}
-		key := checkKey{modules[i].Name, s.RecipeID}
-		if c, ok := e.checks[key]; (!ok || !e.valid(c, s, now)) && !slices.Contains(due, key) {
+		key := e.keyOf(modules[i], s.RecipeID)
+		if c, ok := e.answer(modules[i], s, now); (!ok || !e.valid(c, s, now)) && !slices.Contains(due, key) {
 			due = append(due, key)
 		}
 	}

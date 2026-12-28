@@ -130,8 +130,12 @@ func TestOldCheckStartsNothing(t *testing.T) {
 	r.Config.MaxChecksPerTick = 1
 	r.once()
 	r.acted = r.clock.now // The check is made, and the start has to wait.
-	r.checks[checkKey{"Printer", "100"}] = check{at: r.clock.now.Add(-time.Hour), covered: 9, maxRuns: 9}
-	r.checksAsked[checkKey{"Printer", "100"}] = r.clock.now
+	key := checkKey{"1", "100"}
+	if oneAction() {
+		key.module = "Printer"
+	}
+	r.checks[key] = check{name: "Printer", at: r.clock.now.Add(-time.Hour), covered: 9, maxRuns: 9}
+	r.checksAsked[key] = r.clock.now
 	r.next(TAct)
 	r.wantCalls("list_recipes", 1)
 	r.wantCalls("start_job", 0)

@@ -194,10 +194,10 @@ func TestAStepWithAnotherInputIsNotAskedForAgain(t *testing.T) {
 		{Step: Step{ModuleID: "2", RecipeID: "9", Runs: 5, Name: "x"}, left: 5}, {Step: Step{ModuleID: "2", RecipeID: "8", Runs: 5, Name: "y"}, left: 5}}
 	r.round()
 	r.wantDone("read ask1 ask1 start1 ask2 start2")
-	if c, ok := r.checks[checkKey{"Printer", "8"}]; !ok || c.cargoVersion == r.cargoVersion {
+	if c, ok := r.checks[checkKey{"2", "8"}]; !ok || c.cargoVersion == r.cargoVersion {
 		t.Error("what a start took counts as there")
 	}
-	if c := r.checks[checkKey{"Printer", "9"}]; c.cargoVersion != r.cargoVersion {
+	if c := r.checks[checkKey{"1", "9"}]; c.cargoVersion != r.cargoVersion {
 		t.Error("an input that was not there is asked for again after a start")
 	}
 }
@@ -531,6 +531,50 @@ func TestThePlanWaitsForTheCargoToSettle(t *testing.T) {
 	if r.planner.calls != 2 || !r.Eager() {
 		t.Errorf("%d plans", r.planner.calls)
 	}
+}
+
+// Two modules of one name, both free, with work for both: a job of the same ore. The second
+// used to wait for its turn behind all other checks, since the first had just asked.
+func TestTwoModulesOfOneNameAreBothStarted(t *testing.T) {
+	r := shopOf(t, 3)
+	r.game.module("3").name = "Assembler"
+	r.budget["7"] = 1000
+	for i := range 12 { // The third has a lot that waits for input.
+		id := fmt.Sprint(100 + i)
+		r.game.recipes[id], r.budget[id] = recipe{maxRuns: 5, missing: "Ore"}, 9
+		r.steps = append(r.steps, &step{Step: Step{ModuleID: "3", RecipeID: id, Runs: 1, Name: "x"}, left: 1})
+	}
+	r.steps = slices.Delete(r.steps, 2, 3)
+	for _, s := range r.steps[:2] {
+		s.left = 500
+	}
+	for range 5 {
+		r.game.calls = nil
+		r.round()
+		started := map[string]bool{}
+		for _, c := range r.game.all("start_job") {
+			started[string(c.args["module_id"])] = true
+		}
+		if !started["1"] || !started["2"] {
+			t.Fatalf("started in %v: %s", started, r.done())
+		}
+		if n := len(r.game.all("list_recipes")); n > DefaultMaxChecksPerTick+2 {
+			t.Errorf("%d calls of list_recipes", n)
+		}
+		for _, m := range r.game.modules {
+			r.game.finish(m.id)
+		}
+		r.clock.now = r.clock.now.Add(Tick)
+	}
+}
+
+// If the answer for the first holds nothing for a start, the second does not ask again.
+func TestTwoModulesOfOneNameShareAnAnswerThatHolds(t *testing.T) {
+	r := shopOf(t, 2)
+	r.game.recipes["7"] = recipe{covered: 0, maxRuns: 50}
+	r.round()
+	r.wantDone("read ask1")
+	r.wantKind(WaitingInput, 2)
 }
 
 func TestAPlanWithNothingLeftForAFreeModuleIsRenewed(t *testing.T) {

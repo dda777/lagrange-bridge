@@ -53,7 +53,7 @@ type round struct {
 
 	planned bool              // checks is set
 	checks  int               // how many calls of list_recipes are left
-	asked   map[checkKey]bool // those in which there was input for a job
+	asked   map[checkKey]bool // by name of the module: those in which there was input for a job
 }
 
 // batches reports whether more than one action may follow from a reading.
@@ -339,14 +339,20 @@ func (e *Engine) grantRound(now time.Time) {
 	if !r.planned {
 		r.planned, r.checks = true, e.maxChecksPerTick()
 	}
+	names := map[string]string{}
+	for _, m := range free {
+		names[m.ID] = m.Name
+	}
+	kinds := map[checkKey]bool{} // One call does for all modules of a name.
 	grant := func(key checkKey) {
-		if len(e.granted) < r.checks {
-			e.granted[key] = true
+		kind := checkKey{names[key.module], key.recipeID}
+		if kinds[kind] || len(kinds) < r.checks {
+			kinds[kind], e.granted[key] = true, true
 		}
 	}
 	due := e.dueChecks(free, now)
 	for _, key := range due {
-		if r.asked[key] {
+		if r.asked[checkKey{names[key.module], key.recipeID}] {
 			grant(key)
 		}
 	}

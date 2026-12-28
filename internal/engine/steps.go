@@ -33,12 +33,14 @@ type memo struct {
 	unknown int       // times in a row the game did not know the listed module
 }
 
-// checkKey has the name of the module and not its id: modules of one name run
+// checkKey: with rounds each module has its own turn and its own answers, see keyOf and
+// answer. With one action in a tick, as of old, it has the name of the module and not its id: modules of one name run
 // the same recipes from the same cargo.
-type checkKey struct{ moduleName, recipeID string }
+type checkKey struct{ module, recipeID string }
 
 // check is what list_recipes said about the input of a recipe.
 type check struct {
+	name         string // of the module it was asked for
 	at           time.Time
 	cargoVersion int
 	covered      int
@@ -169,8 +171,7 @@ func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
 		if allowed < 1 {
 			continue
 		}
-		key := checkKey{m.Name, s.RecipeID}
-		if c, ok := e.checks[key]; !e.granted[key] && !(ok && e.valid(c, s, now)) {
+		if c, ok := e.answer(m, s, now); !e.granted[e.keyOf(m, s.RecipeID)] && !(ok && e.valid(c, s, now)) {
 			// Not its turn: it keeps waiting, or a start waits for a new answer.
 			if ok && c.covers(s) < 1 {
 				waiting = append(waiting, s)
@@ -246,8 +247,9 @@ func since(times map[string]time.Time, id string, now time.Time) time.Time {
 
 // check asks how many runs the cargo covers. ok is false if the game did not say.
 func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (check, bool) {
-	key := checkKey{m.Name, s.RecipeID}
-	if c, ok := e.checks[key]; ok && e.valid(c, s, now) {
+	key := e.keyOf(m, s.RecipeID)
+	if c, ok := e.answer(m, s, now); ok && e.valid(c, s, now) {
+		e.checks[key] = c
 		return c, true
 	}
 	e.checksAsked[key] = now
@@ -298,7 +300,7 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 		if string(recipe.ID) != s.RecipeID {
 			continue
 		}
-		c := check{at: now, cargoVersion: e.cargoVersion, covered: int(recipe.Covered), maxRuns: max(1, int(recipe.MaxRuns)), outputs: recipe.Outputs, runSeconds: recipe.Seconds}
+		c := check{name: m.Name, at: now, cargoVersion: e.cargoVersion, covered: int(recipe.Covered), maxRuns: max(1, int(recipe.MaxRuns)), outputs: recipe.Outputs, runSeconds: recipe.Seconds}
 		if len(recipe.Inputs) > 0 {
 			c.takes = map[string]bool{}
 		}
@@ -330,7 +332,7 @@ func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (c
 		}
 		e.checks[key] = c
 		if e.round != nil && c.covered > 0 {
-			e.round.asked[key] = true
+			e.round.asked[checkKey{m.Name, s.RecipeID}] = true
 		}
 		return c, true
 	}
@@ -355,7 +357,7 @@ func (e *Engine) namesStacks(m module, s *step) bool {
 	if len(s.ItemIDs) == 0 || e.noStacks[s.RecipeID] {
 		return false
 	}
-	takes := e.checks[checkKey{m.Name, s.RecipeID}].takes
+	takes := e.checks[e.keyOf(m, s.RecipeID)].takes
 	return takes == nil || !slices.ContainsFunc(s.ItemIDs, func(id string) bool { return !takes[id] })
 }
 
@@ -399,7 +401,7 @@ func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.T
 		s.left -= d.Runs
 		e.started[s.RecipeID] += d.Runs
 		e.planUsed = true
-		e.spend(checkKey{m.Name, s.RecipeID}, d.Runs)
+		e.spend(e.keyOf(m, s.RecipeID), d.Runs)
 		*known = memo{}
 		e.forget(m.ID)
 		e.failOthers(m.ID, e.now())

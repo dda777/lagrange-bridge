@@ -280,7 +280,7 @@ func jobsIn(industry json.RawMessage) (runs int, free []string) {
 // The tests run with the pace of the default. Those that are about the time between two
 // actions set the old one, a single action in a tick, and ENGINE_ONE_ACTION=1 sets it
 // for all of them.
-var oneAction = os.Getenv("ENGINE_ONE_ACTION") != ""
+func oneAction() bool { return os.Getenv("ENGINE_ONE_ACTION") != "" }
 
 // newRig has one free module "1" and recipe 7 with plenty of input. The first
 // stack_all is taken as done, so that it does not take the first action.
@@ -294,7 +294,7 @@ func newRig(t *testing.T, steps ...Step) *rig {
 		Emit:    func(d Decision) { r.feed = append(r.feed, d) },
 		Control: func() Control { return r.control }}
 	r.stacked = clock.now
-	if oneAction {
+	if oneAction() {
 		r.Config.ActionsPerTick = 1
 	}
 	return r

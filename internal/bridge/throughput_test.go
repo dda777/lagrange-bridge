@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,15 +11,19 @@ import (
 
 // shop is a factory whose modules differ, with the times calls take in the live game.
 type shop struct {
-	most map[string]int           // runs in a job, by recipe
-	run  map[string]time.Duration // the time of a run
+	names []string
+	most  map[string]int           // runs in a job, by recipe
+	run   map[string]time.Duration // the time of a run
 	// remote is what a call takes on top if the engine is on the site.
 	remote time.Duration
 }
 
+// Two of the modules have the same name, and the plan has work for both. The assembler and the
+// printer have steps that wait for input, too.
 var fiveModules = shop{
-	most: map[string]int{"12": 25, "13": 50, "20": 2, "30": 1},
-	run:  map[string]time.Duration{"12": 2400 * time.Millisecond, "13": 2400 * time.Millisecond, "20": 5 * second, "30": 45 * second},
+	names: []string{"Emergency Processor", "Emergency Processor", "Matter Processor", "Emergency Printer", "Emergency Assembler"},
+	most:  map[string]int{"12": 25, "13": 50, "20": 2, "30": 1},
+	run:   map[string]time.Duration{"12": 2400 * time.Millisecond, "13": 2400 * time.Millisecond, "20": 5 * second, "30": 45 * second},
 }
 
 const fivePlan = `{"goal":"1700000000000","printOrder":[
@@ -26,10 +31,14 @@ const fivePlan = `{"goal":"1700000000000","printOrder":[
 	{"module":"P #700000000003","item":"Ore","recipeId":12,"runs":2000},
 	{"module":"P #700000000004","item":"Ore","recipeId":13,"runs":4000},
 	{"module":"P #700000000005","item":"Plate","recipeId":20,"runs":1000},
-	{"module":"P #700000000006","item":"Frame","recipeId":30,"runs":1000}]}`
+	{"module":"P #700000000006","item":"Frame","recipeId":30,"runs":1000},
+	{"module":"P #700000000005","item":"A","recipeId":1001,"runs":3},{"module":"P #700000000005","item":"B","recipeId":1002,"runs":1},
+	{"module":"P #700000000006","item":"C","recipeId":1003,"runs":3},{"module":"P #700000000006","item":"D","recipeId":1004,"runs":1}]}`
 
 type shopResult struct {
 	collected, idle, calls, worst, actions int
+	recipes                                int           // calls of list_recipes
+	second                                 int           // jobs started in the second module of a name
 	longest                                time.Duration // between two snapshots
 }
 
@@ -79,6 +88,14 @@ func (s shop) work(t *testing.T, perTick int) (got shopResult) {
 		got.longest = max(got.longest, time.Duration(p.At-r.harness.site.posts[posts+i].At)*time.Millisecond)
 	}
 	got.idle = int((to.Sub(from)*time.Duration(len(r.factory.modules)) - busy).Seconds())
+	for i, command := range r.factory.calls {
+		if command == "list_recipes" {
+			got.recipes++
+		}
+		if command == "start_job" && strings.Contains(r.factory.args[len(r.factory.args)-len(r.factory.calls)+i], r.factory.modules[1]) {
+			got.second++
+		}
+	}
 	got.collected, got.calls, got.actions = r.factory.made, len(r.factory.calls), r.factory.actions()
 	return got
 }
@@ -99,6 +116,9 @@ func earlier(a, b time.Time) time.Time {
 
 // recipe is the answer to list_recipes: 12 and 13 take the same ore.
 func (s shop) recipe(id string) string {
+	if len(id) == 4 {
+		return fmt.Sprintf(`{"recipes":[{"recipe_id":%s,"name":"R%s","max_runs":5,"runs_covered":0,"run_seconds":9.0,"inputs_per_run":[{"name":"Rare","type_id":9,"per_run":1.0,"you_have":0,"stacks":[]}]}]}`, id, id)
+	}
 	ore := map[string]string{"12": "501", "13": "501"}[id]
 	if ore == "" {
 		ore = "5" + id
@@ -114,6 +134,9 @@ func TestFiveModulesWorkSideBySide(t *testing.T) {
 	t.Logf("rounds:               %+v", now)
 	if now.collected*10 < old.collected*18 || now.idle*10 > old.idle*7 {
 		t.Error("rounds are hardly faster")
+	}
+	if now.second < 5 {
+		t.Errorf("%d jobs in the second module of a name", now.second)
 	}
 	if now.worst > 60 {
 		t.Errorf("%d calls in a minute", now.worst)

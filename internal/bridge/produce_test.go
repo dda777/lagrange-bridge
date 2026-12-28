@@ -127,7 +127,11 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 				id, text = fmt.Sprint(f.ship, id[1:]), "null"
 				id = strings.ReplaceAll(id, " ", "")
 			}
-			modules = append(modules, fmt.Sprintf(`{"module_id":%s,"name":"Emergency Printer","kind":"printer","online":true,"job":%s}`, id, text))
+			name := "Emergency Printer"
+			if f.shop != nil {
+				name = f.shop.names[len(modules)]
+			}
+			modules = append(modules, fmt.Sprintf(`{"module_id":%s,"name":%q,"kind":"printer","online":true,"job":%s}`, id, name, text))
 		}
 		return `{"modules":[` + strings.Join(modules, ",") + `]}`
 	case "list_cargo":

@@ -117,7 +117,7 @@ func TestRefineLooksAgainBeforeItStarts(t *testing.T) {
 	r.game.recipes["7"] = recipe{covered: 7, maxRuns: 50}
 	r.acted = r.clock.now // Too early to act: only the plan is made.
 	r.tick()
-	r.checks[checkKey{"Printer", "7"}] = check{at: r.clock.now, cargoVersion: r.cargoVersion, covered: 7, maxRuns: 50, have: 70, perRun: 10}
+	r.checks[checkKey{"1", "7"}] = check{name: "Printer", at: r.clock.now, cargoVersion: r.cargoVersion, covered: 7, maxRuns: 50, have: 70, perRun: 10}
 	r.game.recipes["7"] = recipe{covered: 4, maxRuns: 50}
 	r.after(TAct)
 	if got := r.game.runs(); got != 1 {
