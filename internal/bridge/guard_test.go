@@ -199,7 +199,9 @@ waiting:
 			break waiting
 		case <-time.After(20 * time.Millisecond):
 			r.clock.advance(8 * second)
-			r.hello(c)
+			// A ping keeps the stream from going silent. Another hello would
+			// count the time passed once more and age the call below.
+			c.events <- site.ServerEvent{Name: site.Ping}
 		}
 	}
 	wait(t, entered, "start of the engine")

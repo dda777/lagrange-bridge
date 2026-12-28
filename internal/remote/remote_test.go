@@ -255,7 +255,9 @@ func TestRefusedCallsDoNotTouchTheGame(t *testing.T) {
 		"arguments of no form": {"list_industry", `[]`, nil},
 		"the switch is off":    {"start_job", start, func(r *rig) { r.Produce = false }},
 		"a layer is missing": {"start_job", start, func(r *rig) {
-			r.Allowed = func(context.Context, string) error { return errors.New("the site is paused") }
+			r.Allowed = func(context.Context, string, map[string]json.RawMessage) error {
+				return errors.New("the site is paused")
+			}
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

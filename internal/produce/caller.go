@@ -21,8 +21,8 @@ type Reading struct {
 	At    time.Time
 }
 
-// Caller is the way of every action to the game, of the engine here and of the
-// one on the site. It asks the gate before each of them.
+// Caller is the way of every action to the game: of the engine here, of the one on
+// the site and of the pilot's click there. It asks the gate before each of them.
 type Caller struct {
 	Game  gp.Caller
 	Gate  *Gate
@@ -45,7 +45,11 @@ func (c *Caller) Call(ctx context.Context, command string, args map[string]json.
 	}
 	class, _ := allow.ClassOf(command)
 	if class == allow.Produce {
-		if err := c.Gate.may(command, moduleOf(args)); err != nil {
+		may := c.Gate.may
+		if gp.ByPilot(ctx) {
+			may = c.Gate.mayPilot
+		}
+		if err := may(command, moduleOf(args)); err != nil {
 			return gp.Reply{}, err
 		}
 		if c.Writer != nil {

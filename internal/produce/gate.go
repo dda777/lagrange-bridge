@@ -7,6 +7,7 @@ package produce
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/dda777/lagrange-bridge/internal/allow"
 	"github.com/dda777/lagrange-bridge/internal/engine"
+	"github.com/dda777/lagrange-bridge/internal/gp"
 	"github.com/dda777/lagrange-bridge/internal/site"
 	"github.com/dda777/lagrange-bridge/internal/wallclock"
 )
@@ -280,10 +282,34 @@ func (g *Gate) may(command, moduleID string) error {
 	return nil
 }
 
+// mayPilot is may for a click of the pilot on the site. It needs this computer to
+// let the bridge act and the link to permit it. Where the engine runs, whether it
+// does and what it was told to leave alone say nothing about what the pilot does
+// himself. A click may collect and nothing else.
+func (g *Gate) mayPilot(command, moduleID string) error {
+	g.CheckLink(0)
+	switch {
+	case command != "collect_output":
+		return fmt.Errorf("%w: %q by a click on the site", allow.ErrNotAllowed, command)
+	case moduleID == "":
+		return fmt.Errorf("%w: no module", allow.ErrBadArgument)
+	case !g.Local || g.Broken != "" || !g.linked:
+		return off(g.verdict().why)
+	case g.stalled:
+		return off("the stored link took too long to read")
+	case len(g.Only) > 0 && !slices.Contains(g.Only, moduleID):
+		return off("the module is not among those of --only")
+	}
+	return nil
+}
+
 // Serve gives a reason not to execute a call of the site's server. Readings need
 // all but the site's state: it reaches the bridge later than the first call.
-func (g *Gate) Serve(_ context.Context, command string) error {
+func (g *Gate) Serve(ctx context.Context, command string, args map[string]json.RawMessage) error {
 	g.fresh()
+	if gp.ByPilot(ctx) {
+		return g.mayPilot(command, moduleOf(args))
+	}
 	if class, _ := allow.ClassOf(command); class == allow.Produce {
 		if g.Engine != site.ModeServer {
 			return off("this bridge runs the engine itself")

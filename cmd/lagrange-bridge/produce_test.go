@@ -219,6 +219,41 @@ func TestRunServesTheSite(t *testing.T) {
 	}
 }
 
+// A click of the pilot on the site: the engine may be anywhere.
+func TestRunCollectsForThePilot(t *testing.T) {
+	call := func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now().UnixMilli()
+		fmt.Fprintf(w, "event: hello\ndata: {\"pollMs\":15000,\"serverTime\":%d}\n\n", now)
+		fmt.Fprintf(w, "event: call\nid: AAAAAAAAAAAAAAAAAAAAAA\ndata: {\"id\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"origin\":\"pilot\",\"command\":\"collect_output\",\"arguments\":{\"module_id\":700000000002},\"sentAt\":%d,\"expiresAt\":%d}\n\n", now, now+30000)
+		quiet(w, r)
+	}
+	for name, c := range map[string]struct {
+		args []string
+		want string
+		acts int
+	}{
+		"engine on the site": {[]string{"--produce"}, `"kind":"ok"`, 1},
+		"engine here":        {[]string{"--produce", "--engine", "local"}, `"kind":"ok"`, 1},
+		"another module":     {[]string{"--produce", "--only", "5"}, `"kind":"not_allowed"`, 0},
+		"read-only":          {nil, `"kind":"not_allowed"`, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProducing(t, "server", mayProduce, call)
+			os.WriteFile(os.Getenv("CMD_GP_JOB"), nil, 0o600)
+			p.run(t, 20*time.Second, c.args...)
+			if len(p.results) == 0 || !strings.Contains(p.results[0], c.want) || len(acted(t)) != c.acts {
+				t.Errorf("%q %q", p.results, acted(t))
+			}
+			lines, _ := journal.Tail(os.Getenv("LAGRANGE_BRIDGE_HOME"), 100)
+			if !slices.ContainsFunc(lines, func(l string) bool {
+				return strings.Contains(l, `"source":"pilot"`) && strings.Contains(l, `"collect_output"`)
+			}) {
+				t.Errorf("%q", lines)
+			}
+		})
+	}
+}
+
 func TestRunSaysWhyItDoesNotProduce(t *testing.T) {
 	for name, c := range map[string]struct {
 		scope   []string
