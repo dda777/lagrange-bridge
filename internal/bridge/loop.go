@@ -27,7 +27,7 @@ const (
 	pollCargoAge = 15 * time.Second
 	postGap      = 5 * time.Second
 	rateWait     = time.Minute
-	blockedFor   = 5 * time.Minute
+	blockedFor   = 30 * time.Second
 	pipeFirst    = 30 * time.Second
 	pipeMax      = 120 * time.Second
 	// The client may freeze over an action of its own accord, and then the action
@@ -129,7 +129,8 @@ type Loop struct {
 	// gameAfter holds the game calls back after a reading that failed.
 	gameAfter time.Time
 	// unreadable means the game is running or not, but cannot be read until the
-	// pilot does something: it is reported as closed.
+	// pilot does something: it is reported as closed and asked again every
+	// blockedFor.
 	unreadable bool
 	backoff    time.Duration
 	game       gameState

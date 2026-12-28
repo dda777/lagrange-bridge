@@ -72,8 +72,11 @@ type Gate struct {
 	// denied: the game refused an action for lack of a scope; proven: it has
 	// answered one otherwise.
 	denied, proven bool
-	site           *site.Production
-	heardAt        time.Time
+	// blocked: the game cannot be read, so nothing may act. lootDenied: the game
+	// refused a pick-up for lack of a scope.
+	blocked, lootDenied bool
+	site                *site.Production
+	heardAt             time.Time
 	// halted: the site said in between that production does not run.
 	halted bool
 	// startsAt: no job is started before. It goes by the monotonic clock, which
@@ -160,6 +163,15 @@ func (g *Gate) hint() string {
 // deny remembers that the game refused an action for lack of a scope.
 func (g *Gate) deny() { g.denied, g.proven = true, false }
 
+// Block refuses every action until Unblock: the game cannot be read. What it
+// answered before says nothing about a new pairing.
+func (g *Gate) Block() { g.blocked, g.proven, g.lootDenied = true, false, false }
+
+// Unblock ends Block: the game has been read again.
+func (g *Gate) Unblock() { g.blocked = false }
+
+const blockedText = "the game cannot be read"
+
 // Halt holds until the site's next word: it does not let the engine work.
 func (g *Gate) Halt() { g.halted = true }
 
@@ -210,7 +222,7 @@ func (g *Gate) verdict() verdict {
 	case g.site.State == site.StatePaused, g.halted:
 		return verdict{state: engine.StatePaused, why: pausedWhy(g.site)}
 	case g.denied:
-		return verdict{state: engine.StatePaused, why: "the game did not permit an action: run `lagrange-bridge pair --produce`, click Allow in the game, then press continue on the site", stop: engine.Errors}
+		return verdict{state: engine.StatePaused, why: "the game did not permit an action: run `" + g.PairCommand() + "`, click Allow in the game, then press continue on the site", stop: engine.Errors}
 	case wallclock.Since(g.Clock.Now(), g.heardAt) >= SiteSilence:
 		return verdict{state: engine.StateRunning, why: "the site has not answered for 2 minutes, no new jobs until it does", stop: engine.NoPlan}
 	case g.site.Goal == "" && g.Engine == site.ModeLocal:
@@ -270,6 +282,8 @@ func (g *Gate) may(command, moduleID string) error {
 	g.CheckLink(0)
 	v := g.verdict()
 	switch {
+	case g.blocked:
+		return off(blockedText)
 	case v.state != engine.StateRunning:
 		return off(v.why)
 	case v.held && command == "start_job":
@@ -304,6 +318,8 @@ func (g *Gate) mayPilot(command, moduleID string) error {
 		return fmt.Errorf("%w: no module", allow.ErrBadArgument)
 	case !g.Local || g.Broken != "" || !g.linked:
 		return off(g.verdict().why)
+	case g.blocked:
+		return off(blockedText)
 	case g.stalled:
 		return off("the stored link took too long to read")
 	case len(g.Only) > 0 && !slices.Contains(g.Only, moduleID):
@@ -369,7 +385,7 @@ func (g *Gate) status() Status {
 	}
 	switch {
 	case g.denied:
-		s.Pairing = "refused by the game (`lagrange-bridge pair --produce`)"
+		s.Pairing = "refused by the game (`" + g.PairCommand() + "`)"
 	case g.proven:
 		s.Pairing = "ok"
 	}
@@ -393,6 +409,8 @@ func (g *Gate) status() Status {
 		s.Engine = "collecting only: " + v.why
 	case v.why != "":
 		s.Engine = "not producing: " + v.why
+	case g.blocked:
+		s.Engine = "not producing: " + blockedText
 	case g.stray:
 		s.Engine = "not producing: " + strayText
 	default:

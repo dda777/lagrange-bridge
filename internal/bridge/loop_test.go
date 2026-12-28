@@ -138,7 +138,8 @@ func TestNotPairedResendsTheLastReadingAsClosed(t *testing.T) {
 			t.Errorf("%+v", s)
 		}
 	}
-	if len(h.game.calls) != calls || h.site.count() != 5 {
+	// One reading in these 45 s, the retry after 30.
+	if len(h.game.calls) != calls+1 || h.site.count() != 5 {
 		t.Errorf("%d posts, calls %v", h.site.count(), h.game.calls)
 	}
 }
@@ -239,27 +240,24 @@ func TestClosedGameIsNotCalled(t *testing.T) {
 	}
 }
 
-func TestNotPairedIsAskedOncePerFiveMinutes(t *testing.T) {
-	h := newHarness(t)
-	h.game.set("list_industry", notPaired)
-	h.tick()
-	for h.clock.Now().Before(newClock().now.Add(5*time.Minute - 15*second)) {
-		h.wait()
-	}
-	if h.game.count("list_industry") != 1 || len(h.game.calls) != 2 {
-		t.Fatalf("calls %v", h.game.calls)
-	}
-	s := h.site.last(t)
-	if s.Game != "closed" || len(s.Events) != 0 || h.site.count() != 20 {
-		t.Errorf("%d posts, %+v", h.site.count(), s)
-	}
-	st := h.loop.status
-	if !strings.Contains(st.Game, "not_paired") || !strings.Contains(st.Game, "lagrange-bridge pair") || !strings.Contains(h.log.String(), "click Allow") {
-		t.Errorf("status %q log %q", st.Game, h.log.String())
-	}
-	h.wait()
-	if h.game.count("list_industry") != 2 {
-		t.Error("not tried again after 5 minutes")
+func TestNotPairedIsAskedEveryThirtySeconds(t *testing.T) {
+	for _, code := range []string{"not_paired", "scope_denied", "protocol_mismatch"} {
+		h := newHarness(t)
+		h.game.set("list_industry", `{"code":"`+code+`"}`)
+		h.tick()
+		if got := h.until(100 * second); !slices.Equal(got, []time.Duration{30 * second, 60 * second, 90 * second}) {
+			t.Errorf("%s: read after %v", code, got)
+		}
+		if h.game.count("list_cargo") != 0 || h.site.last(t).Game != "closed" || !strings.Contains(h.loop.status.Game, code) {
+			t.Errorf("%s: %q, calls %v", code, h.loop.status.Game, h.game.calls)
+		}
+		h.game.set("list_industry", industry("", ""))
+		if got := h.until(40 * second); len(got) == 0 || h.loop.status.Game != "running" || h.site.last(t).Game != "running" {
+			t.Errorf("%s: not resumed: %v, %q", code, got, h.loop.status.Game)
+		}
+		if n := strings.Count(h.log.String(), "game: cannot read the game: "+code); n != 1 {
+			t.Errorf("%s: said %d times:\n%s", code, n, h.log.String())
+		}
 	}
 }
 

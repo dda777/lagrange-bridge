@@ -518,6 +518,13 @@ One more lock sits outside the config folder, in `/run/user/<your id>` on Linux
 after the path in `LAGRANGE_GP`, so two bridges for one game refuse to start even
 with different config folders.
 
+The game can forget the pairing, for example after a restart of the computer. The
+bridge then tries to read the game every 30 seconds and starts, collects and
+picks up nothing. `lagrange-bridge status` prints the `pair` command to run, with
+the flags your bridge was started with. Run it in another terminal and click
+Allow. The bridge notices by itself and reads the game again before it does
+anything, so you don't have to restart it.
+
 ## Load on the game
 
 The bridge makes one game call at a time, whoever asks for it. Without
@@ -563,7 +570,7 @@ If the client does not answer, the bridge leaves it alone for 30, then 60, then
 120 seconds. The client can freeze while it collects a job, and then the collect
 itself gets no answer. After that the bridge waits 5 seconds, reads the modules to
 see what happened, and tries once more 10 seconds later if that fails. If the game needs you (not paired, a missing permission, versions
-that do not match), it waits 5 minutes. A failed call is never retried within
+that do not match), it asks again every 30 seconds. A failed call is never retried within
 the same cycle.
 
 ## Traffic
