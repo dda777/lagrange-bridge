@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/dda777/lagrange-bridge/internal/reply"
 )
 
 // Values of Production. Any other State or Mode allows nothing.
@@ -112,17 +114,25 @@ type DecisionsReply struct {
 
 // PostDecisions sends at most MaxDecisions lines.
 func (c *Client) PostDecisions(ctx context.Context, token string, decisions []Decision) (DecisionsReply, error) {
-	var reply DecisionsReply
-	_, err := c.postPacked(ctx, "/bridge/decisions", token, map[string]any{"decisions": decisions}, MaxWire, &reply)
-	return reply, err
+	var answer DecisionsReply
+	_, err := c.postPacked(ctx, "/bridge/decisions", token, map[string]any{"decisions": decisions}, MaxWire, &answer)
+	return answer, err
 }
 
+// maxIndustry is the most of the industry in a request for a plan.
+const maxIndustry = 1 << 20
+
 // Plan asks the site what is still to be made. cargo and industry are the
-// game's replies as they are. refine says that steps that refine are understood: the
+// game's replies; only the fields the planner reads leave the computer, and the names of
+// containers are none of them. refine says that steps that refine are understood: the
 // site leaves them out for a program that does not say so.
 func (c *Client) Plan(ctx context.Context, token string, cargo, industry json.RawMessage) (json.RawMessage, error) {
+	modules, err := reply.Industry(industry, maxIndustry)
+	if err != nil {
+		return nil, err
+	}
 	var plan json.RawMessage
-	_, err := c.postPacked(ctx, "/bridge/plan", token, map[string]any{"cargo": cargo, "industry": industry, "refine": true}, MaxWire, &plan)
+	_, err = c.postPacked(ctx, "/bridge/plan", token, map[string]any{"cargo": reply.Cargo(cargo), "industry": json.RawMessage(modules), "refine": true}, MaxWire, &plan)
 	return plan, err
 }
 

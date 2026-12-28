@@ -167,10 +167,14 @@ func TestNothingAboutThisComputerIsSent(t *testing.T) {
 							t.Errorf("%s tells %q: %.600s", path, secret, request)
 						}
 					}
-					// A pilot names his containers. Only a request for a plan carries
-					// list_cargo as the game gave it, see the README.
-					if path != "/bridge/plan" && strings.Contains(request, "Cargo Bin") {
-						t.Errorf("%s tells a container name: %.600s", path, request)
+					// A pilot names his containers, and the game may name an owner.
+					for _, name := range []string{"Cargo Bin", "container_id", "Zz Owner"} {
+						if strings.Contains(request, name) {
+							t.Errorf("%s tells %q: %.600s", path, name, request)
+						}
+					}
+					if path == "/bridge/plan" && !strings.Contains(request, `"item_id"`) {
+						t.Errorf("the plan lacks the stacks: %.600s", request)
 					}
 				}
 			}

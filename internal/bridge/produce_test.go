@@ -287,7 +287,7 @@ func (r *prodRig) connect() {
 			r.site.plans++
 			r.site.planned = append(r.site.planned, string(industry))
 			if !strings.Contains(string(cargo), "item_id") {
-				r.t.Error("the plan needs the cargo as it is")
+				r.t.Error("the plan needs the stacks")
 			}
 			if r.site.planBy != nil {
 				return json.RawMessage(r.site.planBy(string(industry))), nil

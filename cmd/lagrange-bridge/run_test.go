@@ -54,7 +54,8 @@ func fakeGP(args []string) {
 			return
 		}
 		reply, _ := os.ReadFile("../../internal/gp/testdata/" + request.Command + ".json")
-		os.Stdout.Write(reply)
+		// The game may name owners anywhere: none may get out, see the leak test.
+		fmt.Print(strings.NewReplacer(`"item_id"`, `"owner_name":"Zz Owner","item_id"`, `"module_id"`, `"owner_name":"Zz Owner","module_id"`).Replace(string(reply)))
 	case slices.Contains(args, "control"):
 		fmt.Print(`{"draining":false,"required":false,"writer":null}`)
 	case slices.Contains(args, "events"):

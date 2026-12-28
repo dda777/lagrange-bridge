@@ -378,11 +378,11 @@ With `--produce` more is sent:
 
 - decisions of the engine for the feed on the site: the time, what was done or
   why not, the module id, the recipe with its number and the number of runs;
-- with `--engine local`, a request for a plan. It carries the reply to
-  `list_cargo` as the game gave it: every stack with its item id, its container
-  and the containers with their names. The site needs the item ids to say which
-  stacks a job should use. It says that this version understands refining. It also carries the reply to `list_industry`, with the
-  materials of running jobs, after the engine has edited it: free modules you
+- with `--engine local`, a request for a plan. It carries every stack in your
+  cargo with its item id, type, quantity and unit. The site needs the item ids to say
+  which stacks a job should use. Containers and their names are left out. The request
+  says that this version understands refining. It also carries the module and job fields
+  of `list_industry` listed above, after the engine has edited them: free modules you
   excluded or left out of `--only` are removed, busy ones among them lose their
   name, and jobs of the bridge that this reading does not show are added;
 - for a call the site sends, only the fields it reads of the reply
