@@ -29,6 +29,8 @@ type Entry struct {
 	Kind    string          `json:"kind,omitempty"`
 	Reason  string          `json:"reason,omitempty"`
 	Refused bool            `json:"refused,omitempty"`
+	// Source is "server" for a call the site asked for.
+	Source string `json:"source,omitempty"`
 	// ExitCode is -1 if no process exited by itself. It is nil, and left out,
 	// for a line about no process and for a status of 0 nobody asks about.
 	ExitCode   *int  `json:"exit,omitempty"`
@@ -75,7 +77,7 @@ func (j *Journal) Write(e Entry) error {
 func (j *Journal) Record(r gp.Record) {
 	e := Entry{
 		At: r.At, Command: r.Command, Args: r.Args, Kind: r.Kind.String(), Reason: r.Reason,
-		Refused: r.Refused, DurationMS: r.Duration.Milliseconds(),
+		Refused: r.Refused, Source: r.Source, DurationMS: r.Duration.Milliseconds(),
 	}
 	if r.ExitCode != 0 || r.Ended {
 		e.ExitCode = &r.ExitCode

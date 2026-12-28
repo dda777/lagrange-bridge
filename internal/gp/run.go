@@ -6,15 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"time"
 )
 
 var (
-	// ErrNotStarted means no process was started, so nothing was executed.
+	// ErrNotStarted means no process was started, or the command was never sent
+	// to where it would be executed, so nothing was executed.
 	ErrNotStarted = errors.New("ghostprotocol was not started")
 	// ErrTimeout means the process was killed while running. A command that
 	// acts may already have been executed by the game.
 	ErrTimeout = errors.New("ghostprotocol did not answer in time")
+	// ErrOutcomeUnknown is for a caller that has the command executed elsewhere:
+	// the command was sent and nobody can tell what became of it. As after
+	// ErrTimeout, it may have been executed.
+	ErrOutcomeUnknown = errors.New("the outcome of the command is not known")
 	// ErrOutputTooLarge means the process was killed for printing too much.
 	// A command that acts may already have been executed by the game.
 	ErrOutputTooLarge = errors.New("ghostprotocol printed too much")
@@ -69,7 +75,12 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), out, errOut
 	cmd.WaitDelay = waitDelay
 	killTree(cmd)
+	dieWithParent(cmd)
 
+	// Linux sends the parent death signal when the thread that started the child
+	// ends, so this one is kept until the child is gone.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	err := cmd.Run()
 	result := output{exit: -1}
 	if cmd.Process == nil {

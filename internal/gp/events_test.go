@@ -245,7 +245,12 @@ const errorLine = `{"data":{"code":"pipe_error"},"message":"the pipe broke"}`
 
 func linger(t *testing.T, first, late string) ([]Event, []Record) {
 	t.Helper()
-	return runEvents(t, map[string]string{"GP_MODE": "linger", "GP_STDOUT": first, "GP_STDOUT_LATE": late, "GP_LINGER": "600ms"}, 300*time.Millisecond)
+	return lingerFor(t, first, late, 300*time.Millisecond, 600*time.Millisecond)
+}
+
+func lingerFor(t *testing.T, first, late string, prove, stay time.Duration) ([]Event, []Record) {
+	t.Helper()
+	return runEvents(t, map[string]string{"GP_MODE": "linger", "GP_STDOUT": first, "GP_STDOUT_LATE": late, "GP_LINGER": stay.String()}, prove)
 }
 
 func TestOnlyEnvelopesProveTheStream(t *testing.T) {
@@ -269,11 +274,9 @@ func TestOnlyEnvelopesProveTheStream(t *testing.T) {
 func TestErrorFromALivingProgram(t *testing.T) {
 	for name, line := range map[string]string{"code": errorLine, "message only": `{"message":"the pipe broke"}`} {
 		t.Run(name, func(t *testing.T) {
-			got, records := linger(t, line+"\n"+line+"\n", line+"\n")
-			// A helper slower to print than the proof window is proven by time first.
-			if len(got) > 0 && got[0].Started {
-				got, records = got[1:], records[1:]
-			}
+			// The window is long enough for a slow helper to print in: it must not
+			// be proven by time while a failure stands.
+			got, records := lingerFor(t, line+"\n"+line+"\n", line+"\n", time.Second, 1300*time.Millisecond)
 			if len(got) != 2 || got[0].Fault == nil || got[0].Fault.Message != "the pipe broke" || got[0].Fault.Kind != Pipe ||
 				got[1].End == nil || !got[1].End.Failed || got[1].End.Message != "the pipe broke" {
 				t.Fatalf("%+v", got)

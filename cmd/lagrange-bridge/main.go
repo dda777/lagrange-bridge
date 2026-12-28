@@ -24,7 +24,7 @@ import (
 const usage = `usage:
   lagrange-bridge pair [--produce]
   lagrange-bridge link [--name <name>] [--produce] [--force]
-  lagrange-bridge run
+  lagrange-bridge run [--produce [--engine server|local] [--only <module id>,...]]
   lagrange-bridge status
   lagrange-bridge log [-n <lines>]
   lagrange-bridge version
@@ -32,6 +32,9 @@ const usage = `usage:
 
 // maxName is the site's limit, counted in UTF-16 units.
 const maxName = 40
+
+// defaultName is not the hostname: that often holds the name of the user.
+const defaultName = "bridge"
 
 // Replaced by tests.
 var linkOptions []auth.LinkOption
@@ -86,10 +89,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func link(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	hostname, _ := os.Hostname()
 	flags := flag.NewFlagSet("link", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	name := flags.String("name", hostname, "name of this computer shown on the site")
+	name := flags.String("name", defaultName, "name of this computer shown on the site")
 	produce := flags.Bool("produce", false, "also ask to start production jobs")
 	force := flags.Bool("force", false, "link again, replacing the stored tokens")
 	if err := flags.Parse(args); err != nil {
@@ -176,5 +178,5 @@ func deviceName(name string) string {
 	if name = strings.TrimSpace(short.String()); name != "" {
 		return name
 	}
-	return "bridge"
+	return defaultName
 }

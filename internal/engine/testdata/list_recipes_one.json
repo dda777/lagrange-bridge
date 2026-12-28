@@ -1,0 +1,62 @@
+{
+ "module_id": 700000000001,
+ "recipes": [
+  {
+   "inputs_per_run": [
+    {
+     "index": 0,
+     "name": "Hoarfrost",
+     "per_run": 1.0,
+     "stacks": [
+      {
+       "item_id": 720000000001,
+       "location_id": 730000000001,
+       "quantity": 4.0,
+       "type_id": 97953,
+       "type_name": "Hoarfrost"
+      }
+     ],
+     "type_id": 97953,
+     "unit": "units",
+     "you_have": 4.0
+    }
+   ],
+   "kind": "refine",
+   "max_runs": 25,
+   "name": "Hoarfrost",
+   "outputs_per_run": [
+    {
+     "index": 0,
+     "name": "Light Volatiles",
+     "per_run": 344.0,
+     "type_id": 96709,
+     "unit": "kg"
+    },
+    {
+     "index": 1,
+     "name": "Water",
+     "per_run": 190.0,
+     "type_id": 96717,
+     "unit": "kg"
+    },
+    {
+     "index": 2,
+     "name": "Carbon Dioxide",
+     "per_run": 141.0,
+     "type_id": 96701,
+     "unit": "kg"
+    },
+    {
+     "index": 3,
+     "name": "Olivine",
+     "per_run": 31.0,
+     "type_id": 96711,
+     "unit": "kg"
+    }
+   ],
+   "recipe_id": 28,
+   "run_seconds": 1.0,
+   "runs_covered": 4
+  }
+ ]
+}

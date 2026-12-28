@@ -114,6 +114,10 @@ type Client struct {
 
 	// noGzip is set once the site refused a compressed body.
 	noGzip atomic.Bool
+	// lastEvent is the id of the latest event that had one. It lives only as
+	// long as the program: a new one must not have a call sent again that the
+	// old one may have executed.
+	lastEvent atomic.Value
 }
 
 // New returns a client for base, or for DefaultBase if base is empty.

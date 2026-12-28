@@ -365,6 +365,10 @@ func (e Exec) Pair(ctx context.Context, produce bool, stdout, stderr io.Writer) 
 		return err
 	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	dieWithParent(cmd)
+	// As in run: the thread stays with the child.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if err = cmd.Start(); err != nil {
 		err = fmt.Errorf("%w: %w", ErrNotStarted, err)
 	} else if err = cmd.Wait(); err != nil {
@@ -382,11 +386,7 @@ func (e Exec) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
 	if len(e.Command) == 0 {
 		return nil, fmt.Errorf("%w: %w", ErrNotStarted, errNoCommand)
 	}
-	program := e.Program
-	if program == "" {
-		program = DefaultProgram
-	}
-	argv := append(append(slices.Clone(e.Command), "--program", program), args...)
+	argv := append(append(slices.Clone(e.Command), "--program", e.program()), args...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.WaitDelay = waitDelay
 	killTree(cmd)

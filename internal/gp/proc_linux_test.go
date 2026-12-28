@@ -95,3 +95,29 @@ func TestEventsDiesWithItsParent(t *testing.T) {
 		}
 	}
 }
+
+func TestACallDiesWithItsParent(t *testing.T) {
+	pidFile := t.TempDir() + "/pid"
+	newFake(t, map[string]string{"GP_CALL_PARENT": "1", "GP_OWN_PID": pidFile})
+	parent := exec.Command(os.Args[0])
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Process.Kill()
+	var pid []byte
+	for deadline := time.Now().Add(5 * time.Second); len(pid) == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no call")
+		}
+		pid, _ = os.ReadFile(pidFile)
+	}
+	if err := parent.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = parent.Wait()
+	for deadline := time.Now().Add(3 * time.Second); running(string(pid)); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the call %s outlived the bridge", pid)
+		}
+	}
+}

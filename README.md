@@ -5,25 +5,31 @@ this program on your own computer. It reads your production through the game's
 local program, `ghostprotocol`, and sends it to lagrange.social, which shows it
 on <https://lagrange.social/production/process>.
 
-Status: early version, read-only, no binary releases yet (install from source).
+By default it only reads. Started with `run --produce`, it can also start and
+collect production jobs for you, see [Letting it run
+production](#letting-it-run-production).
+
+Status: early version, no binary releases yet (install from source).
 
 ## What it can do to your game
 
-It only reads. These are the three game commands this version sends, all without
-arguments: `list_industry`, `list_cargo`, `get_ship_state`. It asks for them
-with `--groups industry,cargo,ship,nav,api`.
+Started as `lagrange-bridge run`, it only reads. These are the three game
+commands it then sends, all without arguments: `list_industry`, `list_cargo`,
+`get_ship_state`. It asks for them with `--groups industry,cargo,ship,nav,api`.
+Calls from the site are refused and never reach the game.
+
+Started as `lagrange-bridge run --produce`, it can also send five commands that
+change something, all of them about production: `start_job`, `collect_output`,
+`stack_all`, `pause_job` and `resume_job`. Starting a job uses up materials from
+your cargo. What has to hold before one of them is sent is described in [Letting
+it run production](#letting-it-run-production).
 
 The allow list compiled into the program
 ([internal/allow/allow.go](internal/allow/allow.go)) also permits these read
-commands, which this version does not call: `list_recipes`, `list_modules`,
-`list_sections`, `list_storage`, `preview_recipe`, `available_commands`.
-
-The same file lists the production commands `start_job`, `collect_output`,
-`pause_job`, `resume_job` and `stack_all`. They are compiled in and disabled.
-The program refuses them unless a switch in the code is on, and nothing in this
-version turns it on: no flag, no environment variable, no message from the
-site. `--produce` on `pair` and `link` only asks for more permissions. Starting
-jobs is planned and will need you to opt in.
+commands: `list_recipes`, `list_modules`, `list_sections`, `list_storage`,
+`preview_recipe`, `available_commands`. The engine in the bridge uses
+`list_recipes`. The site may ask for any of them while the bridge runs with
+`--produce`.
 
 The other ways the bridge starts `ghostprotocol`:
 
@@ -32,9 +38,187 @@ The other ways the bridge starts `ghostprotocol`:
   `--groups industry,messages`, the two groups those events belong to
   ([internal/allow/events.go](internal/allow/events.go));
 - `pair --scopes observe`, when you run `lagrange-bridge pair`
-  (`observe,industry,cargo` with `--produce`).
+  (`observe,industry,cargo` with `--produce`);
+- `control status`, `control claim --seconds 90` and `control release`, only
+  with `--produce --engine local`
+  ([internal/allow/control.go](internal/allow/control.go)). The bridge asks
+  before each action whether the game wants a single writer. If it does, the
+  bridge claims that place for one action and gives it back. If another program
+  holds it, the bridge waits.
 
 Nothing else is ever sent to the game.
+
+## Letting it run production
+
+The bridge can work off the goal of your planner on the site: start the jobs of
+the plan, collect them when they are ready, start the next ones. This spends real
+materials in the game, so four things must hold at the same time. The bridge
+checks them again right before every action.
+
+1. The game: run `lagrange-bridge pair --produce` and click Allow. It asks for
+   the scopes `observe,industry,cargo`.
+2. The link: run `lagrange-bridge link --produce` (add `--force` if this computer
+   is linked already). It asks the site for `bridge:produce`.
+3. This computer: start the bridge with `run --produce`. Without it every
+   production command is refused here, whatever the site says.
+4. The site: production is running on the production page.
+
+`lagrange-bridge status` shows all four. The bridge cannot read the scopes the
+game granted. It learns about a missing one when the game refuses an action, and
+then stops producing until you have paired again and pressed continue on the
+site.
+
+### Where the engine runs
+
+The engine decides what to start next. It runs in one of two places, and the
+bridge has to be started for the same one the site is set to:
+
+- `run --produce`: the engine runs on the site and sends calls to the bridge.
+- `run --produce --engine local`: the engine runs in the bridge, on your
+  computer. It asks the site for the plan.
+
+The site is set to `local` until you choose otherwise, and a plain
+`run --produce` expects the engine on the site. When the two differ, the bridge
+does not produce. It prints one line that says whether to add `--engine local`
+or to remove it, and `status` shows the same. Two engines for one character
+could start the same work twice.
+
+To move the engine:
+
+1. Press Pause on the site. While production runs, the site does not let you move
+   it.
+2. Choose the other place on the site.
+3. Restart the bridge with or without `--engine local`, then start production on
+   the site again.
+
+For 3 minutes after the move no job is started, in either place. The last start of
+the old engine may still be without an answer, and by then the game shows whether
+its job is there. The same happens, for a minute or two, after a call of the site
+brought no answer. Jobs that are ready are still collected.
+
+`status` then says `collecting only: no new jobs for 170 s` and why. The site names
+the time that is left. The bridge counts it down by a clock that setting the time
+of your computer does not change. If you restart the bridge meanwhile, it starts
+nothing until the site has told it again how much is left.
+
+### Only some modules
+
+`--only 700000000002` limits the bridge to one module. Several ids separated by
+commas limit it to those modules.
+
+- Jobs are started, collected, paused and resumed in these modules only,
+  whether the engine in the bridge or the site asks for it.
+- `stack_all` is never sent. It would change the whole cargo, not only what
+  these modules use. A call of the site for it is refused.
+- If none of the ids is a module the game lists (a typo, or you are in another
+  ship), the bridge says so in `status`, in the journal and in the terminal, and
+  produces nothing.
+
+Use it with `--engine local`. The engine on the site does not know about `--only`:
+it keeps trying the other modules, the bridge refuses each time, and your one
+module waits longer between jobs.
+
+### What it does in the game
+
+| Command | When |
+| ------- | ---- |
+| `start_job` | a module is free, the plan has a job for it and the input for at least one run is in the cargo |
+| `collect_output` | a job the bridge started is ready |
+| `stack_all` | at most every 10 minutes, to merge split stacks in your cargo; never with `--only` |
+| `pause_job`, `resume_job` | never by the engine in the bridge; the site may send them |
+
+The engine in the bridge leaves at least 15 seconds between two actions, because
+the client freezes for a moment on each. It does not touch jobs you started by
+hand, nor modules you excluded on the site. The bridge looks at the excluded
+modules once more right before each action, also when the engine on the site asks
+for it.
+
+Each recipe has a budget for the current goal: 1.5 times the runs of the first
+complete plan, plus one.
+
+### When it waits for you
+
+Two things stop the engine until you say that it may go on:
+
+- A budget is used up. The bridge starts no more of that recipe. The other
+  recipes go on. `status` shows `budget for` and the recipe.
+- You boarded another ship. The engine sees other modules than before and does
+  nothing in them. `status` calls this another ship.
+
+To continue, press Continue on the production page of the site. After a used up
+budget, the runs of that recipe in the next complete plan may be started once
+more. In another ship, the bridge starts to produce there. A new goal in the
+planner does both. When the modules of the old ship are back, the engine goes on
+by itself.
+
+The site can also pause production on its own: when the plan was changed by an
+agent, from a link or from a sign-in added less than a day ago. `status` says
+which. Look at the plan on the site, then press Continue.
+
+### What it will never do
+
+- Jettison cargo, fly, warp or jump the ship, move money or sign anything. The
+  [allow list](internal/allow/allow.go) has no command for any of it, and no
+  answer of the site can add one.
+- Start production on the site, or press Continue for you. The bridge only reads
+  what you set there.
+- Take a connection from the site. The bridge opens every connection itself.
+
+### How to stop it
+
+- Press Pause on the site. The site asks the bridge for a snapshot right away,
+  and the engine does nothing until the answer to it is here, so as a rule the
+  pause holds at once. Without the event stream it takes up to the next snapshot,
+  about 15 seconds. After the site has answered "too many requests" it can take
+  about a minute. While the site cannot be reached, the bridge does not learn of
+  the pause: it may start jobs for up to 2 minutes, and after that it only
+  collects its own. With the engine on the site, the site itself stops sending
+  actions.
+- Press Ctrl+C in the terminal, or stop the service.
+- Start the bridge without `--produce`.
+
+Jobs that are already running in the game finish. Nothing is cancelled, and the
+output stays in the module until you or the bridge collect it.
+
+The bridge also stops by itself:
+
+- It has not reached the site for 2 minutes. The engine in the bridge then starts
+  no new jobs, but still collects its own.
+- The site holds new jobs after the engine was moved, see [Where the engine
+  runs](#where-the-engine-runs).
+- Three calls of one command in a row brought no answer. That command rests for
+  10 minutes.
+- The planner on the site is empty. Ready jobs are still collected.
+- Reading the link from the system keyring took more than 10 seconds, for
+  example because the keyring is locked. The action of that moment is dropped
+  and decided anew.
+- `engine.json` cannot be read. It holds which jobs are the bridge's and what the
+  budget has left. Without it the bridge would do work twice, so it does not
+  produce until you delete the file yourself. Jobs started before then count as
+  yours: collect them by hand. `status` and the terminal name the file; the site
+  is only told that it cannot be read.
+- `calls.jsonl` cannot be read. It holds which calls of the site were already
+  executed, so no call of the site is executed. Delete the file, wait a minute
+  (a call is good for 30 seconds) and start the bridge again.
+
+Stops are printed, written to the journal and shown in `status`. The feed on the
+site gets the ones the engine reports and the ones that need you, such as a
+damaged `engine.json`, only if the link has `bridge:produce` and once the site
+can be reached. A pause you pressed yourself is not a line in the feed.
+
+### What can go wrong
+
+- When the game client hangs, a call may bring no answer although the game
+  carried it out. The bridge then does not know the outcome. It does not repeat
+  the call, but looks at the modules first and acts on what it finds there.
+- A call of the site is on disk (`calls.jsonl`) before it goes to the game. If
+  the bridge is killed at that moment, it tells the site that the outcome is
+  unknown and does not run the call again.
+- A pause cannot take back a call that is already on its way to the game.
+- An action of the site is given 45 seconds in the game. After that the program
+  is stopped and the site is told that the outcome is unknown.
+- I have tested all of this against a stand-in for `ghostprotocol`, not against
+  the live game. That goes for the `control` commands above all.
 
 ## What leaves your computer
 
@@ -42,8 +226,10 @@ A snapshot of your production holds:
 
 - four fields about the ship: name, type name, whether it is in space, whether
   it is berthed;
-- the reply to `list_industry`, unfiltered. It includes module names and ids,
-  your jobs with their recipes and materials, and quantities;
+- your industry modules: id, name, kind, whether they are online, and the job
+  with its id, recipe, state, runs, time left, who paused it, whether you started
+  it and what it makes. Other fields of the `list_industry` reply are left out
+  ([internal/bridge/industry.go](internal/bridge/industry.go));
 - your cargo as totals per item type: type id, type name, quantity and unit.
   The bridge adds up the stacks of one type across containers;
 - events: a job started, ready, collected, paused or resumed, a module went
@@ -64,17 +250,36 @@ A snapshot goes out about every 15 seconds. While the game does not answer or
 cannot be read, the last reading is sent again with the time it was made. While
 the game is closed, a snapshot holds only the version, the platform, "closed"
 and any events still waiting. The bridge also holds a stream open, on which the
-site asks for a fresh snapshot or says that the link was removed.
+site asks for a fresh snapshot, says that the link was removed or, with
+`--produce`, sends a call for the game.
 
-`link` also sends a name for this computer (the hostname unless you pass
-`--name`), the platform and the permissions it asks for.
+With `--produce` more is sent:
 
-Not sent: the ship's position, its solar system, its ids, the replies of other
-game commands, the local journal. From `list_cargo` nothing but the totals is
-sent: no item ids, no container ids or names, no volumes. The code that makes
-them is [internal/bridge/cargo.go](internal/bridge/cargo.go). The
-`list_industry` reply is not filtered, so if a game update adds a field to it,
-that field is sent too.
+- decisions of the engine for the feed on the site: the time, what was done or
+  why not, the module id, the recipe and the number of runs;
+- with `--engine local`, a request for a plan. It carries the reply to
+  `list_cargo` as the game gave it: every stack with its item id, its container
+  and the containers with their names. The site needs the item ids to say which
+  stacks a job should use. It also carries the reply to `list_industry`, with the
+  materials of running jobs, after the engine has edited it: free modules you
+  excluded or left out of `--only` are removed, busy ones among them lose their
+  name, and jobs of the bridge that this reading does not show are added;
+- with the engine on the site, the game's replies to the calls the site sends,
+  as the game gave them. Among them are the raw cargo and industry too. Of an error
+  that `ghostprotocol` itself reports, only the short code is sent.
+
+`link` also sends a name for this computer (`bridge` unless you pass `--name`), the
+platform and the permissions it asks for.
+
+Folders, your user name and your hostname are not sent.
+[A test](cmd/lagrange-bridge/leak_test.go) looks for them in every kind of request.
+
+Never sent by the bridge on its own: the ship's position, its solar system, its
+ids, the local journal. Without `--produce` nothing but the totals of `list_cargo`
+is sent: no item ids, no container ids or names, no volumes. The code that makes
+them is [internal/bridge/cargo.go](internal/bridge/cargo.go). With `--produce` and
+the engine on the site, the site may ask for `get_ship_state`, and that reply is
+sent whole.
 
 Everything goes to `https://lagrange.social` and nowhere else. The variable
 `LAGRANGE_API` points the program at another server for development. Tokens are
@@ -128,9 +333,11 @@ Start the game and log in. External programs must be allowed in the game
    the code there is the one in your own terminal.
 3. `lagrange-bridge run`. Stop it with Ctrl+C.
 
-The production page on the site then shows your modules and jobs.
+The production page on the site then shows your modules and jobs. To have jobs
+started for you, see [Letting it run production](#letting-it-run-production).
 
-`link --name <name>` sets the name of this computer shown on the site.
+`link --name <name>` sets the name of this computer shown on the site. Without it
+the name is `bridge`, so pass one if you link more than one computer.
 `link --force` links again when this computer is already linked. The old entry
 stays on the site until you remove it in Settings, under Linked programs. An
 account may have up to 5 programs.
@@ -171,7 +378,9 @@ The unit restarts the bridge after 10 seconds, except on exit codes 2 and 3:
 ## Looking at what it did
 
 - `lagrange-bridge status` shows whether the site and the game are reached, when
-  the last snapshot was sent and the last error.
+  the last snapshot was sent and the last error. It also shows the four things
+  that let the bridge produce, what the engine does, what the site says waits
+  for you and the engine's last decision.
 - `lagrange-bridge log [-n 50]` prints the latest lines of the journal.
 - `lagrange-bridge version` prints the version (`dev` for a build from source).
 
@@ -181,15 +390,26 @@ it:
 
 - `journal.jsonl`: every game command, refused ones included, with its
   arguments and outcome but never the reply; every start of `events` and `pair`;
-  every change of state. The `ghostprotocol list` checks are not written. At
+  every change of state and every decision of the engine. Calls the site asked for
+  carry `"source":"server"`. The `ghostprotocol list` checks are not written. At
   5 MiB the file becomes `journal.jsonl.1`, which replaces the previous one.
 - `status.json`: what `status` reads.
+- `engine.json`: with `--engine local`, the jobs the bridge has started and what
+  it has spent of the budget.
+- `calls.jsonl`: the ids and outcomes of the last calls of the site.
+- `controller-id`: a random name for the `control` commands.
 - `run.lock` and `refresh.lock`: keep two copies of the program from getting in
   each other's way.
 
+One more lock sits outside the config folder, in `/run/user/<your id>` on Linux
+(`/tmp` if there is none) and in the temporary folder on Windows. It is named
+after the path in `LAGRANGE_GP`, so two bridges for one game refuse to start even
+with different config folders.
+
 ## Load on the game
 
-The bridge makes one game call at a time. With the game open and nothing going
+The bridge makes one game call at a time, whoever asks for it. Without
+`--produce`, with the game open and nothing going
 on, it starts `ghostprotocol` about 6 times a minute: 4 `list_industry`,
 1 `list_cargo`, 1 `get_ship_state`. One long-lived `ghostprotocol events`
 process runs next to them.
@@ -198,6 +418,29 @@ The site can ask for a fresh snapshot, and a change in a job triggers one too.
 Cycles are never closer than 5 seconds. Under constant requests from the site
 that is 12 `list_industry`, 4 `list_cargo` and 4 `get_ship_state` a minute. Job
 changes can add more cargo and ship reads within the same 5 second limit.
+
+With `--produce --engine local` the engine reads the modules every 7 seconds, and
+the snapshots use that reading instead of one of their own. I counted the calls
+of ten simulated minutes in four cases (`TestLocalEngineCallBudget`), here per
+minute:
+
+| | 2 modules, long jobs | 2 modules, short jobs, recipes waiting | 12 modules, short jobs | 12 modules, nothing can start, 60 recipes waiting |
+| - | - | - | - | - |
+| `list_industry` | 9 | 11 | 13 | 9 |
+| `list_cargo` | 1 | 3.5 | 5 | 1 |
+| `get_ship_state` | 1 | 2.5 | 4 | 1 |
+| `list_recipes` | 0 | 4 | 1.5 | 33 |
+| `control status` | 0.1 | 2.5 | 4 | 0.1 |
+| actions | 0.1 | 2.5 | 4 | 0.1 |
+| all, on average | 11 | 26 | 31 | 44 |
+| all, busiest minute | 14 | 29 | 33 | 47 |
+
+The last case is close to the ceiling. The engine asks `list_recipes` at most 4
+times in one of its 7 second steps, however many recipes wait, and they take
+turns. It makes at most one action every 15 seconds.
+
+With the engine on the site, the calls it sends come on top of the bridge's own
+6 a minute. The site sends one at a time.
 
 While the game is closed, it runs only `ghostprotocol list`, every 15 seconds.
 If the client does not answer, the bridge leaves it alone for 30, then 60, then
@@ -223,6 +466,45 @@ is in every snapshot and grows with the number of modules and jobs.
 
 If the site refuses a gzipped snapshot (status 415), the bridge sends it once
 more uncompressed and stops compressing until you restart it.
+
+## The engine on the site
+
+`cmd/lagrange-engine` is not for pilots. It is the program that runs next to the
+site for those who left `--engine` at `server`: the same engine as in the bridge,
+one for each pilot, whose calls the bridges execute. It speaks only to
+`/bridge/engine/*` of the site's API, over plain HTTP inside a private network, and
+refuses a public address.
+
+- A call that may have reached the game counts as executed until the game shows
+  otherwise. The same recipe is not started again for 170 seconds and until three
+  readings in a row have shown the module free.
+- The state of each pilot is on the disk before a start is sent
+  (`accounts/<id>/engine.json`), so a killed engine does not start a job twice. A
+  state that cannot be read stops that pilot's production, and only his.
+- The API names a time in which it wants no new job: after a pilot has moved his
+  engine, or while the outcome of a call is not known. Then nothing is started, and
+  what is ready is still collected.
+- If the API refuses the list of accounts, for example because the secrets differ,
+  the log has an error line every 5 minutes. The health check stays green, as a
+  restart would not help.
+- On SIGTERM nothing new begins, and an action that was sent has 20 seconds to be
+  answered.
+
+To stop it for longer, remove `COMPOSE_PROFILES=engine` from `.env` first and then
+stop the container. With the profile still there, the next `docker compose up -d`
+for the site starts it again.
+
+An `engine.json` from a backup does not know the jobs started since. They count as
+foreign, and a start that had no answer yet may be done again. So put it back no
+sooner than 3 minutes after the last start, and look in the game at what is
+running. After going back to an older image, every account stands still if the
+older engine does not know the version of the state, until the newer image is back.
+
+`lagrange-engine` without arguments lists its settings. I measured 1000 made-up
+accounts with short jobs and 100 KB of cargo each: 183 ticks a second, 53 MiB at
+the peak. Your numbers will differ.
+
+    ENGINE_LOAD=1 go test ./internal/fleet -run TestLoad -v
 
 ## Unlinking and removal
 
@@ -255,8 +537,14 @@ more uncompressed and stops compressing until you restart it.
 ## Building and tests
 
     go build ./cmd/lagrange-bridge
+    go build ./cmd/lagrange-engine
     go vet ./...
     go test ./...
+
+The simulation of the engine runs a small part of its cases by default. All of
+them take half a minute or more:
+
+    ENGINE_SIM_FULL=1 go test ./internal/engine -run TestSimulation
 
 ## License
 

@@ -71,6 +71,8 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		return nil
 	}
 	l.lastPost = l.now()
+	// A poll that arrives from here on may be about something the reply lacks.
+	asked := l.polls.Load()
 	reply, err := l.postState(ctx, token, s)
 	if status(err) == http.StatusUnauthorized {
 		l.Auth.Invalidate(token)
@@ -96,6 +98,8 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 		if reply.NeedCargo {
 			l.forgetCargo()
 		}
+		l.answered = asked
+		l.heard(reply.Production)
 		l.refusedNoted = false
 		l.poll = min(max(time.Duration(reply.PollMs)*time.Millisecond, minPoll), maxPoll)
 		at := l.now()

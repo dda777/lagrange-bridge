@@ -1,0 +1,433 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dda777/lagrange-bridge/internal/allow"
+	"github.com/dda777/lagrange-bridge/internal/gp"
+	"github.com/dda777/lagrange-bridge/internal/observe"
+)
+
+// step is a step of the plan and the runs of it not started yet.
+type step struct {
+	Step
+	left int
+}
+
+type stepKey struct{ moduleID, recipeID string }
+
+func (s *step) key() stepKey { return stepKey{s.ModuleID, s.RecipeID} }
+
+// memo is what refusals taught about a recipe in a module. It outlives the plan,
+// which would bring the refused stacks back, and ends with a start.
+type memo struct {
+	rest    time.Time // not to be started before
+	noItems bool      // let the game pick the stacks
+	bare    bool      // a start without stacks was answered since
+	maxRuns int       // the limit the game named, if it did
+	unknown int       // times in a row the game did not know the listed module
+}
+
+// checkKey has the name of the module and not its id: modules of one name run
+// the same recipes from the same cargo.
+type checkKey struct{ moduleName, recipeID string }
+
+// check is what list_recipes said about the input of a recipe.
+type check struct {
+	at           time.Time
+	cargoVersion int
+	covered      int
+	maxRuns      int
+	missing      []string
+	outputs      []output
+	runSeconds   float64
+}
+
+// unknownModule is the game's answer when a module is not there at the moment.
+const unknownModule = "unknown_module"
+
+const notCurrent = "the module is not among the current ones, the step is dropped"
+
+// dropUnknown removes the steps of modules that are not there.
+func (e *Engine) dropUnknown(modules []module, stale bool) {
+	e.steps = slices.DeleteFunc(e.steps, func(s *step) bool {
+		if slices.ContainsFunc(modules, func(m module) bool { return m.ID == s.ModuleID }) {
+			return false
+		}
+		if s.left < 1 {
+			return true
+		}
+		e.drop(s, notCurrent)
+		e.replanDue = e.replanDue || stale
+		return true
+	})
+}
+
+func (e *Engine) drop(s *step, text string) {
+	e.incomplete = true
+	e.alert("dropped:"+s.ModuleID+":"+s.RecipeID, Decision{Kind: DroppedStep, ModuleID: s.ModuleID, Recipe: s.Name, Runs: s.left, Text: text})
+	s.left = 0
+}
+
+// work goes round the modules, so that short jobs in one of them do not take
+// every action, and stops when no more actions are due. Without a goal it only
+// collects.
+func (e *Engine) work(ctx context.Context, modules []module, now time.Time, aimless bool) {
+	if !aimless && e.fresh(now) && e.mayAct() && !e.stopped("start_job", now) {
+		e.grantChecks(modules, now)
+	}
+	first := max(0, slices.IndexFunc(modules, func(m module) bool { return m.ID == e.next }))
+	for i := range modules {
+		if !e.mayAct() {
+			return
+		}
+		at := (first + i) % len(modules)
+		m, before, again := modules[at], e.acted, false
+		switch {
+		case e.allowed.bars(m.ID), e.lacking[m.ID] > 0:
+		case m.Job != nil:
+			if !e.stopped("collect_output", now) && e.owns(m) && m.Job.State == jobReady && !now.Before(e.collectAfter[m.ID]) {
+				again = e.collect(ctx, m, now)
+			}
+		case m.Online && !aimless && !e.gaveUp:
+			if e.stopped("start_job", now) {
+				delete(e.startable, m.ID) // Reported already.
+			} else if e.fresh(now) {
+				again = e.fill(ctx, m, now)
+			} else {
+				e.alert("no_plan", Decision{Kind: NoPlan, Text: "no plan newer than 10 min, no job is started"})
+			}
+		}
+		if e.acted != before {
+			e.next = modules[(at+1)%len(modules)].ID
+			if again {
+				e.next = m.ID
+			}
+		}
+	}
+}
+
+// fill starts in a free module the first step whose input covers it in full, or
+// else the first one covered for at least one run. A step without input does not
+// hold the module. It reports whether the module is to be tried again next.
+func (e *Engine) fill(ctx context.Context, m module, now time.Time) bool {
+	var best *step
+	var runs int
+	var waiting []*step
+	var missing []string
+	open, unchecked := false, false
+	for _, s := range e.steps {
+		if s.ModuleID != m.ID || s.left <= 0 {
+			continue
+		}
+		open = true
+		if e.resting(s, now) {
+			continue
+		}
+		limit := 0
+		if known := e.memos[s.key()]; known != nil {
+			limit = known.maxRuns
+		}
+		if h, held := e.holdOf(s.RecipeID, now); held {
+			e.reportHold(s.RecipeID, Decision{ModuleID: m.ID, Recipe: s.Name, Runs: s.left}, h)
+			continue
+		}
+		allowed := e.allowance(s)
+		if allowed < 1 {
+			continue
+		}
+		key := checkKey{m.Name, s.RecipeID}
+		if c, ok := e.checks[key]; !e.granted[key] && !(ok && e.valid(c, now)) {
+			// Not its turn: it keeps waiting, or a start waits for a new answer.
+			if ok && c.covered < 1 {
+				waiting = append(waiting, s)
+				missing = append(missing, strings.Join(c.missing, ", "))
+			} else {
+				unchecked = true
+			}
+			continue
+		}
+		c, ok := e.check(ctx, m, s, now)
+		if e.halted || e.resting(s, now) {
+			return false // It rests since this check: the game does not know the module.
+		}
+		if !ok {
+			break
+		}
+		if s.left <= 0 { // The check found that there is no such recipe.
+			continue
+		}
+		want := min(s.left, c.maxRuns, allowed)
+		if limit > 0 {
+			want = min(want, limit)
+		}
+		n := min(want, c.covered)
+		if n < 1 {
+			waiting = append(waiting, s)
+			missing = append(missing, strings.Join(c.missing, ", "))
+			continue
+		}
+		if best == nil || n == want {
+			best, runs = s, n
+		}
+		if n == want {
+			break
+		}
+	}
+	if !open {
+		delete(e.free, m.ID)
+		delete(e.startable, m.ID)
+		return false
+	}
+	free := since(e.free, m.ID, now)
+	if best != nil {
+		if idle := now.Sub(since(e.startable, m.ID, now)); idle > TIdle {
+			e.alert("idle:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: best.Name, Runs: runs, Text: fmt.Sprintf("the module has been free for %d min although there is work for it", int(idle.Minutes()))})
+		}
+		return e.start(ctx, m, best, runs, now)
+	}
+	if !unchecked {
+		delete(e.startable, m.ID)
+	}
+	for i, s := range waiting {
+		d := Decision{ModuleID: m.ID, Recipe: s.Name, Runs: s.left}
+		key := m.ID + ":" + s.RecipeID
+		d.Kind, d.Text = WaitingInput, "waiting for input: "+missing[i]
+		e.alert("waiting:"+key, d)
+		if waited := now.Sub(free); waited > TStuck {
+			d.Kind, d.Text = Stuck, fmt.Sprintf("has been waiting for input for %d min: %s", int(waited.Minutes()), missing[i])
+			e.alert("starved:"+key, d)
+		}
+	}
+	return false
+}
+
+// since returns the time kept under id, or keeps now.
+func since(times map[string]time.Time, id string, now time.Time) time.Time {
+	if at, ok := times[id]; ok {
+		return at
+	}
+	times[id] = now
+	return now
+}
+
+// check asks how many runs the cargo covers. ok is false if the game did not say.
+func (e *Engine) check(ctx context.Context, m module, s *step, now time.Time) (check, bool) {
+	key := checkKey{m.Name, s.RecipeID}
+	if c, ok := e.checks[key]; ok && e.valid(c, now) {
+		return c, true
+	}
+	e.checksAsked[key] = now
+	delete(e.granted, key)
+	r := e.call(ctx, "list_recipes", map[string]json.RawMessage{"module_id": m.raw, "recipe_id": s.recipeArg()})
+	if r.outcome == refused && r.reason == unknownModule {
+		e.unknownHere(m, s, now)
+		return check{}, false
+	}
+	if r.outcome == refused && r.reason == "unknown_recipe" {
+		e.drop(s, "the module has no such recipe, the step is dropped")
+		return check{}, true
+	}
+	if r.reason == notSent {
+		e.drop(s, "the plan has an id that is not one, the step is dropped")
+		return check{}, true
+	}
+	if r.outcome != executed {
+		return check{}, false
+	}
+	var reply struct {
+		Recipes []struct {
+			ID      observe.ID `json:"recipe_id"`
+			Name    string     `json:"name"`
+			MaxRuns float64    `json:"max_runs"`
+			Covered float64    `json:"runs_covered"`
+			Seconds float64    `json:"run_seconds"`
+			Outputs []output   `json:"outputs_per_run"`
+			Inputs  []struct {
+				Name string  `json:"name"`
+				Per  float64 `json:"per_run"`
+				Have float64 `json:"you_have"`
+			} `json:"inputs_per_run"`
+		} `json:"recipes"`
+	}
+	if json.Unmarshal(r.reply.Raw, &reply) != nil {
+		return check{}, false
+	}
+	for _, recipe := range reply.Recipes {
+		if string(recipe.ID) != s.RecipeID {
+			continue
+		}
+		c := check{at: now, cargoVersion: e.cargoVersion, covered: int(recipe.Covered), maxRuns: max(1, int(recipe.MaxRuns)), outputs: recipe.Outputs, runSeconds: recipe.Seconds}
+		for _, input := range recipe.Inputs {
+			if input.Have < input.Per {
+				c.missing = append(c.missing, input.Name)
+			}
+		}
+		if recipe.Name != "" {
+			s.Name = recipe.Name
+		}
+		e.checks[key] = c
+		return c, true
+	}
+	return check{}, false
+}
+
+// start starts n runs of s. It reports whether the module is to be tried again
+// next, with the limit on runs the game has named.
+func (e *Engine) start(ctx context.Context, m module, s *step, n int, now time.Time) bool {
+	known := e.memos[s.key()]
+	if known == nil {
+		known = &memo{}
+	}
+	args := map[string]json.RawMessage{
+		"module_id": m.raw,
+		"recipe_id": s.recipeArg(),
+		"runs":      json.RawMessage(strconv.Itoa(n)),
+	}
+	if len(s.ItemIDs) > 0 && !known.noItems {
+		args["item_ids"] = s.itemsArg()
+	}
+	if allow.Check("start_job", args, true) != nil {
+		e.drop(s, "the plan has an id that is not one, the step is dropped")
+		return false
+	}
+	_, withItems := args["item_ids"]
+	r := e.act(ctx, m.ID, "start_job", args, &Attempt{RecipeID: s.RecipeID, Recipe: s.Name, Runs: n, Takes: e.takes(m, s.RecipeID, n), WithItems: withItems})
+	if r.outcome == deferred {
+		return false
+	}
+	if known.noItems {
+		// Only now may a new plan bring stacks back.
+		known.bare = known.bare || r.outcome == executed || r.outcome == refused
+		e.replanDue = true
+	}
+	e.cargoVersion++
+	d := Decision{ModuleID: m.ID, Recipe: s.Name, Runs: n}
+	var reply struct {
+		JobID observe.ID `json:"job_id"`
+		Runs  float64    `json:"runs"`
+	}
+	switch {
+	case r.outcome == executed && json.Unmarshal(r.reply.Raw, &reply) == nil && reply.JobID != "":
+		d.Kind, d.Text = Started, "started"
+		if started := int(reply.Runs); started > 0 && started != n {
+			d.Runs, d.Text = started, fmt.Sprintf("started %d of the %d runs asked for", started, n)
+		}
+		s.left -= d.Runs
+		e.started[s.RecipeID] += d.Runs
+		*known = memo{noItems: known.noItems, bare: known.bare}
+		e.forget(m.ID)
+		e.failOthers(m.ID, e.now())
+		id := string(reply.JobID)
+		e.own[m.ID] = id
+		// It counts as running until the next reading says how long it takes.
+		job := observe.Job{ID: id, RecipeID: s.RecipeID, Recipe: s.Name, Runs: d.Runs}
+		e.seen[m.ID] = seenJob{Job: job, at: now, left: TStuck}
+		e.expect(m, job, e.takes(m, s.RecipeID, d.Runs), now)
+		e.emit(d)
+		e.unsaved = &d
+		return false
+	case r.outcome == executed || r.outcome == unknown:
+		e.replanDue = true
+		d.Kind, d.Text = StartUnconfirmed, "no answer to the start, the next reading will tell"
+		e.emit(d)
+		return false
+	case r.reason == notSent:
+		e.drop(s, "the call was not permitted, the step is dropped")
+		return true
+	case r.outcome == notExecuted, r.reason == "busy":
+		e.settleBusy(m, r.reply, now)
+		return false
+	}
+	if r.reason == unknownModule {
+		e.unknownHere(m, s, now)
+		return false
+	}
+	e.memos[s.key()] = known
+	if limit := maxRuns(r.reply); r.reason == "too_many_runs" && limit >= 1 && limit < n && known.maxRuns == 0 {
+		known.maxRuns = limit
+		return true
+	}
+	*known = memo{rest: now.Add(TRecheck), noItems: known.noItems, bare: known.bare}
+	if r.reason == "not_an_input" && withItems {
+		// The plan would name the same stacks again, so a new one is asked for
+		// only after a start without them.
+		known.noItems = true
+	} else {
+		e.replanDue = true
+	}
+	d.Kind, d.Text = RefusedStart, "the game refused to start the job: "+r.reason
+	e.alert("refused:"+m.ID+":"+s.RecipeID+":"+r.reason, d)
+	return false
+}
+
+// unknownHere lets a step rest after the game did not know its module, longer each
+// time. If the module is gone, the next reading drops the step.
+func (e *Engine) unknownHere(m module, s *step, now time.Time) {
+	known := e.memos[s.key()]
+	if known == nil {
+		known = &memo{}
+		e.memos[s.key()] = known
+	}
+	pause := min(TUnknownMax, TRecheck<<min(known.unknown, 4))
+	known.unknown++
+	known.rest = now.Add(pause)
+	e.outOfReach(m.ID, now, true)
+	e.alert("unknown:"+m.ID, Decision{Kind: Stuck, ModuleID: m.ID, Recipe: s.Name, Runs: s.left, Text: fmt.Sprintf("%s: %s is tried again in %d min", unknownText(m.ID), s.Name, int(pause.Minutes()))})
+}
+
+// settleBusy looks at the job the game named when it refused a start as busy: it
+// may be the one an earlier lost call has started. If none was lost, the pilot
+// or another program has started it, and its work is not to be done again.
+func (e *Engine) settleBusy(m module, reply gp.Reply, now time.Time) {
+	var job struct {
+		ID           observe.ID `json:"job_id"`
+		RecipeID     observe.ID `json:"recipe_id"`
+		Recipe       string     `json:"recipe"`
+		State        string     `json:"state"`
+		Runs         float64    `json:"runs"`
+		Left         float64    `json:"seconds_left"`
+		StartedByYou *bool      `json:"started_by_you"`
+	}
+	if json.Unmarshal(gp.Detail(reply)["job"], &job) != nil || job.ID == "" {
+		return
+	}
+	if job.State != jobRunning && job.State != jobReady && job.State != jobPaused {
+		return
+	}
+	if e.own[m.ID] == string(job.ID) {
+		return // Counted already, only the reading was late.
+	}
+	mine := job.StartedByYou == nil || *job.StartedByYou
+	if a, ok := e.match(m.ID, string(job.RecipeID), int(job.Runs), e.unconfirmedFor(), e.now()); ok && mine {
+		runs := e.confirm(m.ID, a, string(job.ID), job.Recipe, int(job.Runs))
+		e.expect(m, observe.Job{ID: string(job.ID), RecipeID: a.RecipeID, Recipe: job.Recipe, Runs: runs}, a.Takes, now)
+		return
+	}
+	theirs := observe.Job{ID: string(job.ID), RecipeID: string(job.RecipeID), Recipe: job.Recipe, Runs: int(job.Runs)}
+	e.countOn(m.ID, theirs)
+	takes := time.Duration(job.Left * float64(time.Second))
+	if takes <= 0 {
+		takes = e.takes(m, theirs.RecipeID, theirs.Runs)
+	}
+	e.expect(m, theirs, takes, now)
+	if known := e.jobs[m.ID]; known.JobID == theirs.ID {
+		known.foreign = true
+		e.jobs[m.ID] = known
+		e.capForeign()
+	}
+}
+
+func maxRuns(reply gp.Reply) int {
+	var n float64
+	if json.Unmarshal(gp.Detail(reply)["max_runs"], &n) != nil {
+		return 0
+	}
+	return int(n)
+}

@@ -54,7 +54,7 @@ func (e Exec) Call(ctx context.Context, command string, args map[string]json.Raw
 	}
 	exit := -1
 	if e.OnCall != nil {
-		record := Record{At: time.Now(), Command: command}
+		record := Record{At: time.Now(), Command: command, Source: sourceOf(ctx)}
 		// Arguments that are not valid JSON are refused and recorded as empty.
 		record.Args, _ = json.Marshal(args)
 		defer func() {
@@ -67,8 +67,7 @@ func (e Exec) Call(ctx context.Context, command string, args map[string]json.Raw
 			}
 			record.Reason = truncate(record.Reason, maxReason)
 			if record.Refused {
-				record.Command = truncate(record.Command, maxCommand)
-				record.Args = truncateArgs(record.Args)
+				record.cut()
 			}
 			record.Duration = time.Since(record.At)
 			e.OnCall(record)
@@ -84,28 +83,42 @@ func (e Exec) Call(ctx context.Context, command string, args map[string]json.Raw
 	if err != nil {
 		return Reply{}, err
 	}
-	program, groups := e.Program, e.Groups
-	if program == "" {
-		program = DefaultProgram
-	}
+	groups := e.Groups
 	if groups == "" {
 		groups = DefaultGroups
 	}
 	if len(e.Command) == 0 {
 		return Reply{}, fmt.Errorf("%w: %w", ErrNotStarted, errNoCommand)
 	}
-	argv := append(slices.Clone(e.Command), "--program", program, "--groups", groups, "call-json")
-	result, err := run(ctx, argv, request, e.Timeout)
+	argv := append(slices.Clone(e.Command), "--program", e.program(), "--groups", groups)
+	if id := controllerOf(ctx); id != "" {
+		if class, _ := allow.ClassOf(command); class == allow.Produce {
+			argv = append(argv, "--controller", id)
+		}
+	}
+	result, err := run(ctx, append(argv, "call-json"), request, e.Timeout)
 	exit = result.exit
+	return replyOf(result, err)
+}
+
+func (e Exec) program() string {
+	if e.Program == "" {
+		return DefaultProgram
+	}
+	return e.Program
+}
+
+// replyOf reads the reply of a program that has ended.
+func replyOf(result output, err error) (Reply, error) {
 	if err != nil {
 		return Reply{}, err
 	}
-	reply, err = parseReply(result.stdout, result.stderr)
-	if exit != 0 && (err != nil || Reason(reply) == "") {
+	reply, err := parseReply(result.stdout, result.stderr)
+	if result.exit != 0 && (err != nil || Reason(reply) == "") {
 		if err != nil {
-			return Reply{}, fmt.Errorf("%w: exit status %d: %w", ErrExitStatus, exit, err)
+			return Reply{}, fmt.Errorf("%w: exit status %d: %w", ErrExitStatus, result.exit, err)
 		}
-		return Reply{}, fmt.Errorf("%w: exit status %d", ErrExitStatus, exit)
+		return Reply{}, fmt.Errorf("%w: exit status %d", ErrExitStatus, result.exit)
 	}
 	return reply, err
 }

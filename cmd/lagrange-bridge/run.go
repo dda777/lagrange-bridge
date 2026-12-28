@@ -96,7 +96,8 @@ func printable(s string) string {
 }
 
 func runBridge(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
-	if err := noArgs(flag.NewFlagSet("run", flag.ContinueOnError), args, stderr); err != nil {
+	options, err := runFlags(args, stderr)
+	if err != nil {
 		return err
 	}
 	dir, err := auth.ConfigDir()
@@ -138,9 +139,24 @@ func runBridge(ctx context.Context, args []string, stdout, stderr io.Writer) (er
 	if err != nil {
 		return err
 	}
-	loop.GP, loop.Clients, loop.Events, loop.Site = exec, gp.Clients, exec, client
-	loop.Auth, loop.Journal = &auth.Source{Store: store, Client: client}, j
+	unlockGame, ok, err := lockGame(exec.Command)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("lagrange-bridge run is already running for this game (LAGRANGE_GP)")
+	}
+	defer unlockGame()
+	source := &auth.Source{Store: store, Client: client}
+	loop.Clients, loop.Events, loop.Site = gp.Clients, exec, client
+	loop.Auth, loop.Journal = source, j
+	if err := setUpProduction(loop, options, dir, exec, client, source, j); err != nil {
+		return err
+	}
 	logger.Printf("lagrange-bridge %s is running, stop it with Ctrl+C", version.Version)
+	if options.produce {
+		logger.Print("It may start and collect production jobs. To stop that, press Pause on the site or Ctrl+C here.")
+	}
 	started = true
 	return loop.Run(ctx)
 }
@@ -192,6 +208,10 @@ func showStatus(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "site: %s\ngame: %s\nlast sent: %s\nversion: %s\n", printable(s.Site), printable(s.Game), sent, printable(s.Version))
 	fmt.Fprintf(stdout, "events: %s\n", printable(eventsLine(s.Events)))
+	if s.Calls != "" {
+		fmt.Fprintf(stdout, "calls of the site: %s\n", printable(s.Calls))
+	}
+	showProduction(stdout, s.Production)
 	if s.LastError != "" {
 		fmt.Fprintf(stdout, "last error: %s\n", printable(s.LastError))
 	}
