@@ -35,8 +35,8 @@ The allow list compiled into the program
 ([internal/allow/allow.go](internal/allow/allow.go)) also permits these read
 commands: `list_recipes`, `list_modules`, `list_sections`, `list_storage`,
 `preview_recipe`, `available_commands`. The engine in the bridge uses
-`list_recipes`. The site may ask for any of them while the bridge runs with
-`--produce`.
+`list_recipes`. Of these the site may ask for `list_recipes` only, while the bridge
+runs with `--produce`.
 
 The other ways the bridge starts `ghostprotocol`:
 
@@ -368,9 +368,14 @@ With `--produce` more is sent:
   materials of running jobs, after the engine has edited it: free modules you
   excluded or left out of `--only` are removed, busy ones among them lose their
   name, and jobs of the bridge that this reading does not show are added;
-- with the engine on the site, the game's replies to the calls the site sends,
-  as the game gave them. Among them are the raw cargo and industry too. Of an error
-  that `ghostprotocol` itself reports, only the short code is sent.
+- for a call the site sends, only the fields it reads of the reply
+  ([internal/reply](internal/reply)). `list_industry`: the module and job fields
+  listed above. `list_cargo`: every stack with its item id, type, quantity and unit,
+  without containers. `list_recipes`: recipes, amounts and the ids of the stacks
+  they take. `start_job`: the job id and the runs. `collect_output`, `stack_all`,
+  `pause_job` and `resume_job`: nothing but the outcome. A refusal: its codes, the
+  numbers the game gave and your own job in the module, never its text. The site
+  cannot ask for `get_ship_state` or any read command not named here.
 
 `link` also sends a name for this computer (`bridge` unless you pass `--name`), the
 platform and the permissions it asks for.
@@ -382,9 +387,7 @@ Never sent by the bridge on its own: the ship's position, its solar system, its
 ids, the local journal. Without `--produce` nothing but the totals of `list_cargo`
 and the room in the cargo is sent: no item ids, no container ids or names, no
 volumes of single stacks. The code that makes them is
-[internal/bridge/cargo.go](internal/bridge/cargo.go). With `--produce` and the
-engine on the site, the site may ask for `get_ship_state`, and that reply is sent
-whole.
+[internal/bridge/cargo.go](internal/bridge/cargo.go).
 
 Everything goes to `https://lagrange.social` and nowhere else. The variable
 `LAGRANGE_API` points the program at another server for development. Tokens are
