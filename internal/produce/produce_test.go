@@ -158,12 +158,56 @@ func TestServeCallsOfTheSite(t *testing.T) {
 		r := newRig(p)
 		r.gate.Engine = site.ModeServer
 		c.change(r)
-		if got := r.gate.Serve(ctx, "list_industry") == nil; got != c.read {
+		if got := r.gate.Serve(ctx, "list_industry", nil) == nil; got != c.read {
 			t.Errorf("%s: read %v", name, got)
 		}
 		for _, command := range []string{"start_job", "collect_output", "stack_all"} {
-			if got := r.gate.Serve(ctx, command) == nil; got != c.make {
+			if got := r.gate.Serve(ctx, command, nil) == nil; got != c.make {
 				t.Errorf("%s: %s %v", name, command, got)
+			}
+		}
+	}
+}
+
+// A click of the pilot on the site: only what he set on this computer counts.
+func TestServeAClickOfThePilot(t *testing.T) {
+	ctx := gp.WithSource(context.Background(), gp.SourcePilot)
+	args := map[string]json.RawMessage{"module_id": json.RawMessage(`7`)}
+	for name, c := range map[string]struct {
+		change func(r *rig)
+		ok     bool
+	}{
+		"runs":                    {func(*rig) {}, true},
+		"idle":                    {func(r *rig) { r.gate.site.State = "idle" }, true},
+		"paused":                  {func(r *rig) { r.gate.site.State = "paused" }, true},
+		"not heard of yet":        {func(r *rig) { r.gate.site = nil }, true},
+		"the other mode":          {func(r *rig) { r.gate.site.Mode = "other" }, true},
+		"starts are held":         {func(r *rig) { r.gate.HoldStarts(time.Hour) }, true},
+		"a change is announced":   {func(r *rig) { r.gate.Stale = func() bool { return true } }, true},
+		"excluded for the engine": {func(r *rig) { r.gate.site.Excluded = []string{"7"} }, true},
+		"among --only":            {func(r *rig) { r.gate.Only = []string{"7"} }, true},
+		"not among --only":        {func(r *rig) { r.gate.Only = []string{"8"} }, false},
+		"off here":                {func(r *rig) { r.gate.Local = false }, false},
+		"no right in the link":    {func(r *rig) { r.scope = r.scope[:1] }, false},
+		"saved state damaged":     {func(r *rig) { r.gate.Broken = "x" }, false},
+	} {
+		for _, engine := range []string{site.ModeServer, site.ModeLocal} {
+			r := newRig(running())
+			r.gate.Engine = engine
+			c.change(r)
+			g := &game{reply: `{"ok":true}`}
+			caller := &Caller{Game: g, Gate: r.gate, Clock: r.clock}
+			_, err := caller.Call(ctx, "collect_output", args)
+			if served := r.gate.Serve(ctx, "collect_output", args) == nil; served != c.ok || (err == nil) != c.ok || (len(g.calls) == 1) != c.ok {
+				t.Errorf("%s, engine %s: served %v, called %q, %v", name, engine, served, g.calls, err)
+			}
+			for _, command := range []string{"start_job", "stack_all", "pause_job", "resume_job", "list_industry", "jettison"} {
+				if err := r.gate.Serve(ctx, command, args); gp.Kind(gp.Reply{}, err) != gp.NotSent {
+					t.Errorf("%s: %s %v", name, command, err)
+				}
+			}
+			if r.gate.Serve(ctx, "collect_output", nil) == nil {
+				t.Errorf("%s: without a module", name)
 			}
 		}
 	}
@@ -442,10 +486,10 @@ func TestOnlyRefusesStacking(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	r.gate.Engine, r.gate.site.Mode = site.ModeServer, site.ModeServer
-	if r.gate.Serve(context.Background(), "stack_all") == nil {
+	if r.gate.Serve(context.Background(), "stack_all", nil) == nil {
 		t.Error("the site may stack")
 	}
-	if err := r.gate.Serve(context.Background(), "start_job"); err != nil {
+	if err := r.gate.Serve(context.Background(), "start_job", nil); err != nil {
 		t.Error(err) // Which module is checked with the call itself.
 	}
 }

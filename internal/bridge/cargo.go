@@ -11,7 +11,8 @@ import (
 )
 
 // This file is all that is made of the game's list_cargo reply: what
-// aggregateCargo returns is the only part of it that leaves the computer.
+// aggregateCargo and withSpace return is the only part of it that leaves the
+// computer.
 
 const (
 	maxCargoRows = 2000
@@ -106,6 +107,63 @@ func aggregateCargo(raw []byte) ([]byte, cargoStats, error) {
 		Items []cargoRow `json:"items"`
 	}{rows})
 	return out, stats, err
+}
+
+// cargoSpace is the room in all containers together, in m3. Largest is the free
+// room of the one that has most.
+type cargoSpace struct {
+	Capacity float64 `json:"capacity"`
+	Used     float64 `json:"used"`
+	Free     float64 `json:"free"`
+	Largest  float64 `json:"largest"`
+}
+
+// withSpace adds the room in the cargo to totals, which aggregateCargo made of the
+// same reply. Containers for one kind of item only do not count. If any other
+// cannot be read, the totals stay as they are: half a number would mislead.
+func withSpace(totals, raw []byte) []byte {
+	var reply struct {
+		Containers []struct {
+			Capacity, Used, Free *float64
+			Dedicated            *bool
+		}
+	}
+	if json.Unmarshal(raw, &reply) != nil {
+		return totals
+	}
+	var s cargoSpace
+	count := 0
+	for _, c := range reply.Containers {
+		if c.Dedicated != nil && *c.Dedicated {
+			continue
+		}
+		if c.Dedicated == nil || c.Capacity == nil || c.Used == nil || c.Free == nil || min(*c.Capacity, *c.Used, *c.Free) < 0 {
+			return totals
+		}
+		count++
+		s.Capacity, s.Used, s.Free = s.Capacity+*c.Capacity, s.Used+*c.Used, s.Free+*c.Free
+		s.Largest = max(s.Largest, *c.Free)
+	}
+	if count == 0 {
+		return totals
+	}
+	// In whole litres: the order of the containers must not show in the sum.
+	for _, v := range []*float64{&s.Capacity, &s.Used, &s.Free, &s.Largest} {
+		*v = math.Round(*v*1000) / 1000
+	}
+	var cargo struct {
+		Items json.RawMessage `json:"items"`
+		Space cargoSpace      `json:"space"`
+	}
+	cargo.Space = s
+	if json.Unmarshal(totals, &cargo) != nil {
+		return totals
+	}
+	out, err := json.Marshal(cargo)
+	if err != nil {
+		return totals
+	}
+	return out
 }
 
 // text is raw as a string of at most limit characters, or "" if it is not one.

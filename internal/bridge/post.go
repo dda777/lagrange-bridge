@@ -99,6 +99,7 @@ func (l *Loop) post(ctx context.Context, s site.Snapshot) error {
 			l.forgetCargo()
 		}
 		l.answered = asked
+		l.takesSpace = reply.CargoSpace
 		l.heard(reply.Production)
 		l.refusedNoted = false
 		l.poll = min(max(time.Duration(reply.PollMs)*time.Millisecond, minPoll), maxPoll)

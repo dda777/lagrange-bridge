@@ -207,6 +207,8 @@ type fakeSite struct {
 	pollMs   int
 	// needCargo is asked for once, by the next post that is taken.
 	needCargo bool
+	// takesSpace: the site knows the room in the cargo.
+	takesSpace bool
 	// gzipRefused is reported once; wire replaces the size on the wire.
 	gzipRefused bool
 	wire        func(site.Snapshot) int
@@ -247,7 +249,7 @@ func (s *fakeSite) PostState(ctx context.Context, token string, snap site.Snapsh
 		}
 	}
 	s.posts = append(s.posts, snap)
-	reply := site.Reply{PollMs: s.pollMs, NeedCargo: s.needCargo, GzipRefused: s.gzipRefused}
+	reply := site.Reply{PollMs: s.pollMs, NeedCargo: s.needCargo, CargoSpace: s.takesSpace, GzipRefused: s.gzipRefused}
 	s.needCargo, s.gzipRefused = false, false
 	return reply, nil
 }

@@ -64,10 +64,17 @@ func controllerOf(ctx context.Context) string {
 
 type sourceKey struct{}
 
+// SourcePilot marks a call the pilot asked for by a click on the site. It is more
+// than a label: the gate lets such a call collect and nothing else.
+const SourcePilot = "pilot"
+
 // WithSource has the records of the calls made with ctx say who asked for them.
 func WithSource(ctx context.Context, source string) context.Context {
 	return context.WithValue(ctx, sourceKey{}, source)
 }
+
+// ByPilot tells whether the calls made with ctx are those of SourcePilot.
+func ByPilot(ctx context.Context) bool { return sourceOf(ctx) == SourcePilot }
 
 func sourceOf(ctx context.Context) string {
 	source, _ := ctx.Value(sourceKey{}).(string)

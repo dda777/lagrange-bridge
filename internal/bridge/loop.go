@@ -128,9 +128,13 @@ type Loop struct {
 	industry   []byte
 	industryAt *int64
 	cargo      []byte
-	cargoAt    *int64
-	cargoRead  time.Time
-	ship       *site.Ship
+	// cargoSpaced is cargo with the room in it. It goes out instead once the site
+	// has said that it takes that: an older one refuses the whole snapshot.
+	cargoSpaced []byte
+	takesSpace  bool
+	cargoAt     *int64
+	cargoRead   time.Time
+	ship        *site.Ship
 	// cargoRefused is the size of the cargo in a snapshot the site found too
 	// large, or 0.
 	cargoRefused int

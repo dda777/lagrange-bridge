@@ -29,7 +29,8 @@ type Entry struct {
 	Kind    string          `json:"kind,omitempty"`
 	Reason  string          `json:"reason,omitempty"`
 	Refused bool            `json:"refused,omitempty"`
-	// Source is "server" for a call the site asked for.
+	// Source is "server" for a call the engine on the site asked for and "pilot"
+	// for one the pilot clicked there.
 	Source string `json:"source,omitempty"`
 	// ExitCode is -1 if no process exited by itself. It is nil, and left out,
 	// for a line about no process and for a status of 0 nobody asks about.

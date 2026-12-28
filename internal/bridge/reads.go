@@ -207,6 +207,9 @@ func (l *Loop) lastReading() *site.Snapshot {
 	s.Ship = l.ship
 	s.Industry, s.IndustryAt = l.industry, l.industryAt
 	s.Cargo, s.CargoAt = l.cargo, l.cargoAt
+	if l.takesSpace {
+		s.Cargo = l.cargoSpaced
+	}
 	return s
 }
 
@@ -254,7 +257,7 @@ func (l *Loop) keepCargo(raw []byte) {
 	l.noteCargo(noteSkipped, skipped, "")
 	l.noteCargo(noteCut, cut, "")
 	at := l.now().UnixMilli()
-	l.cargo, l.cargoAt = totals, &at
+	l.cargo, l.cargoSpaced, l.cargoAt = totals, withSpace(totals, raw), &at
 }
 
 // noteCargo writes a note about the cargo unless it is the one of its kind
@@ -275,7 +278,7 @@ func (l *Loop) closed() *site.Snapshot {
 	l.game = gameClosed
 	// What was read may belong to another character by the time it is back.
 	l.industry, l.industryAt = nil, nil
-	l.cargo, l.cargoAt, l.cargoRead, l.ship = nil, nil, time.Time{}, nil
+	l.cargo, l.cargoSpaced, l.cargoAt, l.cargoRead, l.ship = nil, nil, nil, time.Time{}, nil
 	l.backoff, l.gameAfter, l.unreadable = 0, time.Time{}, false
 	l.forgetCargo()
 	l.stopEvents()

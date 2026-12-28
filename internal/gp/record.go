@@ -26,7 +26,8 @@ type Record struct {
 	// program wrote to stderr, so it must not be sent to a server unfiltered.
 	Reason  string
 	Refused bool
-	// Source is who asked for the call: "server", or empty for the bridge itself.
+	// Source is who asked for the call: "server", SourcePilot, or empty for the
+	// bridge itself.
 	Source string
 	// ExitCode is -1 if no process exited by itself.
 	ExitCode int

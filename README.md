@@ -68,6 +68,21 @@ game granted. It learns about a missing one when the game refuses an action, and
 then stops producing until you have paired again and pressed continue on the
 site.
 
+### Collect to cargo
+
+The production page has a button, Collect to cargo, on every module whose job is
+ready. It also works for jobs you started by hand, which the engine leaves alone.
+One click is one `collect_output` for that module.
+
+The button needs the first three things of the list above and not the fourth: it
+works while production is off or paused, wherever the engine runs, and in modules
+you told the engine to leave alone. `--only` still counts. A call made by a click
+can carry no other command, the bridge refuses it.
+
+If your cargo has too little room, the game refuses, and the product stays in the
+module. The page shows how much room it needs and how much is free, before the
+click if the site can work it out and after it from the answer of the game.
+
 ### Where the engine runs
 
 The engine decides what to start next. It runs in one of two places, and the
@@ -123,7 +138,7 @@ module waits longer between jobs.
 | Command | When |
 | ------- | ---- |
 | `start_job` | a module is free, the plan has a job for it and the input for at least one run is in the cargo |
-| `collect_output` | a job the bridge started is ready |
+| `collect_output` | a job the bridge started is ready, or you pressed Collect to cargo on the site |
 | `stack_all` | at most every 10 minutes, to merge split stacks in your cargo; never with `--only` |
 | `pause_job`, `resume_job` | never by the engine in the bridge; the site may send them |
 
@@ -232,6 +247,9 @@ A snapshot of your production holds:
   ([internal/bridge/industry.go](internal/bridge/industry.go));
 - your cargo as totals per item type: type id, type name, quantity and unit.
   The bridge adds up the stacks of one type across containers;
+- how much room the cargo has, in m³: the capacity, the used and the free room of
+  all containers together, and the free room of the emptiest one. It goes out only
+  to a site that says it takes it;
 - events: a job started, ready, collected, paused or resumed, a module went
   offline, the game opened or closed, a server shutdown. They carry at most a
   module name, a recipe name and a number of runs, or the time of the shutdown
@@ -276,10 +294,11 @@ Folders, your user name and your hostname are not sent.
 
 Never sent by the bridge on its own: the ship's position, its solar system, its
 ids, the local journal. Without `--produce` nothing but the totals of `list_cargo`
-is sent: no item ids, no container ids or names, no volumes. The code that makes
-them is [internal/bridge/cargo.go](internal/bridge/cargo.go). With `--produce` and
-the engine on the site, the site may ask for `get_ship_state`, and that reply is
-sent whole.
+and the room in the cargo is sent: no item ids, no container ids or names, no
+volumes of single stacks. The code that makes them is
+[internal/bridge/cargo.go](internal/bridge/cargo.go). With `--produce` and the
+engine on the site, the site may ask for `get_ship_state`, and that reply is sent
+whole.
 
 Everything goes to `https://lagrange.social` and nowhere else. The variable
 `LAGRANGE_API` points the program at another server for development. Tokens are
@@ -391,8 +410,9 @@ it:
 - `journal.jsonl`: every game command, refused ones included, with its
   arguments and outcome but never the reply; every start of `events` and `pair`;
   every change of state and every decision of the engine. Calls the site asked for
-  carry `"source":"server"`. The `ghostprotocol list` checks are not written. At
-  5 MiB the file becomes `journal.jsonl.1`, which replaces the previous one.
+  carry `"source":"server"`, and those you clicked there `"source":"pilot"`. The
+  `ghostprotocol list` checks are not written. At 5 MiB the file becomes
+  `journal.jsonl.1`, which replaces the previous one.
 - `status.json`: what `status` reads.
 - `engine.json`: with `--engine local`, the jobs the bridge has started and what
   it has spent of the budget.

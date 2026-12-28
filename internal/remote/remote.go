@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -23,8 +24,10 @@ import (
 )
 
 const (
-	// Source marks the calls of the site in the journal.
+	// Source marks the calls of the site in the journal, but for those of the pilot.
 	Source = "server"
+	// The origins of a call. A site that names none means its engine.
+	originEngine, originPilot = "engine", "pilot"
 	// executeWithin is the longest a call may wait for its execution, whatever
 	// its expiresAt says.
 	executeWithin = 30 * time.Second
@@ -67,9 +70,9 @@ type Store interface {
 
 // Call is one call of the site that waits for its execution.
 type Call struct {
-	id, command string
-	args        map[string]json.RawMessage
-	badArgs     bool
+	id, command, origin string
+	args                map[string]json.RawMessage
+	badArgs             bool
 	// expires is by the clock of the site.
 	expires time.Time
 }
@@ -95,8 +98,9 @@ type Calls struct {
 	// Produce is the pilot's local switch: without it no production command
 	// passes the allow list.
 	Produce bool
-	// Allowed gives a reason not to execute a command now.
-	Allowed func(ctx context.Context, command string) error
+	// Allowed gives a reason not to execute a command now. gp.ByPilot tells it
+	// whose the call is.
+	Allowed func(ctx context.Context, command string, args map[string]json.RawMessage) error
 	// Post sends a result to the site. It is used from other goroutines.
 	Post  func(ctx context.Context, id string, r site.CallResult) error
 	Store Store
@@ -173,6 +177,7 @@ func (c *Calls) Accept(e site.ServerEvent) {
 	var in struct {
 		ID        string          `json:"id"`
 		Command   string          `json:"command"`
+		Origin    string          `json:"origin"`
 		Arguments json.RawMessage `json:"arguments"`
 		SentAt    int64           `json:"sentAt"`
 		ExpiresAt int64           `json:"expiresAt"`
@@ -190,7 +195,7 @@ func (c *Calls) Accept(e site.ServerEvent) {
 		}
 		return
 	}
-	next := Call{id: in.ID, command: in.Command, expires: time.UnixMilli(min(in.ExpiresAt, in.SentAt+executeWithin.Milliseconds()))}
+	next := Call{id: in.ID, command: in.Command, origin: in.Origin, expires: time.UnixMilli(min(in.ExpiresAt, in.SentAt+executeWithin.Milliseconds()))}
 	if len(in.Arguments) > 0 {
 		next.badArgs = json.Unmarshal(in.Arguments, &next.args) != nil
 	}
@@ -211,7 +216,11 @@ func (c *Calls) Execute(ctx context.Context, next Call) {
 	if ctx.Err() != nil {
 		return
 	}
-	ctx = gp.WithSource(ctx, Source)
+	source := Source
+	if next.origin == originPilot {
+		source = gp.SourcePilot
+	}
+	ctx = gp.WithSource(ctx, source)
 	if c.expired(next) {
 		c.refuse(ctx, next, site.ResultExpired, "it came too late")
 		return
@@ -220,8 +229,11 @@ func (c *Calls) Execute(ctx context.Context, next Call) {
 	if err == nil && next.badArgs {
 		err = allow.ErrBadArgument
 	}
+	if err == nil && !slices.Contains([]string{"", originEngine, originPilot}, next.origin) {
+		err = fmt.Errorf("%w: the origin %.20q is not known", allow.ErrNotAllowed, next.origin)
+	}
 	if err == nil && c.Allowed != nil {
-		err = c.Allowed(ctx, next.command)
+		err = c.Allowed(ctx, next.command, next.args)
 	}
 	if err != nil {
 		c.refuse(ctx, next, site.ResultNotAllowed, err.Error())

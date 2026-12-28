@@ -38,6 +38,8 @@ type factory struct {
 	// lose has the answers of one command lost after it was carried out, deny has
 	// it refused for lack of a scope.
 	lose, deny string
+	// full, if set, is the answer to a collect.
+	full string
 	// shows: jobs are not listed before.
 	shows time.Time
 	busy  int // calls under way
@@ -130,6 +132,9 @@ func (f *factory) answer(command string, args map[string]json.RawMessage) string
 		if job == nil || job.end.After(f.clock.Now()) {
 			return refuse("nothing_made")
 		}
+		if f.full != "" {
+			return f.full
+		}
 		delete(f.jobs, module)
 		return `{"ok":true}`
 	case "stack_all":
@@ -162,12 +167,14 @@ type prodSite struct {
 	mu         sync.Mutex
 	production *site.Production
 	// holdTo: the site says that no job may be started before.
-	holdTo    time.Time
-	clock     *clock
-	plan      string
-	planErr   error
-	plans     int
-	planned   []string
+	holdTo  time.Time
+	clock   *clock
+	plan    string
+	planErr error
+	plans   int
+	planned []string
+	// planBy, if set, makes the plan from the industry the engine sends.
+	planBy    func(industry string) string
 	decisions []site.Decision
 	results   []string
 }
@@ -258,6 +265,9 @@ func (r *prodRig) connect() {
 			r.site.planned = append(r.site.planned, string(industry))
 			if !strings.Contains(string(cargo), "item_id") {
 				r.t.Error("the plan needs the cargo as it is")
+			}
+			if r.site.planBy != nil {
+				return json.RawMessage(r.site.planBy(string(industry))), nil
 			}
 			return json.RawMessage(r.site.plan), r.site.planErr
 		}}

@@ -61,6 +61,8 @@ type Reply struct {
 	PollMs int `json:"pollMs"`
 	// NeedCargo asks for the cargo in the next snapshot.
 	NeedCargo bool `json:"needCargo"`
+	// CargoSpace: the site takes the room in the cargo along with its totals.
+	CargoSpace bool `json:"cargoSpace"`
 	// Production is what the pilot has set on the site, or nil if the site did
 	// not say or said it in a form that is not understood.
 	Production *Production `json:"-"`
