@@ -141,7 +141,7 @@ func TestNothingOfTheCanAndTheHostIsSent(t *testing.T) {
 	r.wait()
 	for _, reply := range []string{
 		`{"code":-32000,"data":{"code":"game_error","detail":{"reason":"docked"}},"message":"The ship is docked: undock first (undock)"}`,
-		`{"items":[{"type_id":97946,"type_name":"Lampblack","quantity":5,"volume":1,"owner_name":"Flaud"}],"owner_name":"Flaud"}`,
+		`{"items":[{"type_id":97946,"type_name":"Lampblack","quantity":5,"volume":1,"owner_name":"Zz Owner"}],"owner_name":"Zz Owner"}`,
 	} {
 		r.factory.picked = reply
 		r.byPilot(pilot, "list_container", ballOf(jetCan))
@@ -156,7 +156,7 @@ func TestNothingOfTheCanAndTheHostIsSent(t *testing.T) {
 	if !strings.Contains(string(sent), jetCan) || !strings.Contains(string(sent), `"kind":"game","reason":"docked"`) {
 		t.Fatalf("the can or the reason was not sent: %s", sent)
 	}
-	for _, secret := range []string{"Zz", "Flaud", "2112000001", "1000004876630", "owner", "9223372036823112205", "target", "docking_mode", "magnet", "7.25", "8.5", "undock"} {
+	for _, secret := range []string{"Zz", "Zz Owner", "2112000001", "1000004876630", "owner", "9223372036823112205", "target", "docking_mode", "magnet", "7.25", "8.5", "undock"} {
 		if strings.Contains(string(sent), secret) {
 			t.Errorf("%q is sent", secret)
 		}
