@@ -211,10 +211,14 @@ type fakeSite struct {
 	takesSpace bool
 	// takesContainers: the site knows the room in each container.
 	takesContainers bool
+	// takesAccepts: the site knows what the game takes for a recipe.
+	takesAccepts bool
 	// takesNearby: the site knows what lies nearby; needNearby is asked for once.
 	takesNearby, needNearby bool
 	// takesDocked: the site knows Nearby.Docked.
 	takesDocked bool
+	// takesPlace: the site knows Nearby.Place.
+	takesPlace bool
 	// takesOnly: the site knows the ids of --only.
 	takesOnly bool
 	// takesRefine: the site knows Bridge.Refine.
@@ -259,7 +263,7 @@ func (s *fakeSite) PostState(ctx context.Context, token string, snap site.Snapsh
 		}
 	}
 	s.posts = append(s.posts, snap)
-	reply := site.Reply{PollMs: s.pollMs, NeedCargo: s.needCargo, CargoSpace: s.takesSpace, CargoContainers: s.takesContainers, Nearby: s.takesNearby, NeedNearby: s.needNearby, Docked: s.takesDocked, Only: s.takesOnly, Refine: s.takesRefine, GzipRefused: s.gzipRefused}
+	reply := site.Reply{PollMs: s.pollMs, NeedCargo: s.needCargo, CargoSpace: s.takesSpace, CargoContainers: s.takesContainers, CargoAccepts: s.takesAccepts, Nearby: s.takesNearby, NeedNearby: s.needNearby, Docked: s.takesDocked, Place: s.takesPlace, Only: s.takesOnly, Refine: s.takesRefine, GzipRefused: s.gzipRefused}
 	s.needCargo, s.gzipRefused, s.needNearby = false, false, false
 	return reply, nil
 }

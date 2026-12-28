@@ -31,8 +31,13 @@ type Caller struct {
 	Writer *Writer
 	// Before runs before each call; it may be nil.
 	Before func()
+	// Recipes takes each good reply to list_recipes; it may be nil.
+	Recipes func(args map[string]json.RawMessage, raw []byte)
 
 	reading *Reading
+	// acted is when the last action has come back, whoever asked for it and whatever
+	// came of it.
+	acted time.Time
 	// silent: a call since the last begin brought no answer.
 	silent bool
 }
@@ -65,6 +70,9 @@ func (c *Caller) Call(ctx context.Context, command string, args map[string]json.
 		return gp.Reply{}, err
 	}
 	reply, err := c.Game.Call(ctx, command, args)
+	if allow.Acts(command) {
+		c.acted = c.Clock.Now()
+	}
 	kind := gp.Kind(reply, err)
 	c.silent = c.silent || kind == gp.Pipe
 	if class == allow.Produce {
@@ -83,11 +91,18 @@ func (c *Caller) Call(ctx context.Context, command string, args map[string]json.
 			c.Gate.lootDenied = false
 		}
 	}
+	if command == "list_recipes" && kind == gp.OK && c.Recipes != nil {
+		c.Recipes(args, reply.Raw)
+	}
 	if command == "list_industry" {
 		c.reading = &Reading{Reply: reply, Err: err, At: c.Clock.Now()}
 	}
 	return reply, err
 }
+
+// Acted is when the game was last asked to change something. A reading from before says
+// nothing about what came of it.
+func (c *Caller) Acted() time.Time { return c.acted }
 
 // idOf is the id under key, or empty.
 func idOf(args map[string]json.RawMessage, key string) string {

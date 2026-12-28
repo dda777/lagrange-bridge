@@ -237,6 +237,9 @@ func (l *Loop) lastReading() *site.Snapshot {
 			s.Cargo = l.cargoListed
 		}
 	}
+	if s.Cargo != nil {
+		s.Cargo = l.accepts.with(s.Cargo)
+	}
 	if s.Game == "running" {
 		l.addNearby(s)
 	}
@@ -249,6 +252,9 @@ func (l *Loop) readCargoAndShip(ctx context.Context) outcome {
 		return result
 	}
 	l.keepCargo(cargo.Raw)
+	if result := l.refresh(ctx); result != readOK {
+		return result
+	}
 	ship, result := l.read(ctx, "get_ship_state")
 	if result != readOK {
 		return result
@@ -256,6 +262,7 @@ func (l *Loop) readCargoAndShip(ctx context.Context) outcome {
 	if s, ok := shipFrom(ship.Raw); ok {
 		l.ship = s
 	}
+	l.around.place.last = spotFrom(ship.Raw)
 	l.cargoRead = l.now()
 	return readOK
 }
@@ -289,6 +296,7 @@ func (l *Loop) keepCargo(raw []byte) {
 	at := l.now().UnixMilli()
 	l.cargo, l.cargoAt = totals, &at
 	l.cargoSpaced, l.cargoListed = withSpace(totals, raw)
+	l.accepts.read(raw)
 }
 
 // noteCargo writes a note about the cargo unless it is the one of its kind
@@ -310,6 +318,7 @@ func (l *Loop) closed() *site.Snapshot {
 	// What was read may belong to another character by the time it is back.
 	l.industry, l.industryAt = nil, nil
 	l.cargo, l.cargoSpaced, l.cargoListed, l.cargoAt, l.cargoRead, l.ship = nil, nil, nil, nil, time.Time{}, nil
+	l.accepts = accepts{taken: l.accepts.taken}
 	l.backoff, l.gameAfter, l.unreadable = 0, time.Time{}, false
 	l.forgetCargo()
 	l.forgetNearby()

@@ -692,3 +692,22 @@ func TestAnExcludedModuleIsRefusedRightBeforeTheAction(t *testing.T) {
 		}
 	}
 }
+
+// The lines shown here say what the site shows; what is sent is as before.
+func TestTheLinesNameTheProductAndNothingStuckThatIsNot(t *testing.T) {
+	var notes []string
+	f := &Feed{Clock: clocktest.New(), Note: func(s string) { notes = append(notes, s) }}
+	f.Add(engine.Decision{Kind: engine.Started, Recipe: "Antenna", RecipeID: "349", Product: "Transmitter", Runs: 1, Text: "started"})
+	f.Add(engine.Decision{Kind: engine.Stuck, Reason: engine.ReasonExcluded, Recipe: "Lens", Runs: 1, Text: "a finished job waits"})
+	f.Add(engine.Decision{Kind: engine.Stuck, Recipe: "Lens", Runs: 1, Text: "the job is paused"})
+	want := []string{"started, Transmitter x1: started", "waiting, Lens x1: a finished job waits", "stuck, Lens x1: the job is paused"}
+	if !slices.Equal(notes, want) {
+		t.Errorf("%q", notes)
+	}
+	if d := f.queue[0]; d.Recipe != "Antenna" || d.RecipeID != "349" {
+		t.Errorf("%+v", d)
+	}
+	if d := f.queue[1]; d.Kind != "stuck" || d.Reason != "excluded" {
+		t.Errorf("%+v", d)
+	}
+}

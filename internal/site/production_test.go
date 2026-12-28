@@ -91,6 +91,31 @@ func TestProductionRequests(t *testing.T) {
 	}
 }
 
+// A pilot names his containers, and the game may name owners anywhere.
+func TestAPlanRequestCarriesOnlyWhatThePlannerReads(t *testing.T) {
+	var got string
+	c := fakeSite(t, func(w http.ResponseWriter, r *http.Request) {
+		got = body(t, r)
+		io.WriteString(w, `{"printOrder":[]}`)
+	})
+	const foreign = `"owner_name":"Zz Owner","owner_id":4100000000001,"location":{"name":"Zz Ship"}`
+	cargo := `{` + foreign + `,"containers":[{"container_id":4100000000003,"name":"Zz Box","capacity":1,"used":0,"free":1,"dedicated":false}],
+		"items":[{` + foreign + `,"item_id":11,"container_id":4100000000003,"type_id":2,"type_name":"Lens","quantity":5.5,"unit":"kg","volume":1},{"item_id":"9223372036854775807","type_id":3,"quantity":1}]}`
+	industry := `{` + foreign + `,"modules":[{` + foreign + `,"module_id":7,"name":"","online":true,"job":{` + foreign + `,"job_id":9,"recipe":"Lens","recipe_id":1,"state":"running","runs":5,"seconds_left":12.5,"started_by_you":true,"consumed":[{"name":"Zz Box"}],"makes":[{` + foreign + `,"type_id":2,"type_name":"Lens","quantity":5}]}},{"module_id":8,"name":"Printer","online":true,"job":null}]}`
+	if _, err := c.Plan(context.Background(), "tok", json.RawMessage(cargo), json.RawMessage(industry)); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"cargo":{"items":[{"item_id":11,"quantity":5.5,"type_id":2,"type_name":"Lens","unit":"kg"},{"item_id":"9223372036854775807","quantity":1,"type_id":3}]},` +
+		`"industry":{"modules":[{"job":{"job_id":9,"makes":[{"quantity":5,"type_id":2,"type_name":"Lens"}],"recipe":"Lens","recipe_id":1,"runs":5,"seconds_left":12.5,"started_by_you":true,"state":"running"},"module_id":7,"name":"","online":true},{"job":null,"module_id":8,"name":"Printer","online":true}]},"refine":true}`
+	if got != want {
+		t.Errorf("sent\n%s\nwant\n%s", got, want)
+	}
+	got = ""
+	if _, err := c.Plan(context.Background(), "tok", json.RawMessage(cargo), json.RawMessage(`{"modules":3}`)); err == nil || got != "" {
+		t.Errorf("%v, sent %s", err, got)
+	}
+}
+
 func TestResultsThatDoNotFitAreNotSent(t *testing.T) {
 	sent := 0
 	c := fakeSite(t, func(w http.ResponseWriter, _ *http.Request) { sent++; io.WriteString(w, `{}`) })

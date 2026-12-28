@@ -29,6 +29,7 @@ func (l *Loop) prepare() {
 	if l.Produce != nil {
 		l.Produce.Feed.Note = func(text string) { l.note("production", text, "") }
 		l.Produce.Caller.Before = l.keepStatusFresh
+		l.Produce.Caller.Recipes = l.accepts.hear
 		l.Produce.Gate.Stale = l.stale
 	}
 	if l.Calls != nil {
@@ -79,10 +80,12 @@ func (l *Loop) work(ctx context.Context) {
 }
 
 // engineReads tells whether the engine has just read the industry, so that the
-// bridge need not.
+// bridge need not. The engine reads first and acts then, so a reading from before the last
+// action does not do: the cargo is read after it, and the two together would show the input
+// gone and no job for it.
 func (l *Loop) engineReads() bool {
 	return l.Produce != nil && l.Produce.Engine != nil && l.Produce.Engine.Reads() && l.gameReady() &&
-		!l.engineRead.IsZero() && wallclock.Since(l.now(), l.engineRead) <= engineReadingFor
+		l.engineRead.After(l.Produce.Caller.Acted()) && wallclock.Since(l.now(), l.engineRead) <= engineReadingFor
 }
 
 // heard takes what the site says about production.

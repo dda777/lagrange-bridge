@@ -75,6 +75,22 @@ func (e *Engine) know(m module, foreign bool, now time.Time) {
 	e.capForeign()
 }
 
+// learnProduct takes the name of the product from a job that makes just one: a plan that
+// had the recipe may not have been made in this run of the program.
+func (e *Engine) learnProduct(m module) {
+	if _, known := e.products[m.Job.RecipeID]; known {
+		return
+	}
+	var entry struct {
+		Job struct {
+			Makes []product `json:"makes"`
+		} `json:"job"`
+	}
+	if json.Unmarshal(m.entry, &entry) == nil && len(entry.Job.Makes) == 1 && entry.Job.Makes[0].TypeName != "" {
+		e.products[m.Job.RecipeID] = entry.Job.Makes[0].TypeName
+	}
+}
+
 // capForeign forgets the foreign jobs above maxForeign, those that end first.
 func (e *Engine) capForeign() {
 	var ids []string
@@ -235,7 +251,7 @@ func (e *Engine) outOfReach(moduleID string, now time.Time, listed bool) {
 		default:
 			d.Text = fmt.Sprintf("module %s with %s is no longer listed: the goal is not complete without the job; if it stays away, its work is planned again after %s", moduleID, whose, stamp(end))
 			if !counted {
-				d.Text += fmt.Sprintf("; the output is not known, so %s is not started again until then", job.Recipe)
+				d.Text += fmt.Sprintf("; the output is not known, so %s is not started again until then", e.Called(job.RecipeID, job.Recipe))
 			}
 			if known.foreign && !e.away && e.inAnotherShip(moduleID) {
 				d.Text += "; it looks like a module of another ship: if it is, continue, and the job is not waited for"
@@ -267,7 +283,7 @@ func unknownText(moduleID string) string {
 // reportHold says why a recipe is not started. d names the recipe.
 func (e *Engine) reportHold(recipeID string, d Decision, h hold) {
 	d.Kind = Stuck
-	d.Text = fmt.Sprintf("%s is not started again until %s, or later if its module goes out of sight again: %s", d.Recipe, stamp(h.until), h.why)
+	d.Text = fmt.Sprintf("%s is not started again until %s, or later if its module goes out of sight again: %s", e.Called(d.RecipeID, d.Recipe), stamp(h.until), h.why)
 	e.alert("held:"+recipeID, d)
 }
 

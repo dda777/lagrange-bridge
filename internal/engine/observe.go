@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/dda777/lagrange-bridge/internal/observe"
@@ -149,6 +150,7 @@ func (e *Engine) account(modules []module, now time.Time) {
 		}
 		delete(e.free, m.ID)
 		delete(e.startable, m.ID)
+		e.learnProduct(m)
 		if !e.owns(m) {
 			e.meet(m, now)
 		} else if _, kept := e.jobs[m.ID]; !kept {
@@ -162,6 +164,8 @@ func (e *Engine) account(modules []module, now time.Time) {
 		e.failOthers(m.ID, now)
 		e.seen[m.ID] = seenJob{Job: *m.Job, at: now, left: m.left}
 	}
+	// The wait for room ends with the job.
+	maps.DeleteFunc(e.noRoom, func(id string, n NoRoom) bool { return e.jobs[id].JobID != n.JobID })
 	e.missing(modules, now)
 	e.expire(now)
 	e.observed, e.restored = true, false
@@ -261,6 +265,7 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 		job := e.seen[m.ID]
 		delete(e.seen, m.ID)
 		delete(e.jobs, m.ID)
+		delete(e.noRoom, m.ID)
 		e.cargoVersion++
 		e.reportCollected(m.ID, job, "output collected")
 		return true
@@ -277,11 +282,11 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 	if r.outcome == refused && r.reason == unknownModule {
 		e.outOfReach(m.ID, now, true)
 	}
-	if r.outcome == refused {
+	switch {
+	case r.outcome == refused && cargoFull(r.reply):
+		e.outOfRoom(ctx, m, r.reply)
+	case r.outcome == refused:
 		e.collectAfter[m.ID] = now.Add(TRecheck)
-		if cargoFull(r.reply) {
-			e.alert("cargo_full", Decision{Kind: CargoFull, ModuleID: m.ID, Recipe: m.Job.Recipe, RecipeID: m.Job.RecipeID, Runs: m.Job.Runs, Text: "the cargo is full, the output stays in the module"})
-		}
 	}
 	return false
 }
@@ -290,7 +295,7 @@ func (e *Engine) collect(ctx context.Context, m module, now time.Time) bool {
 func (e *Engine) watchHidden(modules []module) {
 	for _, m := range modules {
 		if e.allowed.bars(m.ID) && e.owns(m) && m.Job.State == jobReady {
-			e.alert("hidden:"+m.ID, Decision{Kind: Stuck, Reason: ReasonExcluded, ModuleID: m.ID, Recipe: m.Job.Recipe, RecipeID: m.Job.RecipeID, Runs: m.Job.Runs, Text: "the job is ready in an excluded module: allow the module or collect it by hand"})
+			e.alert("hidden:"+m.ID, Decision{Kind: Stuck, Reason: ReasonExcluded, ModuleID: m.ID, Recipe: m.Job.Recipe, RecipeID: m.Job.RecipeID, Runs: m.Job.Runs, Text: "a finished job waits in a module the bridge leaves alone: allow the module or collect it by hand"})
 		}
 	}
 }
@@ -313,7 +318,7 @@ func (e *Engine) watch(modules []module, now time.Time) {
 		case m.Job.State == jobPaused:
 			d.Text = "the job is paused"
 			e.alert("paused:"+m.ID, d)
-		case over > TStuck:
+		case over > TStuck && !e.waitsForRoom(m): // Why it waits was told already.
 			d.Text = fmt.Sprintf("the job is %d min overdue", int(over.Minutes()))
 			e.alert("stuck:"+m.ID, d)
 		}

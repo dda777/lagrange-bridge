@@ -18,7 +18,7 @@ import (
 )
 
 // The simulation drives the engine through whole goals in a game that loses
-// answers, refuses, sleeps and is used by the pilot at the same time: the pilot
+// answers, refuses, sleeps, has its hold full for hours and is used by the pilot at the same time: the pilot
 // starts the same recipes by hand, boards another ship, changes the goal and the
 // allowed modules, and leaves for days. Readings may lack a job or be late.
 //
@@ -53,6 +53,9 @@ const (
 	simOreWait = TReplan + 2*maxGap
 )
 
+// simNeeds is the room in m3 the game asks for when it refuses a collect.
+const simNeeds = 128
+
 // simSeconds is the run time of the recipes. Jobs of the last one may take longer
 // than the engine waits for a module that is out of sight.
 var simSeconds = map[string]int{"7": 20, "8": 100, "9": 900, simRefine: 6}
@@ -84,7 +87,9 @@ type simJob struct {
 	left       time.Duration // while paused
 	// As the last reading showed it, or the start.
 	read, readPaused bool
-	readEnd          time.Time
+	// met: a reading has shown it since its module was back, with the engine allowed there.
+	met     bool
+	readEnd time.Time
 	// told: the engine knows of it from a reading, or from a busy reply, and
 	// must count on it; once: it was told. inPlan: the last plan did. fresh: started
 	// after that plan.
@@ -126,6 +131,12 @@ type simLate struct {
 	runs           int
 }
 
+// simTry is the last collect of a job that did not fit.
+type simTry struct {
+	changes, presses int
+	at               time.Time
+}
+
 // simStats adds up over the seeds what has happened, to show that it did.
 type simStats struct {
 	starts, lostRun, lostNever, lateRun, lostCollects, refusals, busy       int
@@ -137,6 +148,7 @@ type simStats struct {
 	swaps, approved, held, stops, stopsOver, unknownOutputs, callsInAMinute int
 	barredLate, foreignAway, foreignBlanks, corrected, overBlanks, released int
 	refined, refineLost, dug, dropped, droppedAfter, tooLate                int
+	fullHolds, noRoom, roomMade, fullHours, emptied, lateTries              int
 }
 
 type sim struct {
@@ -183,8 +195,20 @@ type sim struct {
 	readAt   time.Time // the last reading that arrived
 	lagUntil time.Time // list_cargo does not know of the last collect before
 	lagged   simLate
-	heldAt   time.Time            // the last check of held, with a reading
-	held     map[string]time.Time // recipe and module -> since when the one waits and the other is free
+
+	// The hold. While it is full no output fits, and changes counts how often there was more
+	// room than before. tried holds, by job, what changes and presses were at its last collect.
+	room      [2]float64 // free, in two containers
+	fullUntil time.Time
+	changes   int
+	tried     map[string]simTry
+	// blind: so many readings of the cargo get no answer. wide: the last one that did has
+	// shown an empty hold, and no collect was refused since.
+	blind int
+	wide  bool
+
+	heldAt time.Time            // the last check of held, with a reading
+	held   map[string]time.Time // recipe and module -> since when the one waits and the other is free
 
 	// Ships. home is where the pilot let the engine work, as the readings and the
 	// control tell it.
@@ -193,6 +217,43 @@ type sim struct {
 	away                bool
 	moved               bool   // home has changed in this tick
 	awayKey             string // what the pilot had asked for when the engine left home
+}
+
+// full tells whether nothing fits into the hold.
+func (s *sim) full() bool { return s.time.Before(s.fullUntil) }
+
+// checkRoom fails if a job goes on waiting for room after the engine was shown an empty hold.
+func (s *sim) checkRoom() {
+	for id, n := range s.engine.noRoom {
+		if s.wide && !n.Again && n.Apart < maxApart {
+			s.fatalf("the job in module %s waits for room, and the hold is empty: %+v", id, n)
+		}
+	}
+}
+
+// moveCargo is what the pilot and the ship do to the room in the hold.
+func (s *sim) moveCargo() {
+	switch {
+	case !s.full() && s.room[0] < simNeeds: // It is over, or the pilot has made room at last.
+		s.changes++
+		s.room = [2]float64{400, 400}
+	case !s.full() && !s.chance(0.004):
+	case !s.full():
+		s.stats.fullHolds++
+		long := s.between(300, 10*3600)
+		s.stats.fullHours += int(long.Hours())
+		s.fullUntil, s.room = s.time.Add(long), [2]float64{50, 20}
+	case !s.faulty:
+		s.fullUntil = s.time
+	case s.chance(0.1): // The ship uses something up: not worth a collect.
+		s.room[1] = 20 + 0.4*s.rnd.Float64()
+	case s.chance(0.01):
+		s.room[0] = max(1, s.room[0]-10*s.rnd.Float64())
+	case s.chance(0.01): // Some room, and still too little.
+		s.stats.roomMade++
+		s.changes++
+		s.room[0] += 1 + s.rnd.Float64()
+	}
 }
 
 // recipes are those of the goal.
@@ -718,6 +779,10 @@ func (s *sim) Call(_ context.Context, command string, args map[string]json.RawMe
 		s.pass(s.between(5, 60))
 		return gp.Reply{}, gp.ErrTimeout
 	}
+	if command == "list_cargo" && s.blind > 0 {
+		s.blind--
+		return gp.Reply{}, gp.ErrTimeout
+	}
 	raw, err := s.answer(command, args)
 	return gp.Reply{Raw: json.RawMessage(raw)}, err
 }
@@ -761,6 +826,9 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 					m.missed = s.time
 				}
 				m.blank, m.shown = 0, true // The next ones are another row.
+				if m.job != nil {
+					m.job.met = false
+				}
 				continue
 			}
 			back := !m.missed.IsZero() || s.gapAt.Equal(s.time)
@@ -770,6 +838,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 				job, m.shown = s.jobJSON(m.job), true
 				m.job.read, m.job.readEnd, m.job.readPaused = true, m.job.end, m.job.paused
 				m.job.told, m.job.once = true, true
+				m.job.met = m.job.met || !s.control.bars(m.id)
 			} else {
 				s.readFree(m)
 			}
@@ -778,6 +847,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 		s.arrive(len(rows) > 0)
 		return `{"modules":[` + strings.Join(rows, ",") + `]}`, nil
 	case "list_cargo":
+		s.wide = s.room[0] >= simNeeds
 		items := []string{}
 		for _, recipe := range simRecipes {
 			n := s.cargo[recipe]
@@ -792,7 +862,7 @@ func (s *sim) answer(command string, args map[string]json.RawMessage) (string, e
 		if s.mode.refine {
 			items = append(items, fmt.Sprintf(`{"recipe":%q,"quantity":%d}`, simOre, s.cargo[simOre]))
 		}
-		return `{"items":[` + strings.Join(items, ",") + `]}`, nil
+		return fmt.Sprintf(`{"containers":[{"dedicated":false,"free":%f},{"dedicated":true,"free":9.0},{"dedicated":false,"free":%f}],"items":[%s]}`, s.room[0], s.room[1], strings.Join(items, ",")), nil
 	case "list_recipes":
 		if s.chance(0.01) { // The pilot steps in while the engine looks around.
 			s.control.State = StatePaused
@@ -917,8 +987,24 @@ func (s *sim) collect(id string) (string, error) {
 	case s.chance(0.1):
 		s.stats.lostCollects++
 		return "", gp.ErrTimeout
-	case s.chance(0.05):
-		return gameError("refused", `,"text":"DestinationFull"`), nil
+	case s.full():
+		// Once for each time there was more room or the pilot asked, however long it lasts.
+		// And after TRoomRetry in any case.
+		now := simTry{s.changes, s.presses, s.time}
+		if last, tried := s.tried[m.job.id]; tried && last.changes == now.changes && last.presses == now.presses {
+			if s.stats.lateTries++; s.time.Sub(last.at) < TRoomRetry {
+				s.fatalf("job %s does not fit into the hold, and it was collected again with nothing changed", m.job.id)
+			}
+		}
+		s.stats.noRoom++
+		s.tried[m.job.id], s.wide = now, false
+		refusal := gameError("refused", fmt.Sprintf(`,"game_reason":"DigitalChemistryJobError_DestinationFull","game_values":{"free":%f,"required":%d.0}`, s.room[0]+s.room[1], simNeeds))
+		if s.chance(0.1) { // The pilot has seen it and empties the hold, and the client hangs.
+			s.stats.emptied++
+			s.changes++
+			s.fullUntil, s.room, s.blind = s.time, [2]float64{400, 400}, s.rnd.Intn(4)
+		}
+		return refusal, nil
 	}
 	s.cargo[m.job.recipe] += m.job.runs
 	if s.chance(0.15) {
@@ -1090,6 +1176,7 @@ func (s *sim) tick() (reached bool) {
 	s.checkOwn()
 	s.checkHidden("")
 	s.checkLeft()
+	s.checkRoom()
 	state := s.engine.Snapshot()
 	for _, recipe := range s.recipes() {
 		if known := s.spent[recipe] - s.givenUp[recipe]; known > state.Budget[recipe] {
@@ -1139,6 +1226,7 @@ func (s *sim) disturb() {
 		s.resume()
 	}
 	s.oreByHand()
+	s.moveCargo()
 	if s.mode.ships && s.ship == s.home && s.chance(0.01) {
 		s.resume()
 	}
@@ -1334,8 +1422,9 @@ func (s *sim) rescue() {
 			continue
 		}
 		// It is the engine's turn: it has not read the module since it came back,
-		// or it has recognized the job and will collect it.
-		if !m.missed.IsZero() || s.engine.own[m.id] == m.job.id {
+		// or no reading since then has shown the job while it was allowed there, or it has
+		// recognized the job and will collect it.
+		if !m.missed.IsZero() || !m.job.met || s.engine.own[m.id] == m.job.id {
 			continue
 		}
 		if !slices.ContainsFunc(s.feed, func(d Decision) bool { return d.Kind == ForeignJob && d.ModuleID == m.id }) {
@@ -1422,7 +1511,11 @@ var simFound = map[string][]int64{
 	// over: local 31, 59, with restarts 49, server 12, 23, with restarts 13, 14, two ships 19.
 	"server":                {547, 2, 137, 12, 23},
 	"server with two ships": {50102, 19},
-	"server with restarts":  {32, 13, 14},
+	// The last one, and those of refining: the harness took a job for left without a word
+	// although no reading had shown it since its module was back, or allowed.
+	"server with restarts":      {32, 13, 14, 130911068813},
+	"refining in two ships":     {1028834675653},
+	"refining without restarts": {64251806416},
 	// Idle after a lost start, a reading without a job, and then the pilot's job was
 	// taken: at once, after a restart, or in a module that had been out of sight (405). In
 	// 43 readings had shown that the start came to nothing.
@@ -1472,7 +1565,8 @@ func TestSimulation(t *testing.T) {
 				s := &sim{t: t, seed: seed, mode: mode, rnd: rand.New(rand.NewSource(seed)), stats: stats,
 					time: time.Unix(1_700_000_000, 0), control: Control{State: StateRunning, Goal: "goal"},
 					modules: []*simModule{{id: "1"}, {id: "2"}, {id: "3"}, {id: "4"}},
-					cargos:  [2]map[string]int{{}, {}}, want: map[string]int{}, planned: map[string]int{}, ran: map[string]int{}, stops: map[string]bool{}}
+					cargos:  [2]map[string]int{{}, {}}, want: map[string]int{}, planned: map[string]int{}, ran: map[string]int{}, stops: map[string]bool{},
+					room: [2]float64{400, 400}, tried: map[string]simTry{}}
 				s.cargo, s.home = s.cargos[0], -1
 				if mode.ships {
 					s.modules = append(s.modules, &simModule{id: "11", ship: 1}, &simModule{id: "12", ship: 1}, &simModule{id: "13", ship: 1})

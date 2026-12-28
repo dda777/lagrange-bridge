@@ -142,6 +142,15 @@ func Filter(raw []byte) ([]Item, error) {
 	}
 }
 
+// Truncated is whether the game left objects out of a list_nearby reply: then one that
+// is not in it may still be there.
+func Truncated(raw []byte) bool {
+	var reply struct {
+		Truncated bool `json:"truncated"`
+	}
+	return json.Unmarshal(raw, &reply) != nil || reply.Truncated
+}
+
 // Docked is whether a get_dock_status reply says that the ship is docked, nil if it
 // does not say. Nothing else of the reply is read: it names the ship docked to.
 func Docked(raw []byte) *bool {

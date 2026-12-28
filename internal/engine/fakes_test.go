@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,10 @@ type game struct {
 	refuse func(command string, args map[string]json.RawMessage) string
 	calls  []gameCall
 	jobs   int
+	// cargo is the reply to list_cargo; no items if it is empty.
+	cargo string
+	// needs, if set, is the room every collect asks for and does not find.
+	needs float64
 }
 
 func gameError(reason, detail string) string {
@@ -105,7 +110,7 @@ func (g *game) simulate(command string, args map[string]json.RawMessage) string 
 		}
 		return `{"modules":[` + strings.Join(rows, ",") + `]}`
 	case "list_cargo":
-		return `{"items":[]}`
+		return cmp.Or(g.cargo, `{"items":[]}`)
 	case "list_recipes":
 		id := string(args["recipe_id"])
 		r, ok := g.recipes[id]
@@ -120,6 +125,10 @@ func (g *game) simulate(command string, args map[string]json.RawMessage) string 
 		g.module(string(args["module_id"])).job = job(id, string(args["recipe_id"]), "running", atoi(args["runs"]), true)
 		return fmt.Sprintf(`{"job_id":%s,"runs":%s.0,"recipe":"R%s"}`, id, args["runs"], args["recipe_id"])
 	case "collect_output":
+		if g.needs > 0 {
+			h, _ := readHold(json.RawMessage(g.simulate("list_cargo", nil)))
+			return noRoom(g.needs, h.total).raw
+		}
 		g.module(string(args["module_id"])).job = ""
 		return `{"items":[]}`
 	case "stack_all":

@@ -33,7 +33,7 @@ func TestReadyJobOutOfReachIsReported(t *testing.T) {
 			r.once() // Read as ready, too early to collect.
 			hide(r)
 			r.run(TAlert - 2*Tick)
-			if d := r.wantKind(Stuck, 1)[0]; d.ModuleID != "1" || !strings.Contains(d.Text, "ready") {
+			if d := r.wantKind(Stuck, 1)[0]; d.ModuleID != "1" || !strings.Contains(d.Text, "leaves alone") {
 				t.Errorf("%+v", d)
 			}
 			r.run(3 * Tick)

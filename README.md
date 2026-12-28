@@ -11,7 +11,8 @@ production](#letting-it-run-production). Started with `run --loot`, it shows wha
 lies near your ship and picks up what you click, see [Picking up from
 space](#picking-up-from-space).
 
-Status: early version, no binary releases yet (install from source).
+Status: early version. If there is a release, the programs are on its page; otherwise
+install from source.
 
 ## What it can do to your game
 
@@ -35,8 +36,9 @@ The allow list compiled into the program
 ([internal/allow/allow.go](internal/allow/allow.go)) also permits these read
 commands: `list_recipes`, `list_modules`, `list_sections`, `list_storage`,
 `preview_recipe`, `available_commands`. The engine in the bridge uses
-`list_recipes`. Of these the site may ask for `list_recipes` only, while the bridge
-runs with `--produce`.
+`list_recipes`, and so does the bridge after it, see [Load on the
+game](#load-on-the-game). Of these the site may ask for `list_recipes` only, while
+the bridge runs with `--produce`.
 
 The other ways the bridge starts `ghostprotocol`:
 
@@ -174,9 +176,16 @@ Two things stop the engine until you say that it may go on:
 - You boarded another ship. The engine sees other modules than before and does
   nothing in them. `status` calls this another ship.
 
+One more thing waits, but only in its own module: a finished job the hold has no room
+for. The game refuses the collect, the feed says so once, and the bridge leaves the
+output where it is. It collects the output as soon as it sees that you made room. You can
+also press Collect to cargo on that module. While such a job waits, the bridge
+reads the cargo once a minute. The collect itself it tries again only when there is more
+room, and otherwise every 30 minutes, because the client freezes for a few seconds each
+time. If that fails too, the feed says so again.
+
 To continue, press Continue on the production page of the site. After a used up
-budget, the runs of that recipe in the next complete plan may be started once
-more. In another ship, the bridge starts to produce there. A new goal in the
+budget, the runs of that recipe in the next plan may be started once more. In another ship, the bridge starts to produce there. A new goal in the
 planner does both. When the modules of the old ship are back, the engine goes on
 by itself.
 
@@ -299,6 +308,12 @@ asks `get_dock_status` and sends one thing of it: docked or not. Which ship you 
 docked to and the rest of that reply stay on your computer. If there is no answer,
 nothing is sent about it. All this goes only to a site that says it takes it.
 
+A wreck is gone from the next list if you looted it, and also if you warped away. To
+tell the two apart, the bridge asks `get_ship_state` after each list and compares
+where your ship is with where it was. The site gets a number that goes up when the
+ship has moved more than 1.5 km or to another system. The position and the system are
+not sent. This too goes only to a site that says it takes it.
+
 Of the game's answer to a click the site gets codes and numbers: whether it went
 through, whether the hold is full, whether the game is asking you something, how many
 stacks arrived. From `list_container` it gets the type, quantity and volume of each
@@ -341,6 +356,10 @@ A snapshot of your production holds:
   the largest first), without names, ids or contents: one unit of a product
   cannot be split between containers. A site gets the sums or the list only if
   it says it takes them;
+- of the recipes the engine has asked the game about, how much of your cargo the game
+  takes for each input, by type: recipe id, type ids and quantities. A stack can lose the
+  trait a recipe needs, and then the totals say more than you can make. Stack ids and
+  names are not sent, and nothing at all to a site that does not say it takes it;
 - that this version understands refining: the site gives no such work to one that
   does not say so. An older site refuses this, and gets the snapshot without it;
 - events: a job started, ready, collected, paused or resumed, a module went
@@ -372,18 +391,18 @@ With `--produce` more is sent:
 
 - decisions of the engine for the feed on the site: the time, what was done or
   why not, the module id, the recipe with its number and the number of runs;
-- with `--engine local`, a request for a plan. It carries the reply to
-  `list_cargo` as the game gave it: every stack with its item id, its container
-  and the containers with their names. The site needs the item ids to say which
-  stacks a job should use. It says that this version understands refining. It also carries the reply to `list_industry`, with the
-  materials of running jobs, after the engine has edited it: free modules you
+- with `--engine local`, a request for a plan. It carries every stack in your
+  cargo with its item id, type, quantity and unit. The site needs the item ids to say
+  which stacks a job should use. Containers and their names are left out. The request
+  says that this version understands refining. It also carries the module and job fields
+  of `list_industry` listed above, after the engine has edited them: free modules you
   excluded or left out of `--only` are removed, busy ones among them lose their
   name, and jobs of the bridge that this reading does not show are added;
 - for a call the site sends, only the fields it reads of the reply
   ([internal/reply](internal/reply)). `list_industry`: the module and job fields
   listed above. `list_cargo`: every stack with its item id, type, quantity and unit,
-  without containers. `list_recipes`: recipes, amounts and the ids of the stacks
-  they take. `start_job`: the job id and the runs. `collect_output`, `stack_all`,
+  and of each container its capacity and free room, without name, id or contents.
+  `list_recipes`: recipes, amounts and the ids of the stacks they take. `start_job`: the job id and the runs. `collect_output`, `stack_all`,
   `pause_job` and `resume_job`: nothing but the outcome. A refusal: its codes, the
   numbers the game gave and your own job in the module, never its text. The site
   cannot ask for `get_ship_state` or any read command not named here.
@@ -416,7 +435,43 @@ The binary lands in `$(go env GOPATH)/bin`. Or build from a clone:
     cd lagrange-bridge
     go build ./cmd/lagrange-bridge
 
-Then tell the program where `ghostprotocol` is, in `LAGRANGE_GP`.
+Either way, next tell the program where `ghostprotocol` is, in `LAGRANGE_GP`.
+
+### Downloads and how to check them
+
+A release has three files on [its page](https://github.com/dda777/lagrange-bridge/releases):
+`lagrange-bridge-linux-amd64`, `lagrange-bridge-windows-amd64.exe` and `SHA256SUMS`.
+Download the program for your system and `SHA256SUMS` into one folder and compare
+before you run anything.
+
+On Linux:
+
+    sha256sum --check --ignore-missing SHA256SUMS
+    chmod +x lagrange-bridge-linux-amd64
+
+The first command has to print the name of the file with OK, or that word in the
+language of your system.
+
+On Windows, in PowerShell:
+
+    Get-FileHash .\lagrange-bridge-windows-amd64.exe -Algorithm SHA256
+    Get-Content .\SHA256SUMS
+
+The hash has to be the one in the line with `windows` in it. PowerShell prints capital
+letters and the file has small ones, that makes no difference.
+
+If the sums differ, delete the file and download it again. If they still differ, do not
+run it, and open an issue.
+
+The sum shows that the file is the one from the release page. It does not show that
+the file was made from this source. For that you can build it yourself and
+compare. `go version lagrange-bridge-linux-amd64` tells which Go it was built with; with
+the same one, in a clone at the tag of the release:
+
+    VERSION=v1.2.3 scripts/build-release.sh
+
+Put the tag of the release in place of `v1.2.3`. It writes the same three files to `build/release`, and the sums have to match.
+`lagrange-bridge version` prints the version, the commit and the date of the commit.
 
 ### Linux (Wine or Proton)
 
@@ -501,7 +556,8 @@ The unit restarts the bridge after 10 seconds, except on exit codes 2 and 3:
   that let the bridge produce, whether it may pick things up, what the engine does, what the site says waits
   for you and the engine's last decision.
 - `lagrange-bridge log [-n 50]` prints the latest lines of the journal.
-- `lagrange-bridge version` prints the version (`dev` for a build from source).
+- `lagrange-bridge version` prints the version, and for a release the commit it was
+  built from with its date. A build from source says `dev`.
 
 The config folder is `~/.config/lagrange-bridge` on Linux and
 `%AppData%\lagrange-bridge` on Windows. `LAGRANGE_BRIDGE_HOME` overrides it. In
@@ -547,30 +603,37 @@ that is 12 `list_industry`, 4 `list_cargo` and 4 `get_ship_state` a minute. Job
 changes can add more cargo and ship reads within the same 5 second limit.
 
 With `--produce --engine local` the engine reads the modules every 7 seconds, and
-the snapshots use that reading instead of one of their own. I counted the calls
+the snapshots use that reading instead of one of their own, unless the bridge has acted
+in the game since: then it reads the modules once more, so that a snapshot never shows
+the cargo after a start and the modules before it. I counted the calls
 of ten simulated minutes in four cases (`TestLocalEngineCallBudget`), here per
 minute:
 
 | | 2 modules, long jobs | 2 modules, short jobs, recipes waiting | 12 modules, short jobs | 12 modules, nothing can start, 60 recipes waiting |
 | - | - | - | - | - |
-| `list_industry` | 9 | 11 | 13 | 9 |
+| `list_industry` | 9 | 11 | 17 | 9 |
 | `list_cargo` | 1 | 3.5 | 5 | 1 |
 | `get_ship_state` | 1 | 2.5 | 4 | 1 |
 | `list_recipes` | 0 | 4 | 1.5 | 33 |
 | `control status` | 0.1 | 2.5 | 4 | 0.1 |
 | actions | 0.1 | 2.5 | 4 | 0.1 |
-| all, on average | 11 | 26 | 31 | 44 |
-| all, busiest minute | 14 | 29 | 33 | 47 |
+| all, on average | 11 | 26 | 35 | 44 |
+| all, busiest minute | 14 | 29 | 37 | 47 |
 
 The last case is close to the ceiling. The engine asks `list_recipes` at most 4
 times in one of its 7 second steps, however many recipes wait, and they take
 turns. It makes at most one action every 15 seconds.
 
+While production is off, the bridge asks `list_recipes` again when your cargo has got
+new stacks for a recipe the engine asked about in this run: once for each change, at most
+8 recipes at one reading of the cargo. That is 8 calls a minute at worst, 32 if the site
+asks for snapshots all the time, and none while the cargo stays as it is.
+
 With the engine on the site, the calls it sends come on top of the bridge's own
 6 a minute. The site sends one at a time.
 
-With `--loot` two `list_nearby` and two `get_dock_status` a minute are added, and one
-more of each after a pick-up. If one of them gets no answer, only it waits, 30, then
+With `--loot` two `list_nearby`, two `get_dock_status` and two `get_ship_state` a minute
+are added, and one more of each after a pick-up. If one of them gets no answer, only it waits, 30, then
 60, then 120 seconds. Without `list_nearby` the site shows the list as old. Production and the other readings go on.
 
 While the game is closed, it runs only `ghostprotocol list`, every 15 seconds.
@@ -673,6 +736,7 @@ the peak. Your numbers will differ.
     go build ./cmd/lagrange-engine
     go vet ./...
     go test ./...
+    scripts/build-release.sh    # what a release has, see Downloads
 
 The simulation of the engine runs a small part of its cases by default. All of
 them take half a minute or more:

@@ -146,6 +146,7 @@ type Loop struct {
 	// cargoListed has each container as well, for a site that takes them.
 	cargoListed     []byte
 	takesContainers bool
+	accepts         accepts
 	takesOnly       bool // the site takes the ids of --only
 	// refineRefused: an older site does not take Bridge.Refine. That goes out from the
 	// first snapshot on: a bridge that names it later would count as an old one first.

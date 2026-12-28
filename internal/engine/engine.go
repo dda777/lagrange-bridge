@@ -7,6 +7,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -92,6 +93,10 @@ const (
 // told to leave alone. Nothing is wrong.
 const ReasonExcluded = "excluded"
 
+// ReasonNoRoom, of a CargoFull: the output waits in its module until a reading shows
+// more room in the hold, the pilot asks to go on, or some time has passed, see NoRoom.
+const ReasonNoRoom = "no_room"
+
 // Decision is one entry of the feed shown to the pilot. Text holds no error
 // texts of the system, which may name local paths.
 type Decision struct {
@@ -102,9 +107,12 @@ type Decision struct {
 	// can differ, RecipeID does not.
 	Recipe   string
 	RecipeID string
-	Runs     int
-	Text     string
-	// Reason is for programs, see ReasonBudget and ReasonExcluded. It is empty for
+	// Product is what the site calls the work: the item the recipe makes, or the one it
+	// takes apart. It is for the lines shown here, and empty if it is not known.
+	Product string
+	Runs    int
+	Text    string
+	// Reason is for programs, see ReasonBudget, ReasonExcluded and ReasonNoRoom. It is empty for
 	// other decisions.
 	Reason string
 	// Resume is the last Control.Resume the engine had seen. A WaitingPilot with
@@ -135,8 +143,8 @@ type Control struct {
 	// collected and none is started. That is not a change of the goal.
 	Goal string
 	// Resume is a counter: the caller increases it when the pilot asks to go on.
-	// That ends the stops after lost actions. If the budget of a recipe is used up
-	// at that moment, the next complete plan may start its runs of that recipe once
+	// That ends the stops after lost actions, and the waits for room in the hold. If the budget of a recipe is used up
+	// at that moment, the next plan that has it may start its runs of that recipe once
 	// more; the other budgets stay. A change of State does neither. A lower value
 	// than before only is what the next increase is counted from.
 	// If the engine waits because every module is another one than before, as in
@@ -243,7 +251,8 @@ type Engine struct {
 	spent     map[string]bool   // reported
 	exhausted map[string]string // the recipes with no runs left, and their names
 	waits     map[string]bool   // of them, those announced by a WaitingPilot
-	rearmed   map[string]bool   // the next complete plan raises their budget
+	rearmed   map[string]bool   // the next plan that has them raises their budget
+	raised    map[string]bool   // their budget is one the pilot has asked for
 	again     map[string]bool   // announced by the last run of the program, and not yet by this one
 
 	// Plan.
@@ -268,6 +277,10 @@ type Engine struct {
 	noStacks     map[string]bool
 	next         string // the module whose turn it is
 	collectAfter map[string]time.Time
+	products     map[string]string    // by recipe id, see Decision.Product
+	noRoom       map[string]NoRoom    // by module: its output did not fit into the hold
+	roomShown    float64              // the free room in the last reading of the cargo
+	cargoAsked   time.Time            // when the cargo was last asked for
 	free         map[string]time.Time // has had steps and no job since
 	startable    map[string]time.Time // has had work and input and no job since
 	watched      map[string]seenJob   // the job as first seen
@@ -314,6 +327,7 @@ func (e *Engine) init() {
 	e.exhausted = map[string]string{}
 	e.waits = map[string]bool{}
 	e.rearmed = map[string]bool{}
+	e.raised = map[string]bool{}
 	e.again = map[string]bool{}
 	e.lostInRow = map[string]int{}
 	e.stoppedUntil = map[string]time.Time{}
@@ -333,6 +347,8 @@ func (e *Engine) init() {
 	e.memos = map[stepKey]*memo{}
 	e.noStacks = map[string]bool{}
 	e.collectAfter = map[string]time.Time{}
+	e.noRoom = map[string]NoRoom{}
+	e.products = map[string]string{}
 	e.failures = map[string]int{}
 	e.alerted = map[string]time.Time{}
 	e.resetTimers()
@@ -360,6 +376,7 @@ func (e *Engine) follow(c Control) {
 	}
 	if pressed {
 		e.endStops()
+		clear(e.noRoom)
 		e.rearm()
 		e.asked = time.Time{}
 		e.goOn = e.away
@@ -459,6 +476,7 @@ func (e *Engine) Tick(ctx context.Context) (done bool, err error) {
 	// are left to the next tick.
 	if running && !asked {
 		e.watch(modules, now)
+		e.watchHold(ctx, modules, now)
 		e.work(ctx, modules, now, aimless)
 	}
 	if err := ctx.Err(); err != nil {
@@ -492,6 +510,11 @@ func (e *Engine) turnBack(now time.Time) {
 	}
 	limit(&e.acted, now)
 	limit(&e.stacked, now)
+	limit(&e.cargoAsked, now)
+	for id, n := range e.noRoom {
+		limit(&n.At, now)
+		e.noRoom[id] = n
+	}
 	limit(&e.calmUntil, now.Add(TCalmMax))
 	limit(&e.heldUntil, now.Add(e.unconfirmedFor()))
 	for command, until := range e.stoppedUntil {
@@ -545,9 +568,15 @@ func (e *Engine) finished(modules []module) bool {
 
 func (e *Engine) emit(d Decision) {
 	if e.Emit != nil {
-		d.At, d.Resume = e.now(), e.resumed
+		d.At, d.Resume, d.Product = e.now(), e.resumed, e.products[d.RecipeID]
 		e.Emit(d)
 	}
+}
+
+// Called gives the name for the lines shown to the pilot. recipe is what the game calls
+// the recipe: often another item than the one it makes.
+func (e *Engine) Called(recipeID, recipe string) string {
+	return cmp.Or(e.products[recipeID], recipe)
 }
 
 // alert emits d unless a decision with the same key was emitted within TAlert.
@@ -584,6 +613,8 @@ func (e *Engine) replan(ctx context.Context, industry json.RawMessage, modules [
 	for _, s := range plan.Steps {
 		if s.Name == "" {
 			s.Name = s.RecipeID
+		} else {
+			e.products[s.RecipeID] = s.Name
 		}
 		if s.Runs < 1 {
 			plan.Incomplete = true
@@ -638,17 +669,14 @@ type openStep struct {
 
 // askPlanner reports in halted that production has been switched off meanwhile.
 func (e *Engine) askPlanner(ctx context.Context, industry json.RawMessage) (plan Plan, ok, halted bool) {
-	cargo := e.call(ctx, "list_cargo", nil)
-	var shape struct {
-		Items []json.RawMessage `json:"items"`
-	}
-	if cargo.outcome != executed || json.Unmarshal(cargo.reply.Raw, &shape) != nil || shape.Items == nil {
+	cargo, ok := e.readCargo(ctx)
+	if !ok {
 		return Plan{}, false, false
 	}
 	industry, err := e.forPlanner(industry)
 	if err != nil {
 		return Plan{}, false, false
 	}
-	plan, err = e.Planner.Plan(ctx, cargo.reply.Raw, industry)
+	plan, err = e.Planner.Plan(ctx, cargo, industry)
 	return plan, err == nil, errors.Is(err, ErrHalted)
 }

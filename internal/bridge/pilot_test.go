@@ -130,15 +130,18 @@ func TestAFullCargoReachesTheSiteWithItsNumbers(t *testing.T) {
 	if r.factory.jobs[printerA] == nil {
 		t.Error("the product is gone")
 	}
-	// The engine reads the same reply as a full cargo and does not hurry.
+	// The engine reads the same reply as a full cargo and does not try again.
 	r = newProdRig(t, "local")
 	r.pass(30 * second)
-	r.factory.jobs[printerA].end, r.factory.full, r.site.plan = r.clock.Now(), fullReply, doneFor
+	r.factory.jobs[printerA].end, r.factory.full, r.site.plan = r.clock.Now(), strings.Replace(fullReply, "117.1345300608765", "207.9", 1), doneFor // What the cargo of the tests has.
 	delete(r.factory.jobs, printerB)
 	n := r.factory.count("collect_output")
 	r.pass(10 * time.Minute)
-	if n = r.factory.count("collect_output") - n; n == 0 || n > 11 || !slices.Contains(r.site.kinds(), "cargo_full") {
+	if n = r.factory.count("collect_output") - n; n != 1 || !slices.Contains(r.site.kinds(), "cargo_full") {
 		t.Errorf("%d tries in 10 minutes, %+v", n, r.site.decisions)
+	}
+	if s := r.loop.Produce.Status().Engine; !strings.HasSuffix(s, "wait for room in the hold: 1") {
+		t.Error(s)
 	}
 }
 

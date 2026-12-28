@@ -48,16 +48,18 @@ func TestSpentBudgetWaitsForThePilot(t *testing.T) {
 	r.produce(time.Hour)
 	r.wantWaiting(ReasonBudget, 2)
 
-	// While the resume waits for a complete plan, the pilot is not needed.
-	r.planner.plan.Incomplete = true
+	// While the resume waits for a plan with the recipe, the pilot is not needed.
+	steps := r.planner.plan.Steps
+	r.planner.plan.Steps, r.planner.plan.Incomplete = nil, true
 	r.control.Resume++
 	r.produce(time.Hour)
 	r.restart()
 	r.produce(time.Hour)
 	r.wantWaiting(ReasonBudget, 2)
-	r.planner.plan.Incomplete = false
+	r.planner.plan.Steps = steps
 	r.produce(time.Hour)
 	r.wantWaiting(ReasonBudget, 3) // One more plan's worth, and it is spent again.
+	r.planner.plan.Incomplete = false
 
 	r.control.Goal = "new"
 	r.planner.plan.Steps = nil
@@ -197,15 +199,83 @@ func TestForeignJobTextSaysNoMoreThanItKnows(t *testing.T) {
 	}
 }
 
-// The first complete plan ends such a stop, and no resume does.
-func TestProvisionalBudgetDoesNotWaitForThePilot(t *testing.T) {
+// The queue lacks material for something else all the time, so no plan is complete.
+func TestProvisionalBudgetWaitsForThePilot(t *testing.T) {
+	r := newRig(t, step7(5))
+	r.planner.plan.Incomplete, r.planner.plan.Missing = true, []string{"Water"}
+	r.tick()
+	r.produce(5 * time.Hour)
+	r.wantKind(BudgetSpent, 1)
+	r.wantWaiting(ReasonBudget, 1)
+	if n := r.game.runs(); n != 9 {
+		t.Errorf("%d runs", n)
+	}
+	r.control.Resume++
+	r.produce(5 * time.Hour)
+	r.wantKind(WaitingOver, 1)
+	r.wantWaiting(ReasonBudget, 2)
+	if n := r.game.runs(); n != 18 {
+		t.Errorf("%d runs after Continue", n)
+	}
+}
+
+// One word of the pilot is worth one budget, counted from the plan that takes it. The first
+// complete plan is no second word.
+func TestOneContinueIsNeverTwoBudgets(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		r := newRig(t, step7(5))
+		r.planner.plan.Incomplete = true
+		r.tick()
+		want := func(when string, runs int) {
+			t.Helper()
+			if restart {
+				r.restart()
+			}
+			r.produce(2 * time.Hour)
+			if n := r.game.runs(); n != runs {
+				t.Errorf("restart %v, %s: %d runs, want %d", restart, when, n, runs)
+			}
+		}
+		want("at first", 9)
+		r.control.Resume++
+		want("after Continue", 18)
+		r.planner.plan.Incomplete = false
+		want("the first complete plan", 18)
+		r.wantOpen(1, "budgetR7")
+		r.control.Resume++
+		want("after another Continue", 27)
+		r.control.Goal = "new"
+		want("a new goal", 36)
+	}
+}
+
+// The other recipes still get their budget from the first complete plan.
+func TestAContinueLeavesTheBudgetOfOthers(t *testing.T) {
+	r := newRig(t, step7(5), recipe8(1))
+	r.game.recipes["8"] = recipe{covered: 0, maxRuns: 50}
+	r.planner.plan.Incomplete = true
+	r.tick()
+	r.produce(time.Hour)
+	r.control.Resume++
+	r.produce(time.Hour)
+	r.planner.plan.Steps, r.planner.plan.Incomplete = []Step{step7(5), recipe8(10)}, false
+	r.produce(time.Hour)
+	if s := r.Snapshot(); s.Budget["7"] != 18 || s.Budget["8"] != 16 {
+		t.Errorf("%+v", s.Budget)
+	}
+}
+
+// The first complete plan sets the real budget, and that ends the stop too.
+func TestACompletePlanEndsAProvisionalStop(t *testing.T) {
 	r := newRig(t, step7(5))
 	r.planner.plan.Incomplete = true
 	r.tick()
 	r.produce(time.Hour)
-	r.wantKind(BudgetSpent, 1)
-	r.wantKind(WaitingPilot, 0)
+	r.wantOpen(0, "budgetR7")
 	r.planner.plan.Incomplete = false
-	r.produce(time.Hour)
-	r.wantWaiting(ReasonBudget, 1)
+	r.produce(TReplan + Tick)
+	r.wantKind(WaitingOver, 1)
+	if s := r.Snapshot(); s.Budget["7"] != 18 || s.Rearm {
+		t.Errorf("%+v", s)
+	}
 }
