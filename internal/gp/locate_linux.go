@@ -1,8 +1,7 @@
 package gp
 
-import "os"
-
-// Locate returns the command that starts ghostprotocol.
-func Locate() ([]string, error) {
-	return fromEnv(os.Getenv, "the script that runs ghostprotocol.exe through Wine (for example ghostprotocol.sh)")
-}
+const (
+	// defaultFile is the script the README and the systemd unit name.
+	defaultFile = "ghostprotocol.sh"
+	hint        = "the script that runs ghostprotocol.exe through Wine (for example ghostprotocol.sh)"
+)

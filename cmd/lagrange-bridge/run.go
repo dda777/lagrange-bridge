@@ -59,10 +59,12 @@ func noArgs(flags *flag.FlagSet, args []string, stderr io.Writer) error {
 
 // game gives the local program, with every call written to the journal in dir.
 func game(dir string) (gp.Exec, *journal.Journal, error) {
-	command, err := gp.Locate()
+	command, err := gp.Locate(dir)
 	if err != nil {
 		return gp.Exec{}, nil, err
 	}
+	// Without the remembered path this start works all the same.
+	_ = gp.Remember(dir)
 	j := journal.New(dir)
 	return gp.Exec{Command: command, OnCall: j.Record}, j, nil
 }
@@ -148,7 +150,7 @@ func runBridge(ctx context.Context, args []string, stdout, stderr io.Writer) (er
 	}
 	defer unlockGame()
 	source := &auth.Source{Store: store, Client: client}
-	loop.Clients, loop.Events, loop.Site = gp.Clients, exec, client
+	loop.Clients, loop.Events, loop.Site = exec.Clients, exec, client
 	loop.Auth, loop.Journal = source, j
 	if err := setUpProduction(loop, options, dir, exec, client, source, j); err != nil {
 		return err
