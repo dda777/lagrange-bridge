@@ -445,7 +445,17 @@ The binary lands in `$(go env GOPATH)/bin`. Or build from a clone:
     cd lagrange-bridge
     go build ./cmd/lagrange-bridge
 
-Either way, next tell the program where `ghostprotocol` is, in `LAGRANGE_GP`.
+Either way, the program then has to find `ghostprotocol`. It takes the first of
+these:
+
+1. the path in `LAGRANGE_GP`;
+2. the path `LAGRANGE_GP` had at an earlier `pair` or `run`, kept in the file
+   `gp-path` in the config folder (see below);
+3. on Linux, `ghostprotocol.sh` in the config folder;
+4. `ghostprotocol` in `PATH`.
+
+Setting `LAGRANGE_GP` once, for the first `pair`, is enough. The program does not search the
+game folder. If it finds nothing, the error lists the places it looked in.
 
 ### Downloads and how to check them
 
@@ -501,7 +511,7 @@ Replace the three paths with yours, then:
 ### Windows
 
 Set `LAGRANGE_GP` to the full path of `ghostprotocol.exe` in the `bin64` folder
-of the game client. The program does not search for it. In PowerShell:
+of the game client. In PowerShell:
 
     $env:LAGRANGE_GP = 'C:\…\bin64\ghostprotocol.exe'
 
@@ -580,6 +590,7 @@ it:
   `ghostprotocol list` checks are not written. At 5 MiB the file becomes
   `journal.jsonl.1`, which replaces the previous one.
 - `status.json`: what `status` reads.
+- `gp-path`: the path `LAGRANGE_GP` had last.
 - `engine.json`: with `--engine local`, the jobs the bridge has started and what
   it has spent of the budget.
 - `calls.jsonl`: the ids and outcomes of the last calls of the site.
@@ -589,7 +600,7 @@ it:
 
 One more lock sits outside the config folder, in `/run/user/<your id>` on Linux
 (`/tmp` if there is none) and in the temporary folder on Windows. It is named
-after the path in `LAGRANGE_GP`, so two bridges for one game refuse to start even
+after the path of `ghostprotocol`, so two bridges for one game refuse to start even
 with different config folders.
 
 The game can forget the pairing, for example after a restart of the computer. The

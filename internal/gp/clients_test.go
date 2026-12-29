@@ -11,8 +11,7 @@ import (
 func TestClientsCountsRunningGames(t *testing.T) {
 	for stdout, want := range map[string]int{`[]`: 0, `[{"pid":1},{"pid":2}]`: 2} {
 		f := newFake(t, map[string]string{"GP_STDOUT": stdout})
-		t.Setenv(pathEnv, os.Args[0])
-		n, err := Clients(context.Background())
+		n, err := (Exec{Command: []string{os.Args[0]}}).Clients(context.Background())
 		if err != nil || n != want {
 			t.Errorf("%s: n=%d err=%v", stdout, n, err)
 		}
@@ -25,8 +24,7 @@ func TestClientsCountsRunningGames(t *testing.T) {
 func TestClientsRejectsAnythingButAList(t *testing.T) {
 	for _, stdout := range []string{``, `{"error":"x"}`, `null`} {
 		newFake(t, map[string]string{"GP_STDOUT": stdout})
-		t.Setenv(pathEnv, os.Args[0])
-		if n, err := Clients(context.Background()); err == nil {
+		if n, err := (Exec{Command: []string{os.Args[0]}}).Clients(context.Background()); err == nil {
 			t.Errorf("%q: n=%d, want an error", stdout, n)
 		}
 	}
@@ -34,8 +32,7 @@ func TestClientsRejectsAnythingButAList(t *testing.T) {
 
 func TestClientsRejectsAFailedRun(t *testing.T) {
 	newFake(t, map[string]string{"GP_STDOUT": `[]`, "GP_EXIT": "1"})
-	t.Setenv(pathEnv, os.Args[0])
-	if n, err := Clients(context.Background()); !errors.Is(err, ErrExitStatus) {
+	if n, err := (Exec{Command: []string{os.Args[0]}}).Clients(context.Background()); !errors.Is(err, ErrExitStatus) {
 		t.Errorf("n=%d err=%v", n, err)
 	}
 }
