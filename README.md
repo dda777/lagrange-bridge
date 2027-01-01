@@ -11,8 +11,8 @@ production](#letting-it-run-production). Started with `run --loot`, it shows wha
 lies near your ship and picks up what you click, see [Picking up from
 space](#picking-up-from-space).
 
-Status: early version. If there is a release, the programs are on its page; otherwise
-install from source.
+Status: early version. The programs are on the [latest
+release](https://github.com/dda777/lagrange-bridge/releases/latest); you can also install from source.
 
 ## What it can do to your game
 
@@ -435,7 +435,10 @@ bound to the server that issued them and are not sent to any other.
 
 ## Install
 
-Linux or Windows, with Go 1.26 or newer:
+The ready programs for Linux and Windows are on the [latest release](https://github.com/dda777/lagrange-bridge/releases/latest), and they need nothing else installed. How to check a download is in [Downloads and how to check
+them](#downloads-and-how-to-check-them).
+
+Or from source, with Go 1.26 or newer:
 
     go install github.com/dda777/lagrange-bridge/cmd/lagrange-bridge@latest
 
